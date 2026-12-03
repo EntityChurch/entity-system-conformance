@@ -14,7 +14,8 @@ corpus, the suites and the tooling — not this directory.
 
 | Snapshot | Covers | State |
 |---|---|---|
-| `entity-core-protocol/v0.8.3.19` | the three core normative documents + the encoding-vector corpus | **current** — new authoring goes here. Taken 2026-10-01, at the MINOR boundary: the `0.8.3` line re-specifies row-1 authority, makes the connect refusal order total, and is the surface the next authoring batch targets |
+| `entity-core-protocol/v0.8.3.40` | the whole `specs/` tree: the three core documents, the three channel-binding documents the core makes normative, and three vector corpora | **current** — the core check set is written against it. Taken 2026-11-28 |
+| `entity-core-protocol/v0.8.3.19` | the three core normative documents + the encoding-vector corpus | retained; the superseded requirement corpus was last re-pinned to it. Taken 2026-10-01, at the MINOR boundary: the `0.8.3` line re-specifies row-1 authority, makes the connect refusal order total, and is the surface the next authoring batch targets |
 | `entity-core-protocol/v0.8.2.26` | the same documents, previous pin | retained; **the three §4.10(a) requirements were re-authored against it on 2026-10-01** and §4.10 is byte-identical at `.19`, so their reading survives the boundary |
 | `entity-core-protocol/v0.8.2.25` | the same documents one revision earlier | retained; superseded within a day of being taken, and that is the normal case rather than an incident |
 | `entity-core-protocol/v0.8.2.24` | the same documents | retained |

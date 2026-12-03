@@ -233,6 +233,24 @@ blurb = "How a suite is invoked and what it emits — the interface a consumer s
 group = "The suites"
 
 [[doc]]
+path  = "docs/RECIPE-SUITE.md"
+title = "The suite recipe"
+blurb = "How to stand up an independent conformance suite, in any language, from a check-set document and the specification alone."
+group = "The suites"
+
+[[doc]]
+path  = "fixtures/README.md"
+title = "Fixtures"
+blurb = "External test vectors a suite checks its own substrate against, in the corpus format."
+group = "The suites"
+
+[[doc]]
+path  = "postures/README.md"
+title = "Postures"
+blurb = "The grants a peer under test runs with, declared as data."
+group = "The suites"
+
+[[doc]]
 path  = "docs/WORKFLOW-SUITE-BRINGUP.md"
 title = "Standing up a suite"
 blurb = "The ten stages end to end, each graded by whether it has ever caught a real defect."

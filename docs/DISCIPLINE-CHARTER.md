@@ -242,3 +242,33 @@ passing, while doing something else, and inherited by the next session as though
 **What would ratify it:** a third instance in a shape the mirror gate cannot catch — most likely a coined field
 name in the verdict document or a coined id prefix. **`ADR-0001` §5 has the live risk already:** if suites
 declare a spec set, that axis needs a name, and there is no existing document to take one from.
+
+## D19 — CANDIDATE — data we author is in the corpus format: CBOR diagnostic notation, and canonical CBOR built from it
+
+**Status: CANDIDATE.** Earned twice, in two shapes, so it is owed a ratification as soon as it has an
+enforcement point. The gate set is frozen until a suite runs group 1 (`docs/status/PLAN-core-check-set.md`
+P0), and that is the only reason it is not one yet.
+
+**Trigger:** writing any file that a tool, a suite or a peer reads as data — a catalog, a posture, a fixture,
+a run record, a verdict.
+
+> **Data this seat authors is CBOR diagnostic notation (RFC 8949 §8) as `.diag`, and where it is consumed as
+> bytes or digested, the canonical `.cbor` built from it beside it. JSON or TOML appears only where another
+> seat's tool reads nothing else, is DERIVED from the `.diag`, and is never authored.**
+
+**The basis is the specification corpus, not taste:** `SPECIFICATION-FORMAT` §7.1 (*"Examples use CBOR
+diagnostic notation (RFC 8949 §8), not JSON"*), §8.5 (a fixture-corpus vector is *"static byte-level `.diag` +
+canonical `.cbor`"*), and `GUIDE-CONFORMANCE` §2.1. The protocol runs on CBOR; every peer parses and emits it.
+A conformance seat that keeps its own data in another format is not running the specification it checks.
+
+| Instance | What was wrong | How it was caught |
+|---|---|---|
+| 2026-09-11 → 09-15 | the requirement corpus was authored in TOML | an audit; migrated under `ADR-0002` |
+| 2026-11-28 | P3's first session wrote a peer catalog in TOML and a posture, a fixture, run records and the verdict contract in JSON — **without having read `SPECIFICATION-FORMAT` that session**, which this repo's trigger table requires before writing items | the operator, in review, the same session. All converted before commit |
+
+**Enforcement:**
+
+| Shape | Enforcement point | Kind | State |
+|---|---|---|---|
+| a `*.json` / `*.toml` authored under `fixtures/`, `postures/`, `tools/*.{json,toml}`, `checkset/`, a suite's declared data | a lint over the tracked tree with a declared allow-list of derived or foreign files, planted controls both ways | mechanical | ⬜ **owed after P3's first run** (gate freeze) |
+| reading the format documents before writing | `AGENTS.md`'s trigger table, row *writing or reviewing a check-set item* — now also *writing any data file* | procedural | ✅ this session |

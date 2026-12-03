@@ -1,0 +1,47 @@
+{
+  "header": [
+    "The peers a suite can be run against, and how each one is built and started, as declared data.",
+    "Read by tools/peer-run.py. A peer is a PARAMETER of a run, never part of a suite.",
+    "",
+    "keystone   a generated peer. Its build and server argv are keystone's own row in its",
+    "           tools/channel-interop/peers.tsv, read in place and never copied here, so there is one",
+    "           home for how a keystone host is built.",
+    "ground-up  an independent implementation, built from `git archive HEAD` of its own repository with",
+    "           its own Dockerfile, so uncommitted work in its checkout can never reach a run.",
+    "",
+    "`init`, where present, runs in the server's container before the server. {PORT} and {POSTURE_FILE} are filled in by `up`. `posture` maps a posture name (postures/<name>.diag)",
+    "to the argv fragment that hands it to that peer."
+  ],
+  "keystone": {
+    "repo": "entity-core-keystone",
+    "table": "tools/channel-interop/peers.tsv",
+    "peers": ["go", "haskell", "lean", "ocaml", "swift"],
+    "posture": "open",
+    "posture_note": "every keystone row starts its host with --debug-open-grants: the default -> * policy, which is `open`"
+  },
+  "ground-up": {
+    "core-go": {
+      "repo": "entity-core-go",
+      "target": "",
+      "build": "go-outside-buildah",
+      "build_note": "its Dockerfile's two stages run by hand: buildah's module-cache mount is stale on this host",
+      "server": ["entity-peer", "-addr", "127.0.0.1:{PORT}", "--accept-plain"],
+      "posture": { "open": ["--seed-policy-file", "{POSTURE_FILE}"] },
+      "oracle": true
+    },
+    "core-rust": {
+      "repo": "entity-core-rust",
+      "target": "runtime",
+      "init": ["entity", "peer", "init", "cnf"],
+      "init_note": "its `peer start` refuses a name `peer init` has not created; run in the server's container, before it",
+      "server": ["entity", "peer", "start", "cnf", "--listen", "127.0.0.1:{PORT}", "--accept-plain"],
+      "posture": { "open": ["--seed-policy", "{POSTURE_FILE}"] }
+    },
+    "core-py": {
+      "repo": "entity-core-py",
+      "target": "runtime",
+      "server": ["entity-core", "start", "--listen", "127.0.0.1:{PORT}", "--accept-plain", "--no-websocket"],
+      "posture": { "open": ["--seed-policy", "{POSTURE_FILE}"] }
+    }
+  }
+}

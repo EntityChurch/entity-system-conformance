@@ -88,8 +88,8 @@ format is **superseded**. The work plan, with phases and state, is
    with MUST and expected values. It contains no language and no function names. **It is the
    authority**: a suite's machine encoding is derived from it, and the document wins any disagreement.
 2. **The suite recipe — a repeatable way to stand up an independent suite in any language from that
-   document alone**, the way keystone stands up a peer. Output is the verdict JSON
-   (`docs/DESIGN-THE-SUITE-CONTRACT.md`), one result per item, with `oracle_check`, so keystone can run
+   document alone**, the way keystone stands up a peer. Output is the verdict document, `.diag` +
+   canonical `.cbor` (`docs/DESIGN-THE-SUITE-CONTRACT.md`), one result per item, with `oracle_check`, so keystone can run
    it in the census beside `validate-peer` and publish the differential.
 
 **The point of both:** every ambiguity in the specification shows up as two suites that disagree, a
@@ -238,6 +238,7 @@ disciplines numbered from D13**, earned on our own incidents (`docs/DISCIPLINE-C
 |---|---|
 | ⭐ **starting ANY session, and before writing a line** | **`make inbox`** — delivery here is PULL and this is the only thing on our side that pulls. **Fetch the counterparts first**: a stale checkout lists nothing and looks exactly like a clean scan. ⛔ Not in `make check` (check must run with no sibling tree). It counts PACKETS — count the asks yourself. It has been blind four ways (`AP-19`, `D15`); details in `docs/agents/memory/ROUTING-AND-COUNTERPARTS.md` |
 | ⭐⭐ **after the inbox, every session** | **`docs/status/PLAN-core-check-set.md`** — which phase, what is next, what is open |
+| ⭐ **writing ANY data file** — catalog, posture, fixture, record, verdict | **`D19` (CANDIDATE)**: CBOR diagnostic notation `.diag`, plus canonical `.cbor` where it is consumed as bytes. JSON/TOML only where another seat's tool reads nothing else, **derived, never authored**. Basis: `SPECIFICATION-FORMAT` §7.1 and §8.5. |
 | ⭐ **writing or reviewing a check-set item** | `GUIDE-CONFORMANCE` §2.4a–c, §3.6a, §5.2b.1, §5.2d, §7.0 — the item rules and the outcome vocabulary — then the item form itself, `SPECIFICATION-FORMAT` §8.5a, both in `entity-system-architecture`. **Read in full, at the session's start, not from this file's summary** (`D12`) |
 | starting a batch, taking a snapshot, or claiming "read / pinned / covered" | **D13** — scope is set by what the spec declares normative, never by a pointer into it |
 | about to call an item "covered" | **D14** — not landed until a suite has run it against real peers |

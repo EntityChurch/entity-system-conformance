@@ -1,0 +1,27 @@
+{
+  "header": [
+    "posture `open`: every authenticating identity receives one grant over every handler, every resource",
+    "(local, and any peer's namespace) and every operation.",
+    "",
+    "Group 1 needs it: several items establish a delegable grant first and cannot run on a peer that will",
+    "not give one. It is NOT the specification's bootstrap default, and a result measured under it says",
+    "nothing about a peer's behaviour under its default policy."
+  ],
+  "name": "open",
+  "seed_policy": {
+    "version": 1,
+    "entries": [
+      {
+        "grantee": "default",
+        "grants": [
+          {
+            "handlers": { "include": ["*"] },
+            "resources": { "include": ["*", "/*/*"] },
+            "operations": { "include": ["*"] }
+          }
+        ]
+      }
+    ]
+  },
+  "keystone": "--debug-open-grants"
+}

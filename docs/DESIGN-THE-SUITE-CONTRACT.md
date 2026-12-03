@@ -1,9 +1,11 @@
 # DESIGN — the suite contract: how a suite is invoked, and what it emits
 
-**Status:** first cut, written by the architecture seat during bring-up. **Not ratified**, and it is
-the half that needs agreement from three other seats before it is worth much.
-**Why it matters more than the format:** the requirement format is ours alone. **This is the
-interface a consumer swaps across**, so if it is wrong, "pluggable" is a word rather than a fact.
+**Status:** declared, **not ratified**. It needs agreement from the seats that consume a suite's output
+before it is worth much, and at `0.x` its field names are kept still where they can be.
+**Why it matters:** **this is the interface a consumer swaps across**, so if it is wrong, "pluggable"
+is a word rather than a fact. The items themselves are defined by the check-set document
+(`checkset/<spec>/CHECK-SET-<SPEC>.md`); this document defines how a suite built from it is invoked and
+what it emits.
 
 ---
 
@@ -20,88 +22,85 @@ report whose shape is specified nowhere. Any of those alone makes a swap a rewri
 
 ## 1. Invocation — the minimum any suite accepts
 
-Derived from the reference oracle's live flag set, generalized. **The names are inherited
-deliberately** — renaming them to win a coupling argument would invalidate every published
-conformance number in the ecosystem, and the coupling that matters is expected values, not spelling.
+The flag names follow the reference oracle's where one exists, so that a consumer switching between
+instruments changes a binary path and not a command line. A suite accepts both the single-dash and the
+double-dash spelling of each flag.
 
 | Flag | Meaning |
 |---|---|
-| `--addr <host:port>` | the peer under test |
-| `--profile <core\|full>` | which requirement set |
-| `--requirements <id,…>` / `--category <name>` | scope the run |
-| `--peer <label>=<addr>` *(repeatable)* | ⭐ **counterparties for cross-peer requirements — see §3** |
-| `--json-out <path>` | the verdict document (§2) |
-| `--posture <file>` | ⭐ **the declared fixture posture — see §4** |
-| `--allow-skip <id,…>` | intentional skips, declared |
-| `--list-requirements` | what this suite implements, machine-readable |
+| `-addr <host:port>` | the peer under test |
+| `-channel <binding>` | the channel binding to open the session over (`plain`, `ecs`, `tls13`) |
+| `-profile core` | which check set's scope |
+| `-items <id,…>` / `-section <n>` | scope the run to some items, or to one section of the check-set document |
+| `-peer <label>=<addr>` *(repeatable)* | ⭐ **counterparties for cross-peer items — see §3** |
+| `-out <stem>` | the verdict document (§2), written as `<stem>.diag` and `<stem>.cbor` |
+| `-posture <file>` | ⭐ **the declared posture the peer was started under — see §4** |
+| `-list-items` | the item ids this suite implements, one per line, without running anything |
 
-**`--list-requirements` is the one with no precedent and it is what makes joint coverage possible.**
-It answers *"which requirements does this suite cover?"* without running anything, so
-*"suite A reaches 24 of 38 binding rows, suite B reaches 19, together 31"* becomes computable. **No
-existing instrument can answer it.**
+**`-list-items` is what makes joint coverage computable:** *"suite A implements 80 of the 136 items in
+§3, suite B implements 61, together 104"* is a question no single instrument's report can answer.
+
+**Exit codes:** `0` the run completed and every result is `PASS` or `not-applicable` · `1` the run
+completed and at least one result is anything else · `2` the run could not be made (no session, bad
+arguments, no posture). **A run that could not look exits 2 and does not write a verdict that reads as
+a run.**
 
 ---
 
-## 2. The verdict document — and six of its fields do not exist today
+## 2. The verdict document
 
-`PROPOSAL-CONFORMANCE-ORACLE-CONTRACT` §4 already specifies this. **Measured against the reference
-oracle's report struct as it stood when this document was written — read it again before relying on
-the list, since it is the one input here that moves without telling us. It carries** `peer_addr` ·
-`peer_id` · `peers` · `timestamp` ·
-`summary` · `checks` · `declared_exclusions` — **and no oracle identity, no check-set digest, no
-profile, no spec version, no requirement id and no posture.**
+One document per run, in the specification corpus's own format: **CBOR diagnostic notation**
+(RFC 8949 §8) as `<stem>.diag`, and the canonical CBOR built from it as `<stem>.cbor`, encoded by the
+protocol's canonical rules. **The `.cbor`'s sha256 is the run's identity**, so two consumers holding the
+same verdict can say so with one value. **Every result is keyed to a check-set item id**, which is the
+only thing two instruments share and so the only thing a comparison can join on.
 
-Two consequences, and the second is the tell:
-
-- `[ADR-0012]`'s citation form is specified as *"derived from this document, not typed by hand."*
-  **It cannot be. The inputs are absent.**
-- **The consumer built the producer's identity in its own tree.** `entity-core-keystone` ships
-  `core_executed_check_set_digest` and, in **its** tooling rather than ours, a check-set gate that refuses to place two peers
-  in one column unless both reports carry it. *When a consumer has to reconstruct a producer's
-  identity to compare two of its outputs, the missing field is a specification defect — not a
-  downstream inconvenience.*
-
-```jsonc
+```
 {
-  "suite":    { "name": "...", "version": "...", "commit": "..." },
-  "spec":     { "version": "0.8.2.21", "snapshot_digest": "sha256:..." },
-  "profile":  "core",
-  "requirement_set_digest": "sha256:...",   // what was RUN. the comparability anchor
-  "posture":  { /* §4 — verbatim, as data */ },
-  "peers":    [ { "label": "subject", "addr": "...", "peer_id": "..." },
-                { "label": "counterparty", "addr": "...", "peer_id": "..." } ],
-  "summary":  { "total": 0, "passed": 0, "warned": 0, "failed": 0, "skipped": 0,
-                "peer_attributable": 0 },
-  "results":  [ {
-      "requirement_id": "RB-R1",            // ⭐ THE JOIN KEY. not the check name
-      "suite_check":    "resource_bounds/r1_payload_over_limit",  // provenance only
-      "verdict":        "PASS",             // PASS | WARN | FAIL | SKIP
-      "spec_ref":       "ENTITY-CORE-PROTOCOL §4.10(a)",
+  "suite":     { "name": "...", "version": "...", "source_digest": h'...' },
+  "check_set": { "document": "CHECK-SET-ENTITY-CORE-PROTOCOL.md", "version": "0.1",
+                 "sha256": h'...' },          / the document the items were read from /
+  "spec":      { "version": "0.8.3.40", "sha256": h'...' },   / the core text that document reads /
+  "profile":   "core",
+  "channel":   "plain",
+  "posture":   { },                           / §4, verbatim, as data /
+  "peers":     [ { "label": "subject", "addr": "...", "peer_id": "..." } ],
+  "started_at": "2026-11-28T12:00:00Z",
+  "summary":   { "total": 0, "PASS": 0, "FAIL": 0, "SKIP": 0, "inconclusive": 0, "not-applicable": 0 },
+  "results":   [ {
+      "item_id":      "CORE-PLAIN-OPENING-1",     / THE JOIN KEY /
+      "oracle_check": "none",                     / copied from the item, provenance only /
+      "outcome":      "PASS",                     / PASS | FAIL | SKIP | inconclusive | not-applicable /
+      "observed":     { },                        / what was seen: status, code, the deciding field /
+      "control":      { "ran": true, "outcome": "differed", "observed": { } },
       "peer_attributable": true,
-      "domain_member":  null,               // set when the requirement is enumerated
-      "message":        "..."
+      "message":      "..."
   } ]
 }
 ```
 
-**Four rules on it:**
+**A consumer that reads only JSON** gets a JSON rendering derived from the `.diag` by a converter
+outside the suite. The rendering is never the verdict: the `.diag` and `.cbor` are.
 
-1. **`requirement_id` is the join key.** A result without one cannot be compared to another suite's
-   and is, for cross-suite purposes, noise.
-2. **`SKIP` names the reason and the surface not reached.** A skip counts as a failure for release
-   purposes (`[ADR-0012]`) — **it is never quietly a pass.**
-3. **Fail closed on could-not-look.** A suite that could not reach a surface **MUST NOT** report a
-   pass for it. *"Could not look" and "looked and found nothing" are different results*, and
-   collapsing them is the single most repeated instrument defect in this ecosystem.
-4. **`peer_attributable` is per result.** A check the peer was never asked about does not score the
-   peer — see the export's §4 for the worked case where four core-profile rows measured the oracle's
-   own libraries.
+**Five rules on it:**
+
+1. **`item_id` is the join key.** A result without one cannot be compared with another instrument's.
+   `oracle_check` is copied from the item, never computed by the suite, and it is never authority.
+2. **The outcome vocabulary is the check set's** (`GUIDE-CONFORMANCE` §3.6a). `SKIP` and
+   `inconclusive` count as not passing, and each names the reason and the surface not reached.
+3. **Fail closed on could-not-look.** A suite that could not reach a surface **MUST NOT** report a pass
+   for it. *"Could not look"* and *"looked and found nothing"* are different results.
+4. **Every result carries its negative control.** `control.ran` false is allowed only where the item
+   says no control is constructible, and then `control.outcome` says so. A `PASS` whose control did
+   not come out differently is not a `PASS`; it is `inconclusive`.
+5. **`peer_attributable` is per result.** An item run against the suite's own computation (a
+   known-answer vector) does not score the peer.
 
 ---
 
-## 3. Cross-peer requirements — the pair is a parameter
+## 3. Cross-peer items — the pair is a parameter
 
-`--peer <label>=<addr>` is repeatable, and a cross-peer requirement names the **roles** it needs, not
+`-peer <label>=<addr>` is repeatable, and a cross-peer item names the **roles** it needs, not
 the implementations. **Any peer clearing the floor is a candidate for either end.**
 
 - The verdict records **which two peers** produced each cross-peer result.
@@ -147,10 +146,10 @@ retrofit once numbers are circulating.
 
 | # | Seat | Ask |
 |---|---|---|
-| 1 | `entity-core-go` | **§2's six fields** in the report, and a `check → requirement_id` map. *Everything else here degrades gracefully; without this, a differential is impossible.* |
+| 1 | `entity-core-go` | **§2's identity fields** in the report (instrument identity, check-set digest, profile, spec version, posture). *Everything else here degrades gracefully; without this, a differential is impossible.* |
 | 2 | `entity-core-go` | **§3** — `origination`'s counterparty becomes a parameter |
-| 3 | `entity-core-keystone` · `entity-system-generator` | **key gates and baselines to `requirement_id`.** 431 pinned check names today; a swap reds all of them at once, and *the reasonable response to a false red across a whole tree is to delete the baselines* |
-| 4 | `entity-system-architecture` | ratify the contract; sweep `spec inventory` (**1 of 26**) so extension requirements are addressable |
+| 3 | `entity-core-keystone` · `entity-system-generator` | **key gates and baselines to the item id.** 431 pinned check names today; a swap reds all of them at once, and *the reasonable response to a false red across a whole tree is to delete the baselines* |
+| 4 | `entity-system-architecture` | ratify the contract; sweep `spec inventory` (**1 of 26**) so extension items are addressable |
 
 **Ask 3 pays for itself before any second suite exists** — today a re-pin that renames a check
 silently invalidates a baseline. It is the one to lead with.
@@ -160,8 +159,8 @@ silently invalidates a baseline. It is the one to lead with.
 ## 6. What this contract deliberately does not specify
 
 - **A suite's internals.** Language, runner, concurrency, how it talks to a peer. *The whole point
-  is that two suites share nothing but the requirement set and this contract.*
+  is that two suites share nothing but the check-set document and this contract.*
 - **How a suite is built or tested.** Its own concern.
 - **Who is right when two suites disagree.** That is the architecture seat's, by ruling. **This
   contract's only job is to make the disagreement legible enough to adjudicate** — and that is why
-  `requirement_id` and `posture` are mandatory and everything else is negotiable.
+  `item_id` and `posture` are mandatory and everything else is negotiable.

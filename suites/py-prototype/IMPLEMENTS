@@ -34,8 +34,9 @@ UNALLOCATED-error-response-carries-code                   unreviewed
 ECP-R47                                                   unreviewed
 ECP-R47-pending-b                                         unreviewed
 UNALLOCATED-hash-format-intersection                      unreviewed
-ECP-R66                                                   unreviewed
-ECP-R66-pending-c                                         unreviewed
+ECP-R66                                                   entity-core-protocol/v0.8.2.26
+ECP-R66-pending-c                                         entity-core-protocol/v0.8.2.26
+ECP-R66-pending-d                                         entity-core-protocol/v0.8.2.26
 ECP-R2                                                    unreviewed
 ECP-R12                                                   unreviewed
 ECP-R7-pending-b                                          unreviewed

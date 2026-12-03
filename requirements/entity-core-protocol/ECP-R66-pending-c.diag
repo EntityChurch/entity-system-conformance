@@ -3,7 +3,21 @@
     "ECP-R66-pending-c — keeps serving. The half a naive implementation fails, measured in the one",
     "way §4.10(a) leaves available.",
     "",
-    "THIRD OBLIGATION UNDER §9.1's LAST ROW. See ECP-R66-pending-b's header for why the id is arch's."
+    "THIRD OBLIGATION UNDER §9.1's LAST ROW. See ECP-R66-pending-b's header for why the id is arch's.",
+    "",
+    "RE-AUTHORED 2026-10-01 to v0.8.2.26, in the same pass as ECP-R66 and for the same reason. The",
+    "obligation text is BYTE-IDENTICAL across .21 and .26 -- the 'Rejection is clean, not collapse'",
+    "paragraph did not move -- so this is a snapshot re-pin plus two citation corrections, not a",
+    "re-reading of the rule. What DID move is the clause this file cites to EXCLUDE reading (i): §4.10(a)'s",
+    "emission shape became a §4.11 `[MUST]`. The exclusion survives, because .26 still says the close 'is",
+    "its own choice'; only the authority for saying so changed. And the bound is now DISCOVERED rather than",
+    "demanded from the posture, which is what made this file runnable against a peer that declares nothing.",
+    "",
+    "⭐ ITS non-conformant-witness ARM HAS NOW FIRED ON A REAL PEER -- see `docs/status/RUN-*` and",
+    "`suites/CONTROL-SET.diag` for which, under what posture, and against which obligation digest. Recorded",
+    "here as a FACT ABOUT THE ARM (it is reachable, so this file measures something) and deliberately",
+    "WITHOUT the peer or the outcome, which belong in the run document and not in a file a suite author",
+    "reads while authoring."
   ],
   "id_status": "pending-split",
   "under": "ECP-R66",
@@ -16,7 +30,7 @@
     "§4.10(a)",
     "§4.10(b)"
   ],
-  "snapshot": "entity-core-protocol/v0.8.2.21",
+  "snapshot": "entity-core-protocol/v0.8.2.26",
   "level": "MUST",
   "profile": [
     "core"
@@ -33,11 +47,18 @@
     "  (i)  the CONNECTION survives the refusal and remains usable;",
     "  (ii) the PEER remains available and continues to answer.",
     "",
-    "(i) IS EXCLUDED BY §4.10(a) ITSELF. Its emission shape permits the peer to \"close the connection",
-    "after a best-effort coded frame\" when the over-size condition is detected before `request_id` is",
-    "parsed. A requirement demanding same-connection survival would therefore score a peer non-conformant",
-    "for taking a path the same clause explicitly allows -- and §4.10's own parenthetical says the same",
-    "thing in three words: \"(or refuses the connection)\".",
+    "(i) IS EXCLUDED BY §4.10(a) ITSELF, AND THE WORDING OF THE EXCLUSION MOVED AT 0.8.2.25. At .21 the",
+    "emission shape was a SHOULD/MAY and permitted the peer to \"close the connection after a best-effort",
+    "coded frame\". At .26 §4.10(a) delegates the shape to §4.11 as a `[MUST]` and says of the close:",
+    "\"whether it closes afterwards is its own choice.\" ⇒ The exclusion is UNCHANGED and better grounded:",
+    "a requirement demanding same-connection survival would score a peer non-conformant for taking a path",
+    "the same clause explicitly allows -- and §4.10's own parenthetical says the same thing in three words:",
+    "\"(or refuses the connection)\".",
+    "",
+    "⚠ ONE PLACE THE CLOSE IS *NOT* FREE, and it is not this file's. §4.10's \"MUST NOT ... degrade service",
+    "to in-flight requests\" and §4.11's arm (f) bind a pre-admission refusal arriving on a MULTIPLEXED",
+    "connection beside an ADMITTED in-flight request. That is a separate obligation, it is in ECP-R66's",
+    "`split_candidates`, and nothing in this repo holds it.",
     "",
     "So this requirement is (ii), and it is measured ON A FRESH CONNECTION. That is not a weakening: (ii)",
     "is the property §4.9 cares about and the one an operator cares about. A peer that dies, wedges, or",
@@ -60,13 +81,17 @@
       "caller"
     ],
     "handlers": [],
-    "declared_limits": [
+    "declared_limits": [],
+    "discovered_limits": [
       "max_payload"
     ],
     "posture_axes": [
-      "seed_policy",
-      "declared_limits"
-    ]
+      "seed_policy"
+    ],
+    "notes": {
+      "max_payload": "DISCOVERED, from ECP-R66's shared bisection -- never demanded from the posture. Until 2026-10-01 this file required it as declared data and reported UNMEASURABLE without it, so against a peer that declares nothing it never ran. GUIDE-CONFORMANCE §7b T1.3.",
+      "antecedent": "this requirement presupposes a frame KNOWN to be over the bound (\"after refusing over-limit input\"). Without a bound there is no such frame and the row is unmeasured -- which is a precondition failure, NOT a peer result."
+    }
   },
   "declared_exclusions": {
     "in_flight_degradation": "§4.10's 'MUST NOT degrade service to in-flight requests' is not measured here — it needs a concurrent in-flight request and belongs with the §4.9 / concurrency surface. Declared rather than dropped: an unstated omission is indistinguishable from nobody having looked."
@@ -84,7 +109,7 @@
         {
           "op": "send_execute",
           "capture": "over",
-          "size": "max_payload + 1",
+          "size": "discovered_bound + 1",
           "note": "the refusal itself is ECP-R66's subject, not this one's. Any of its conformant outcomes may occur here."
         },
         {

@@ -3,4 +3,10 @@
 # Set 2026-09-13 when suite 1 first ran: 50 files had been authored and 0 executed (AP-9). A requirement
 # nobody has run has not been shown to measure anything, so the count may only go DOWN. Lower this number
 # when a suite implements more; tools/requirement-gate.py fails the tree if the count rises above it.
-22
+#
+# 22 -> 21 on 2026-10-01. ECP-R66-pending-d, which had declared itself `unreachable` (no observable surface)
+# since 2026-09-11 and was therefore never going to be implemented by anybody. It is one-sided, not
+# unreachable, and its witness was already being printed unscored by our own instrument. ⚠ NOTE WHAT THIS
+# MEANS FOR THE RATCHET: a file that declares itself unmeasurable sits in this count forever and reads as
+# honest backlog. Re-reading the exclusions is how this number falls, not only authoring new checks.
+21

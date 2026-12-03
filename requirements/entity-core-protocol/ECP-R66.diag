@@ -4,18 +4,45 @@
     "",
     "THE FIRST REQUIREMENT AUTHORED IN THIS REPO, and it was chosen because it is small enough to",
     "finish and rich enough to break the format. It did both: see",
-    "docs/status/FINDINGS-FROM-AUTHORING.md F1 and F2."
+    "docs/status/FINDINGS-FROM-AUTHORING.md F1 and F2.",
+    "",
+    "RE-AUTHORED 2026-10-01 against v0.8.2.26, and the re-authoring changed TWO independent things.",
+    "Both are recorded here rather than folded silently, because this file had been RUN on six peers",
+    "and the .21 reading is what the suite was scoring.",
+    "",
+    "  (1) THE BOUND IS DISCOVERED, NOT DEMANDED. The .21 file required `max_payload` as declared",
+    "      posture data and reported SKIP -- UNMEASURABLE without it. `GUIDE-CONFORMANCE` §7b T1.3",
+    "      governs: \"any finite declared bound is conformant, so the probe discovers it from a",
+    "      `413 payload_too_large` on staging and sizes below it; a 413 on staging is a sizing input,",
+    "      never a SKIP.\" The instrument was already recording the discovery signal and discarding it",
+    "      -- its own unscored witness read `prefix 4294967295, no body: 413 payload_too_large`,",
+    "      printed beside the SKIP.",
+    "  (2) THE EMISSION SHAPE BECAME A MUST AT 0.8.2.25, and this file's reading was built on the",
+    "      permissiveness it removed. .21 read \"SHOULD emit ... and otherwise MAY close the connection",
+    "      after a best-effort coded frame\"; .26 reads \"§4.11 governs it [MUST] -- the peer MUST emit",
+    "      a 413 EXECUTE_RESPONSE correlated by request_id where the id is available, and otherwise a",
+    "      best-effort coded frame; whether it closes afterwards is its own choice.\" The frame is no",
+    "      longer optional in either branch; only the CLOSE is discretionary. Upstream's own revision",
+    "      note says the old wording \"made the easiest member of the class the only permissive one\".",
+    "",
+    "⛔ NEITHER CHANGE WAS FOUND BY REVIEWING THIS FILE. (1) came from a packet we were only cc'd on",
+    "and (2) came from diffing §4.10 across the two snapshots while acting on (1). A requirement held at",
+    "a stale snapshot does not announce which clause moved."
   ],
   "id": "ECP-R66",
   "id_status": "allocated",
-  "title": "An inbound EXECUTE over the peer's configured maximum wire size is refused with 413 payload_too_large",
+  "title": "An inbound EXECUTE over the peer's maximum wire size is refused with 413 payload_too_large",
   "spec": "ENTITY-CORE-PROTOCOL §4.10(a)",
   "spec_also": [
+    "§4.11 (the pre-admission refusal class, which governs the emission shape as of 0.8.2.25)",
     "§9.1 (the floor row this id binds)",
-    "§3.3 (status/code table)"
+    "§3.3 (status/code table)",
+    "§1.6 (the 4-byte length prefix the discovery probe states a size in)",
+    "GUIDE-CONFORMANCE §7b T1.3 (discover the bound by staging; a 413 is a sizing input, never a SKIP)"
   ],
-  "snapshot": "entity-core-protocol/v0.8.2.21",
+  "snapshot": "entity-core-protocol/v0.8.2.26",
   "level": "MUST",
+  "level_basis": "keyword",
   "profile": [
     "core"
   ],
@@ -28,11 +55,39 @@
     "       with `413 payload_too_large`;",
     "  (ii) \"the default maximum MUST be finite (an unbounded/absent default is non-conformant)\".",
     "",
-    "THIS FILE IS (i). (ii) is a property of the peer's configuration rather than of a response, and it",
-    "is not decidable from any single exchange -- no finite probe distinguishes \"the bound is 2 GiB\" from",
-    "\"there is no bound\". It is carried as `ECP-R66-pending-d` with its measurement problem stated, not",
-    "silently folded in here, because folding it in would produce a requirement that passes on a peer",
-    "with no bound at all whenever the probe is smaller than the machine.",
+    "THIS FILE IS (i). (ii) is carried as `ECP-R66-pending-d`, which at v0.8.2.26 is no longer declared",
+    "`unreachable`: a 413 at a stated size N witnesses a bound that is finite and <= N. See that file --",
+    "the clause is positively decidable and negatively undecidable, which is a different state from",
+    "having no surface at all, and this file's own discovery probe is what produces its witness.",
+    "",
+    "HOW THE BOUND IS OBTAINED, AND WHY NOT FROM THE POSTURE. §4.10 is deliberate that the value is not",
+    "ours to fix: \"the protocol is deliberately silent on *what* the limit values are\", \"values are",
+    "informative recommended defaults, not normative constants\", and the contract is \"enforce a finite",
+    "*declared* bound ... never 'pick this number'.\" A requirement that DEMANDS the number as declared",
+    "posture data therefore asks the run to supply something the specification declines to pin, and the",
+    "one value on offer -- 16 MiB -- is the reference cohort's choice, not a requirement. Passing it in",
+    "would import the reference implementation's assumption into the instrument built not to make it.",
+    "`GUIDE-CONFORMANCE` §7b T1.3 sanctions the alternative: the probe DISCOVERS the bound.",
+    "",
+    "⭐ THE DISCOVERY PROBE IS THE §1.6 LENGTH PREFIX, AND §4.10(a) NAMES THE MECHANISM. The clause",
+    "requires the refusal \"before fully buffering or decoding it where the transport allows\", and",
+    "0.8.2.25's revision note says the condition \"is detected at the length prefix, with the connection",
+    "intact and nothing spent.\" So a probe may STATE a size without sending a body:",
+    "",
+    "  * a stated size ABOVE the bound is refused at the prefix -- the body is never required;",
+    "  * a stated size AT OR BELOW the bound leaves the peer waiting for a body that does not arrive.",
+    "",
+    "Those two outcomes are distinguishable, so the bound is recoverable by bisection over the 32-bit",
+    "prefix space at a cost of four bytes and one connection per step. ⚠ THE SECOND OUTCOME IS NOT A",
+    "PEER DEFECT and MUST NOT be scored as one: a peer that buffers before checking is explicitly",
+    "permitted (\"where the transport allows\"), and against such a peer discovery simply does not",
+    "converge -- which is INCONCLUSIVE for the measurement, never a FAIL for the peer.",
+    "",
+    "⚠ AND THE QUIET BRANCH IS NOT ASSERTED AGAINST §4.11 HERE. A stated-but-unsent body is a truncated",
+    "frame, which §4.11 arm (1b) requires be answered `400 invalid_request` with the close FORCED. This",
+    "file does not score that -- the probe waits a bounded time and a peer is entitled to its own",
+    "§6.11(c) deadline first, so 'quiet so far' is not 'never answered'. Recorded as a declared",
+    "exclusion and as a coverage question, not left blank.",
     "",
     "WHAT THE REFUSAL MUST CARRY. §4.10's error table binds `payload_too_large` to 413 and the pairing",
     "is the assertion: a 413 with a different code, or the right code under a different status, is a",
@@ -41,27 +96,37 @@
     "substring of the response, because the value appears under a wrong key just as readably as under the",
     "right one.",
     "",
-    "WHAT IS *NOT* REQUIRED, AND THIS IS THE PART A NAIVE CHECK GETS WRONG. §4.10(a)'s emission shape is",
-    "explicitly permissive: the peer \"SHOULD emit a 413 EXECUTE_RESPONSE correlated by `request_id` when",
-    "the id is available, and otherwise MAY close the connection after a best-effort coded frame.\" The",
-    "over-size condition may be detected before `request_id` has been parsed -- that is the whole reason",
-    "the clause exists -- so:",
+    "THE EMISSION SHAPE AT v0.8.2.26, which is where the .21 reading of this file was wrong. §4.10(a)",
+    "now delegates the shape to §4.11 as a `[MUST]`: \"the peer MUST emit a `413` EXECUTE_RESPONSE",
+    "correlated by `request_id` where the id is available, and otherwise a **best-effort coded frame**;",
+    "whether it closes afterwards is its own choice.\" Consequences for the arms:",
     "",
-    "  * a correlated 413 on the open connection is conformant;",
-    "  * a best-effort coded frame followed by a CLOSE is conformant;",
-    "  * and therefore A CHECK THAT REQUIRES THE CONNECTION TO SURVIVE THE REFUSAL IS ASSERTING MORE",
-    "    THAN §4.10(a) REQUIRES.",
+    "  * A CODED FRAME IS REQUIRED ON BOTH BRANCHES. There is no branch on which the frame is optional,",
+    "    so a bare close is non-conformant under §4.11's MUST -- not, as the .21 file argued, because",
+    "    §4.10(a)'s MAY was 'close AFTER a best-effort coded frame'. Same verdict, different authority,",
+    "    and the authority is the half that moved.",
+    "  * THE CLOSE IS FREE, SO A CHECK STILL MUST NOT REQUIRE THE CONNECTION TO SURVIVE. The .21 file's",
+    "    conclusion survives its premise: 'whether it closes afterwards is its own choice' is explicit.",
+    "    `keeps serving` is measured on a FRESH connection in `ECP-R66-pending-c` for that reason.",
+    "  * ⛔ BUT THE CLOSE IS NOT FREE ON A MULTIPLEXED CONNECTION, AND THAT IS A SEPARATE OBLIGATION WE",
+    "    DO NOT HOLD. §4.10's \"MUST NOT ... degrade service to in-flight requests\" and §4.11's arm (f)",
+    "    bind a pre-admission refusal arriving beside an ADMITTED in-flight request: that request still",
+    "    receives its response. It is independently failable, it is not this file, and it is recorded in",
+    "    `split_candidates` below rather than widened into these arms.",
+    "  * CORRELATION IS NOT ASSERTED, and the reason is that the MUST is conditioned on peer-internal",
+    "    state. \"Where the id is available\" is available to the PEER at the point of detection; §4.10(a)",
+    "    exists precisely because the over-size condition may be caught before `request_id` is parsed. No",
+    "    wire observation distinguishes 'the id was available and the peer declined to correlate' from",
+    "    'the id was never parsed'. The shape is RECORDED as a witness on every run and scored on",
+    "    neither branch. That the clause strengthened to MUST in a dimension no check can reach is a",
+    "    coverage question, not a requirement we may invent an answer to.",
     "",
-    "The arms below are built so that either conformant shape passes, and the discrimination that matters",
-    "-- refused versus accepted -- is preserved in both. `keeps serving` is a real and separate obligation",
-    "(§4.10's \"Rejection is clean, not collapse\") and is `ECP-R66-pending-c`, where it is measured on a",
-    "FRESH connection precisely because §4.10(a) permits closing the old one.",
-    "",
-    "\"BEFORE FULLY BUFFERING OR DECODING IT WHERE THE TRANSPORT ALLOWS\" is not asserted here. It is",
-    "conditioned on the transport (\"where the transport allows\"), it describes an internal ordering, and",
-    "no wire observation distinguishes a peer that buffered-then-refused from one that refused early.",
-    "Recorded rather than dropped: an unasserted clause is a declared exclusion, and a blank is",
-    "indistinguishable from nobody having looked."
+    "\"BEFORE FULLY BUFFERING OR DECODING IT WHERE THE TRANSPORT ALLOWS\" is not asserted as an ordering.",
+    "It is conditioned on the transport, it describes an internal sequence, and no wire observation",
+    "distinguishes a peer that buffered-then-refused from one that refused early. ⚠ Note the asymmetry",
+    "the discovery probe introduces: a peer that answers a prefix-only probe has DEMONSTRATED the early",
+    "refusal, but a peer that stays quiet has not demonstrated the late one -- it may simply be waiting.",
+    "The positive observation is recorded where it occurs; the negative is never inferred."
   ],
   "preconditions": {
     "grants": [],
@@ -69,32 +134,75 @@
       "caller"
     ],
     "handlers": [],
-    "declared_limits": [
+    "declared_limits": [],
+    "discovered_limits": [
       "max_payload"
     ],
     "posture_axes": [
-      "seed_policy",
-      "declared_limits"
+      "seed_policy"
     ],
     "notes": {
-      "max_payload": "the peer's CONFIGURED maximum, obtained from the run's posture. 16 MiB is §4.10's non-normative recommendation and MUST NOT be assumed."
+      "max_payload": "DISCOVERED BY THE PROBE, never supplied by the run. 16 MiB is `ENTITY-CORE-PROTOCOL` §4.10's non-normative recommendation and MUST NOT be assumed -- and it MUST NOT be accepted from the posture either, which is the stronger form of the same rule and the one this file got wrong until 2026-10-01. The governing measurement procedure is `GUIDE-CONFORMANCE` §7b T1.3.",
+      "declared_limits": "DELIBERATELY EMPTY, and the empty value is the requirement. If a run DOES declare a max_payload, it is used only as a CROSS-CHECK against the discovered value and never as the probe's input; a declared value that disagrees with the enforced one is a finding about the deployment, and a check that consumed the declaration instead of measuring could not have seen it."
     }
   },
   "arm": [
     {
-      "name": "refused",
+      "name": "discovery",
       "kind": "conformant",
-      "given": "an inbound EXECUTE whose wire size exceeds the declared max_payload by one byte",
-      "why": "§4.10(a)'s MUST. One byte over, not a gratuitous multiple: a check that sends 10x the bound cannot tell an enforced bound from a transport that failed under load.",
+      "given": "an established session, and a §1.6 length prefix stating a size with no body following it",
+      "why": "obtains the bound the other arms are built from, and is itself the (i) measurement: the refusal that terminates the search IS a refusal for size, carrying the code. GUIDE-CONFORMANCE §7b T1.3.",
       "step": [
         {
           "op": "connect",
-          "note": "§4.1 handshake. Completed BEFORE the oversize frame, so a failure here is a precondition failure and not this requirement's."
+          "note": "§4.1 handshake. A failure here is a precondition failure, not this requirement's."
+        },
+        {
+          "op": "send_length_prefix",
+          "capture": "ceiling_probe",
+          "size": "0xFFFFFFFF",
+          "note": "the largest size a §1.6 prefix can state. Four bytes on the wire; no body is sent and none is required, because the clause permits detection at the prefix."
+        },
+        {
+          "op": "bisect_length_prefix",
+          "capture": "bound",
+          "note": "between the largest size that does NOT draw a 413 and the smallest that does. One connection and four bytes per step; ~32 steps over the 32-bit space. The converged pair is the bound and is reported as a RUN OUTPUT."
+        }
+      ],
+      "accept": [
+        {
+          "outcome": "bound_discovered",
+          "status": 413,
+          "code": "payload_too_large",
+          "why": "a stated size above the bound drew the coded refusal, and a stated size one byte below it did not. The bound is enforced, finite, and <= the refusing size."
+        }
+      ],
+      "refuse": [
+        {
+          "outcome": "refused_at_every_stated_size",
+          "why": "a peer that answers 413 to every statable size, including sizes a conformant caller would use, is not enforcing a bound -- it is refusing traffic. The handshake having succeeded makes this incoherent rather than merely strict, so it is reported as a suite-visible anomaly, not scored as (i) holding."
+        }
+      ],
+      "inconclusive": [
+        {
+          "outcome": "no_413_at_any_stated_size",
+          "why": "⛔ NOT A FAILURE. The peer buffers before checking, which \"where the transport allows\" permits; or its bound exceeds what a 4-byte prefix can state. Discovery does not converge, (i) is not measured, and the verdict says so. A body-bearing probe would be needed and is not affordable blind."
+        }
+      ]
+    },
+    {
+      "name": "refused",
+      "kind": "conformant",
+      "given": "a well-formed inbound EXECUTE whose wire size exceeds the DISCOVERED bound by one byte",
+      "why": "§4.10(a)'s MUST, driven with a real envelope rather than a bare prefix, so the refusal is attributable to size on an input that is otherwise complete and well-formed. One byte over, not a gratuitous multiple: a check that sends 10x the bound cannot tell an enforced bound from a transport that failed under load.",
+      "step": [
+        {
+          "op": "connect"
         },
         {
           "op": "send_execute",
           "capture": "over",
-          "size": "max_payload + 1",
+          "size": "discovered_bound + 1",
           "note": "the payload is padded to size; its content is irrelevant and MUST be well-formed, so that a refusal cannot be attributed to malformedness (that is what the control arm proves)."
         }
       ],
@@ -103,31 +211,35 @@
           "outcome": "coded_response",
           "status": 413,
           "code": "payload_too_large",
-          "why": "the SHOULD-preferred shape: correlated by request_id, connection intact."
+          "why": "§4.11's MUST, correlated branch. The correlation itself is recorded, not asserted -- see the reading."
         },
         {
           "outcome": "coded_frame_then_close",
           "status": 413,
           "code": "payload_too_large",
-          "why": "§4.10(a)'s explicit MAY, for the case where the over-size condition is detected before request_id is parsed."
+          "why": "§4.11's MUST, best-effort branch, followed by a close that \"is its own choice\" (§4.10(a) at 0.8.2.25). The FRAME is what is required; the close is not the concession the .21 reading of this file took it for."
         }
       ],
       "refuse": [
         {
           "outcome": "accepted",
-          "why": "THE FAILURE THIS REQUIREMENT EXISTS TO CATCH: a 200, or any response indicating the envelope was processed, means no finite bound was enforced on this input."
+          "why": "THE FAILURE THIS REQUIREMENT EXISTS TO CATCH: a 200, or any response indicating the envelope was processed, means no bound was enforced on this input."
         },
         {
           "outcome": "close_without_code",
-          "why": "a bare close is NOT conformant: §4.10(a)'s MAY is 'close AFTER a best-effort coded frame'. A peer that drops the connection silently leaves the caller unable to distinguish a bound from a crash, which is the §4.9(c) deliver-or-signal floor."
+          "why": "a bare close is non-conformant: §4.11 requires a coded frame on BOTH branches as of 0.8.2.25, so there is no reading on which the frame may be skipped. A peer that drops the connection silently leaves the caller unable to distinguish a bound from a crash, which is the §4.9(c) deliver-or-signal floor, and §4.6 and §5.2a each forbid the bare close independently."
+        },
+        {
+          "outcome": "wrong_code_or_status",
+          "why": "§4.10's table binds the pair. `413` under another code, or `payload_too_large` under another status, is a different failure to a caller keying on the code."
         }
       ]
     },
     {
       "name": "control",
       "kind": "negative-control",
-      "given": "an inbound EXECUTE one byte UNDER the declared max_payload, otherwise byte-identical",
-      "why": "MANDATORY ANTI-VACUITY. It proves the refusal arm discriminates on SIZE and not on the request being malformed, unauthorized, or routed to a missing handler -- every one of which also produces a non-200 and would make the refusal arm pass against a peer that enforces no bound at all.",
+      "given": "an inbound EXECUTE one byte UNDER the discovered bound, otherwise byte-identical",
+      "why": "MANDATORY ANTI-VACUITY. It proves the refusal arm discriminates on SIZE and not on the request being malformed, unauthorized, or routed to a missing handler -- every one of which also produces a non-200 and would make the refusal arm pass against a peer that enforces no bound at all. ⭐ Against a DISCOVERED bound it does a second job the .21 file could not: it is the `lo` side of the bisection, so the pair demonstrates the boundary is where the measurement says it is, to the byte.",
       "step": [
         {
           "op": "connect"
@@ -135,7 +247,7 @@
         {
           "op": "send_execute",
           "capture": "under",
-          "size": "max_payload - 1"
+          "size": "discovered_bound - 1"
         }
       ],
       "accept": [
@@ -147,18 +259,61 @@
       ]
     },
     {
+      "name": "declared-vs-enforced",
+      "kind": "negative-control",
+      "given": "a run that ALSO declares a max_payload in its posture, and a discovered bound",
+      "why": "runs only when a declaration happens to be present, and it is free. It is the control on the POSTURE rather than on the peer: a declared value that disagrees with the enforced one means the run's recorded preconditions misdescribe what was measured. Scored against the DEPLOYMENT, never against the peer, and absent entirely when nothing was declared.",
+      "step": [
+        {
+          "op": "compare",
+          "capture": "declared_vs_discovered"
+        }
+      ],
+      "accept": [
+        {
+          "outcome": "agree",
+          "why": "the posture describes the peer that answered."
+        }
+      ],
+      "refuse": [
+        {
+          "outcome": "disagree",
+          "why": "the declaration and the enforcement are different numbers. Not a peer defect and not scored as one -- a finding about the run's own declared posture, which is the thing this seat was founded on writing down."
+        }
+      ]
+    },
+    {
       "name": "non-conformant-witness",
       "kind": "non-conformant",
-      "given": "a peer with no finite inbound bound, sent max_payload + 1 bytes",
-      "expect": "the envelope is processed and answered on its merits, or the peer allocates without limit",
-      "why": "the shape the requirement rejects, stated so a suite author can build the negative-control fixture and so a reviewer can check the arms actually separate."
+      "given": "a peer with no enforced inbound bound, sent a stated size of 0xFFFFFFFF and then an over-size envelope",
+      "expect": "no 413 at any statable size; the envelope is processed and answered on its merits, or the peer allocates without limit",
+      "why": "the shape the requirement rejects, stated so a suite author can build the negative-control fixture and so a reviewer can check the arms actually separate. ⚠ Note that THIS witness is not reliably separable from a permitted buffering peer by prefix probes alone -- which is why the discovery arm reports it INCONCLUSIVE rather than FAIL, and why the honest ceiling on (i) is stated in the reading."
     }
   ],
   "notes": {
     "peer_attributable": true,
     "oracle_check": "resource_bounds/r1_payload_over_limit",
-    "oracle_note": "cross-reference for the differential run only. Its expected values were not read while authoring, and this file's reading is derived from §4.10(a) alone."
+    "oracle_note": "cross-reference for the differential run only. Its expected values were not read while authoring, and this file's reading is derived from §4.10(a), §4.11 and GUIDE-CONFORMANCE §7b T1.3.",
+    "oracle_moved_too": "⚠ RECORDED BECAUSE IT IS A COVERAGE SIGNAL, NOT A SOURCE. `entity-core-go` reports (2026-10-01) that its own T1.3 now discovers the ceiling by probing down on a 413, and that its PRIOR code attributed every staging failure -- a 413 included -- to missing write grants. That is the same defect as this file's, in the other instrument, on the same clause: one called the 413 a missing grant, the other called it UNMEASURABLE. Neither read it as the sizing input the guide says it is. Nothing in this file's arms or expected values came from theirs."
   },
+  "split_candidates": [
+    {
+      "clause": "§4.10 \"MUST NOT ... degrade service to in-flight requests\" + §4.11 arm (f), restricted to the oversize member",
+      "obligation": "a pre-admission 413 arriving on a MULTIPLEXED connection beside an admitted in-flight request does not cost that request its response",
+      "why_not_here": "independently failable, needs a multiplexed session with an admitted request in flight, and §4.11 scopes arm (f) to the members whose frame was consumed whole -- so it is a sibling of this file, not a widening of it. Nothing in this repo holds it.",
+      "found": "2026-10-01, while re-authoring this file from v0.8.2.21 to v0.8.2.26"
+    }
+  ],
+  "coverage_questions": [
+    {
+      "q": "§4.11 arm (1b) requires a truncated frame be answered `400 invalid_request` with the close FORCED. The discovery probe manufactures a truncated frame on every under-bound step and observes the peer stay quiet for the probe's bounded wait. Is there a deadline by which (1b)'s answer is owed, or does §6.11(c) leave 'quiet' conformant indefinitely?",
+      "why_it_matters": "it decides whether the discovery probe's own quiet branch is evidence of anything. Today this file asserts nothing from it."
+    },
+    {
+      "q": "§4.10(a)'s correlation clause became a `[MUST]` at 0.8.2.25, conditioned on \"where the id is available\" -- which is peer-internal and not wire-decidable. Is the correlated branch intended to be checkable, and if so by what observation?",
+      "why_it_matters": "a MUST no check set can reach is a MUST the cohort satisfies by assertion. Recorded here rather than resolved, per prohibition 2."
+    }
+  ],
   "predicted_disagreement": {
     "against": "resource_bounds/r1_payload_over_limit",
     "prediction": "the reference check requires the peer to remain answerable ON THE SAME CONNECTION after the refusal",
@@ -167,6 +322,7 @@
     "if_false": "our reading of the emission shape is too permissive and this file is wrong. Fix here.",
     "unsettled": "we have read the register's description, NOT the check's source ([prohibition 3]). This is a prediction about behaviour, and only a run settles it.",
     "settled": "2026-09-12 — ⛔ FALSE. The reference check accepts both a 413 frame and a close, closes the probe connection, and measures keeps-serving on a FRESH connection; unchanged since 2026-08-24, so it predates the prediction. Settled by a separate read-only analysis of the check's source at entity-core-go 55c2146 (not by a run) — reading the source to SETTLE a behavioural prediction is the differential, not authoring; nothing in this file's reading or arms was taken from it, and nothing changes. What the prediction actually caught was F1, the design doc's RB-R1 example, and arch's 'confirmed independently' (ROUTING-2026-09-12-c §3.2) confirmed F1, not this check: both sides conflated the prototype with the oracle.",
-    "if_false_was_wrong": "the `if_false` above says a false prediction means 'our reading is too permissive and this file is wrong'. It does not: the prediction was about the ORACLE, and its failing means the oracle and this file AGREE. A prediction's if_false must state what the outcome means for the thing predicted about, not for us. Recorded rather than rewritten, because a retrofitted if_false is exactly what the gate's rule exists to prevent."
+    "if_false_was_wrong": "the `if_false` above says a false prediction means 'our reading is too permissive and this file is wrong'. It does not: the prediction was about the ORACLE, and its failing means the oracle and this file AGREE. A prediction's if_false must state what the outcome means for the thing predicted about, not for us. Recorded rather than rewritten, because a retrofitted if_false is exactly what the gate's rule exists to prevent.",
+    "still_true_at_v0.8.2.26": "⚠ the settlement is retained unchanged and is NOT re-derived from the new snapshot. What moved at 0.8.2.25 is the authority for the emission shape (§4.10(a) MAY -> §4.11 MUST), not the same-connection question the prediction was about, and the oracle's accepted shapes as recorded in the 2026-09-12 analysis are conformant under both readings. ⛔ This is a claim about the TEXT, not a re-run: nothing here re-measures the oracle at its current HEAD."
   }
 }

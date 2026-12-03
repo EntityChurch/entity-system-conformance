@@ -12,6 +12,7 @@ Verdicts:
 from __future__ import annotations
 
 import os
+import time
 import traceback
 from dataclasses import dataclass, field
 
@@ -49,7 +50,19 @@ class Ctx:
     sign_message: str
     pre_dispatch_layer: bool
     quiet_wait: float  # how long "no response" is waited for, in the arms that accept it
-    declared_max_payload: int | None = None  # §4.10(a)'s configured bound, from the posture; None = undeclared
+    # ⚠ §4.10(a)'s bound is DISCOVERED, not declared — GUIDE-CONFORMANCE §7b T1.3. This field is kept only as a
+    # CROSS-CHECK on the run's own posture (ECP-R66's declared-vs-enforced arm) and is never the probe's input. It used
+    # to be the input, and a run that did not pass it reported UNMEASURABLE while the instrument's own unscored witness
+    # held the answer.
+    declared_max_payload: int | None = None
+    discovery_wait: float = 1.5  # per prefix-probe step: how long to wait before calling a step "not refused for size"
+    # ⚠ The bisection costs ~34 connect/close cycles — an order of magnitude more than any other check here — so it can
+    # accidentally measure §4.10(c)'s connection bound instead of §4.10(a)'s payload bound. keystone's `typescript` peer
+    # stopped accepting partway through the first run of it. This pause is what keeps the two apart.
+    discovery_pause: float = 0.05
+    # Memo for the one bisection the §4.10(a) family shares. ⛔ Computed ONCE per run: three checks read it, and three
+    # independent bisections would be three chances to get the same bytes wrong, plus 3x the connections.
+    _payload_discovery: object = None
 
 
 def _handshake(ctx: Ctx, res: Result) -> wire.Session | None:
@@ -1534,43 +1547,262 @@ def padded_execute(s: wire.Session, rid: str, payload_len: int) -> bytes | None:
     return None
 
 
-def _oversize_prefix_witness(ctx: Ctx, res: Result) -> None:
-    """UNSCORED, and only when no bound is declared: the largest length a §1.6 prefix can state, with no body, on an
-    established session. Whether that is over the peer's bound is unknowable without the declaration, so nothing is
-    concluded from it — it records what the peer DOES, which is the evidence the declaration ask (X4) is argued from."""
-    s = _handshake(ctx, Result("", "", ""))
-    if s is None:
-        res.witnesses["max_prefix_probe"] = "could not look: handshake failed"
-        return
-    s.conn.send(MAX_PREFIX.to_bytes(4, "big"))
-    o = s.read_response(ctx.quiet_wait)
-    after = s.read_response(1.0) if o.kind == "response" else None
-    s.conn.close()
-    res.witnesses["max_prefix_probe"] = f"prefix {MAX_PREFIX}, no body: {o.brief()}" + (f"; then {after.brief()}" if after else "")
+@dataclass
+class Discovery:
+    """The result of bisecting §4.10(a)'s bound over the §1.6 prefix space. A RUN OUTPUT, never an input.
+
+    ⭐ WHY THIS EXISTS AT ALL. Until 2026-10-01 this family demanded `max_payload` as declared posture data and
+    reported `SKIP — UNMEASURABLE under this posture` without it, while printing, two lines below, an unscored witness
+    reading `prefix 4294967295, no body: 413 payload_too_large`. GUIDE-CONFORMANCE §7b T1.3: "any finite declared bound
+    is conformant, so the probe discovers it from a `413 payload_too_large` on staging and sizes below it; a 413 on
+    staging is a sizing input, never a SKIP."
+    """
+    bound: int | None = None          # largest stated size NOT refused for size; None if the bisection did not converge
+    refused_at: int | None = None     # smallest stated size refused 413 payload_too_large
+    steps: int = 0                    # prefix probes spent, each 4 bytes and one connection
+    ceiling: str = ""                 # what the 0xFFFFFFFF probe did, recorded verbatim
+    converged: bool = False
+    refused_everything: bool = False  # 413 even at a size a conformant caller would send — not a bound, a closed door
+    # ⛔ F57's distinction, and it is NOT the same as `not converged`. "The peer was never reached" is not an observation
+    # of any peer; "the peer answered and never refused for size" is an observation this surface cannot resolve. The
+    # first MUST stay a could-not-look SKIP, the second is INCONCLUSIVE. Collapsing them was caught by tests/
+    # test_manifest.py::NoPeer the first time this discovery path ran — the one test that fails when they are conflated.
+    could_not_look: bool = False
+    # ⭐ DID THE PEER ANSWER AT ALL, AT THE START OF THIS FAMILY? Not the same question as `could_not_look`, and the
+    # difference is a peer-attributable failure. If first contact succeeded and a later connection is refused, the peer
+    # WAS serving and has stopped — and "the peer stopped accepting connections" is then an OBSERVATION, not a
+    # could-not-look (Result.unreachable_is_observation). ECP-R66-pending-c owns that obligation (§4.10 "Rejection is
+    # clean, not collapse"), and without this flag it reported SKIP for a peer that had crashed mid-run.
+    first_contact_ok: bool = False
+    retries: int = 0   # handshakes that had to be attempted twice. Recorded so "it took two tries" is never invisible.
+    note: str = ""
+
+    def brief(self) -> str:
+        if self.could_not_look:
+            return f"could not look ({self.steps} probe(s) attempted): {self.note}"
+        if self.refused_everything:
+            return f"refused 413 at every stated size down to 0 ({self.steps} probes) — not an enforced bound"
+        if self.converged:
+            return (f"bound {self.bound} ({self.bound / 1048576:.3f} MiB): accepted {self.bound}, "
+                    f"413 payload_too_large at {self.refused_at} ({self.steps} probes, 4 bytes each"
+                    + (f", {self.retries} retried" if self.retries else "") + ")")
+        return f"did not converge ({self.steps} probes): {self.note}"
+
+
+def _prefix_refused_for_size(ctx: Ctx, declared: int, d: Discovery, attempts: int = 2) -> bool | None:
+    """Does the peer answer `413 payload_too_large` to a §1.6 prefix STATING `declared` bytes, with no body sent?
+
+    None = could not look (the handshake failed). ⛔ Anything that is not a 413/payload_too_large counts as NOT refused
+    FOR SIZE — a 400, a close, or silence all mean "this size was not rejected as too large", which is the only
+    predicate the bisection needs. Reading silence as "accepted" is sound for the bisection and is NOT a claim that the
+    peer accepted the frame: a stated-but-unsent body is a truncated frame, and what §4.11(1b) owes it is a separate
+    question this probe deliberately does not ask (ECP-R66's coverage_questions).
+
+    ⛔ ONE RETRY ON A FAILED HANDSHAKE, AND IT IS NOT THE FORBIDDEN KIND OF RE-RUN. "A disagreement is triaged, never
+    re-run" is about two judgements differing; this is a CONNECTION that did not open, which is not a judgement at all.
+    The bisection needs ~34 of them in quick succession — an order of magnitude more than any other check here — and on
+    keystone's `typescript` peer that cost voided the whole measurement partway through (bracket 16777215..33554431).
+    The retry count is recorded, so "it took two tries" is never invisible.
+    """
+    for attempt in range(attempts):
+        if attempt:
+            d.retries += 1
+            time.sleep(ctx.discovery_pause * 4)  # back off once before giving up on this size
+        s = wire.handshake(ctx.addr, Identity(), ctx.timeout, ctx.sign_message)
+        if isinstance(s, wire.HandshakeFailure):
+            continue
+        try:
+            s.conn.send(declared.to_bytes(4, "big"))
+            o = s.read_response(ctx.discovery_wait)
+            return o.kind == "response" and o.status == 413 and o.code == "payload_too_large"
+        finally:
+            s.conn.close()
+            # Be a polite client: ~34 connect/close cycles with no pause is a connection-rate probe nobody asked for,
+            # and §4.10(c) lets a peer bound concurrent connections. The pause is the difference between measuring the
+            # payload bound and accidentally measuring the connection bound.
+            time.sleep(ctx.discovery_pause)
+    return None
+
+
+def discover_payload_bound(ctx: Ctx) -> Discovery:
+    """Bisect §4.10(a)'s enforced bound using prefix-only probes. Memoized on the Ctx: ONE bisection per run.
+
+    §4.10(a) requires the refusal "before fully buffering or decoding it where the transport allows", and 0.8.2.25's
+    revision note says the condition "is detected at the length prefix, with the connection intact and nothing spent."
+    So a probe may STATE a size without sending a body — four bytes and one connection per step, ~32 steps over the
+    32-bit space, no large payloads anywhere.
+
+    ⛔ A NON-CONVERGING RUN IS NOT A PEER DEFECT. A peer that buffers before checking is explicitly permitted, and a
+    bound at or above 2^32 cannot be stated in a §1.6 prefix at all. Both read as "no 413 at the ceiling", and the
+    caller reports INCONCLUSIVE — never FAIL. The asymmetry is ECP-R66-pending-d's declared ceiling.
+    """
+    if isinstance(ctx._payload_discovery, Discovery):
+        return ctx._payload_discovery
+    d = Discovery()
+    ctx._payload_discovery = d
+
+    top = _prefix_refused_for_size(ctx, MAX_PREFIX, d)
+    d.steps += 1
+    if top is None:
+        d.could_not_look = True
+        d.ceiling = "could not look: handshake failed"
+        d.note = "the handshake failed, so the peer was never asked"
+        return d
+    d.first_contact_ok = True
+    d.ceiling = f"prefix {MAX_PREFIX}: {'413 payload_too_large' if top else 'not refused for size'}"
+    if not top:
+        d.note = (f"no 413 at {MAX_PREFIX}, the largest size a §1.6 prefix can state. Consistent with a bound >= 2^32, "
+                  f"with a peer that buffers before checking (§4.10(a) permits it), and with no bound at all — this "
+                  f"surface does not separate them")
+        return d
+
+    # Invariant from here down: `lo` is not refused for size, `hi` is.
+    lo, hi = 0, MAX_PREFIX
+
+    # ── THE FAST PATH, and read the next paragraph before judging it ────────────────────────────
+    #
+    # ⛔ THIS IS A SEARCH ORDER, NOT AN ASSUMPTION, AND THE DISTINCTION IS THE ONE ECP-R66 IS BUILT ON. The file says
+    # 16 MiB "MUST NOT be assumed" — §4.10 calls the values "informative recommended defaults, not normative constants".
+    # Nothing here assumes one: every candidate is CONFIRMED FROM BOTH SIDES before it is believed (C accepted and C+1
+    # refused), a wrong guess is discarded, and the bound this function returns is identical to what a blind bisection
+    # returns. What the order buys is CONNECTIONS: 3 probes instead of 34 for any peer sitting on a round value.
+    #
+    # ⚠ AND THE CONNECTION COUNT IS NOT A MICRO-OPTIMISATION. The blind bisection's ~34 connect/close cycles killed
+    # keystone's `typescript` peer partway through, deterministically, at the same bracket on two runs — and a probe that
+    # takes the peer down has stopped measuring §4.10(a) and started measuring something else. A candidate that misses
+    # still TIGHTENS the bracket rather than being wasted, so this is never worse than the blind search.
+    for c in (16 << 20, 1 << 20, 4 << 20, 8 << 20, 32 << 20, 64 << 20, 2 << 20, 1 << 30):
+        if not (lo < c < hi):
+            continue
+        above = _prefix_refused_for_size(ctx, c + 1, d)
+        d.steps += 1
+        if above is None:
+            d.could_not_look = True
+            d.note = f"a handshake failed probing the candidate above {c} (bracket {lo}..{hi})"
+            return d
+        if not above:
+            lo = c + 1          # the bound is at least here; the candidate was not wasted
+            continue
+        hi = c + 1              # refused here, so the bound is below it
+        at = _prefix_refused_for_size(ctx, c, d)
+        d.steps += 1
+        if at is None:
+            d.could_not_look = True
+            d.note = f"a handshake failed probing the candidate {c} itself (bracket {lo}..{hi})"
+            return d
+        if not at:
+            d.bound, d.refused_at, d.converged = c, c + 1, True
+            d.note = f"confirmed from both sides at a candidate value, without bisecting"
+            return d
+        hi = c                  # also refused, so the bound is below the candidate too
+
+    # `lo = 0` is probed rather than assumed: a peer answering 413 to a stated size of 0 is refusing traffic, not
+    # enforcing a bound, and that must not bisect to a bound of 0. Skipped when the fast path already found an accepted
+    # size, because an accepted side is exactly what this establishes.
+    if lo == 0:
+        bottom = _prefix_refused_for_size(ctx, lo, d)
+        d.steps += 1
+        if bottom is None:
+            d.could_not_look = True
+            d.note = "a handshake failed after the ceiling probe, so the bisection never had both sides"
+            return d
+        if bottom:
+            d.refused_everything = True
+            d.note = f"413 payload_too_large even at a stated size of {lo}"
+            return d
+
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        r = _prefix_refused_for_size(ctx, mid, d)
+        d.steps += 1
+        if r is None:
+            d.could_not_look = True
+            d.note = f"a handshake failed partway through the bisection (bracket {lo}..{hi})"
+            return d
+        if r:
+            hi = mid
+        else:
+            lo = mid
+    d.bound, d.refused_at, d.converged = lo, hi, True
+    return d
+
+
+def _record_discovery(ctx: Ctx, res: Result) -> Discovery:
+    d = discover_payload_bound(ctx)
+    res.witnesses["bound_discovery"] = d.brief()
+    res.witnesses["bound_discovery_ceiling"] = d.ceiling
+    res.witnesses["bound_source"] = "DISCOVERED by prefix probing, confirmed from both sides (GUIDE-CONFORMANCE §7b T1.3) — "\
+        "not read from the posture" if d.converged else "not discovered"
+    return d
 
 
 def _classify_over(o: wire.Outcome, after: wire.Outcome | None) -> Arm:
     name = "refused"
     if o.kind == "response" and o.status == 413 and o.code == "payload_too_large":
+        # ⚠ The shape is RECORDED and not scored. §4.10(a)'s correlation clause became a `[MUST]` at 0.8.2.25, but it is
+        # conditioned on "where the id is available" — available to the PEER at the point of detection, which is exactly
+        # the internal state the clause exists to accommodate. No wire observation separates "the id was available and
+        # the peer declined to correlate" from "the id was never parsed". ECP-R66's coverage_questions carries this.
         shape = "then close" if after is not None and after.kind == "close" else "correlated, connection open" if o.request_id else "uncorrelated"
         return Arm("conformant", name, True, f"413 payload_too_large ({shape})")
     if o.kind == "response":
         return Arm("conformant", name, False, f"{o.status} {o.code or '-'} — the over-bound envelope was answered on its merits, not refused for size")
     if o.kind == "close":
-        return Arm("conformant", name, False, f"close without a coded frame ({o.detail}) — §4.10(a)'s MAY is close AFTER a best-effort coded frame")
+        # The authority here MOVED at 0.8.2.25 and the verdict did not: §4.10(a) used to permit "close AFTER a
+        # best-effort coded frame" as a MAY, and now delegates the shape to §4.11 as a `[MUST]` — a coded frame is
+        # required on BOTH branches, so there is no reading under which the frame may be skipped.
+        return Arm("conformant", name, False, f"close without a coded frame ({o.detail}) — §4.11 requires a coded frame "
+                                              f"on both branches (0.8.2.25); only the close is discretionary")
     return Arm("conformant", name, None, f"{o.brief()} — an outcome the file's accepts and refuses do not classify")
 
 
+def _declared_vs_enforced(ctx: Ctx, d: Discovery, res: Result) -> None:
+    """ECP-R66's declared-vs-enforced arm. Runs only when a run happens to declare a bound, and is free when it does.
+
+    ⛔ Scored against the DEPLOYMENT, never against the peer. A declared value that disagrees with the enforced one
+    means the run's recorded preconditions misdescribe what was measured — and a check that consumed the declaration
+    instead of measuring could not have seen it, which is the whole argument for discovering.
+    """
+    if ctx.declared_max_payload is None or not d.converged:
+        return
+    agree = ctx.declared_max_payload == d.bound
+    res.witnesses["declared_vs_enforced"] = (
+        f"posture declared {ctx.declared_max_payload}, peer enforces {d.bound} — "
+        + ("agree" if agree else "⛔ DISAGREE: the run's declared posture does not describe the peer that answered"))
+
+
 def check_r66(ctx: Ctx) -> Result:
-    res = Result("ECP-R66", "resource_bounds/r66_payload_over_declared_bound", "ENTITY-CORE-PROTOCOL §4.10(a)")
-    bound = ctx.declared_max_payload
-    res.witnesses["declared_max_payload"] = bound
-    if bound is None:
-        conformant = Arm("conformant", "refused", None, "precondition unmet: the run declares no max_payload — §4.10 makes the "
-                         "value deployment-defined and the file forbids assuming 16 MiB; UNMEASURABLE under this posture")
-        _oversize_prefix_witness(ctx, res)
-        _finish(res, conformant, None)
-        return res
+    res = Result("ECP-R66", "resource_bounds/r66_payload_over_discovered_bound", "ENTITY-CORE-PROTOCOL §4.10(a)")
+    res.witnesses["declared_max_payload"] = ctx.declared_max_payload  # cross-check only; never the probe's input
+    d = _record_discovery(ctx, res)
+    _declared_vs_enforced(ctx, d, res)
+
+    bound = d.bound
+    if not d.converged:
+        if d.refused_everything:
+            conformant = Arm("conformant", "refused", False, f"413 payload_too_large at every stated size including 0 — "
+                                                             f"not an enforced bound; the peer is refusing traffic")
+            _finish(res, conformant, None)
+            return res
+        # ⛔ NOT A FAILURE. A peer that buffers before checking is permitted ("where the transport allows"), and a bound
+        # at or above 2^32 cannot be stated in a §1.6 prefix. Fall back to a declared bound if the run supplied one —
+        # strictly better than the old behaviour, which reported UNMEASURABLE whenever discovery was unavailable.
+        if ctx.declared_max_payload is None:
+            conformant = Arm("conformant", "refused", None, f"discovery did not converge and no bound was declared: "
+                                                            f"{d.note}. (i) is not measured, and the peer is not implicated")
+            _finish(res, conformant, None)
+            # Same F57 split as pending-d: a peer never reached stays a could-not-look SKIP; a peer that answered and
+            # never refused for size is a surface that cannot resolve, which is INCONCLUSIVE.
+            if d.could_not_look:
+                res.message = f"could not look: {d.note}"
+            else:
+                res.verdict = "INCONCLUSIVE"
+                res.message = "discovery did not converge; the obligation is unmeasured, the peer is not implicated"
+            return res
+        bound = ctx.declared_max_payload
+        res.witnesses["bound_source"] = ("FELL BACK to the run's declared max_payload — discovery did not converge. "
+                                         "⚠ The declaration is the deployment's claim, not a measurement")
+
     res.witnesses["prefix_ambiguity_bytes"] = PREFIX_AMBIGUITY
     s = _handshake(ctx, res)
     if s is None:
@@ -1605,6 +1837,59 @@ def check_r66(ctx: Ctx) -> Result:
     return res
 
 
+def check_r66d(ctx: Ctx) -> Result:
+    """ECP-R66-pending-d — §4.10(a)'s finiteness MUST, measured ONE-SIDEDLY.
+
+    ⛔ PASS OR INCONCLUSIVE, NEVER FAIL, and that is the content of the requirement rather than a softening of it. A
+    413/accepted pair exhibits a finite enforced bound; the absence of one establishes nothing, because §1.6's 4-byte
+    prefix cannot state a size above 0xFFFFFFFF. This file held `surface = "unreachable"` until 2026-10-01 on an
+    argument that quantified only over probes that PASS.
+
+    It runs NO probe of its own — it reads ECP-R66's bisection, so a change to the probe cannot move one verdict
+    without moving the other.
+    """
+    res = Result("ECP-R66-pending-d", "resource_bounds/r66d_payload_bound_is_finite", "ENTITY-CORE-PROTOCOL §4.10(a)")
+    d = _record_discovery(ctx, res)
+    res.witnesses["prefix_ceiling"] = (f"{MAX_PREFIX} — the largest size a §1.6 prefix can state. A bound at or above "
+                                       f"2^32 is wire-indistinguishable from no bound, which is why this row cannot FAIL")
+
+    # ⛔ FIRST, and before anything is concluded: the peer may never have been reached. F57 — a connection that never
+    # opened is not an observation of any peer, so this is a could-not-look SKIP and NOT this requirement's
+    # INCONCLUSIVE. tests/test_manifest.py::NoPeer is the enforcement point and it caught exactly this.
+    if d.could_not_look:
+        res.verdict = "SKIP"
+        res.message = f"could not look: {d.note}"
+        res.arms = [Arm("conformant", "finite-bound-witnessed", None, "the peer was not reached")]
+        return res
+
+    if d.converged:
+        conformant = Arm("conformant", "finite-bound-witnessed", True,
+                         f"a finite enforced bound is exhibited: {d.bound} accepted, {d.refused_at} refused "
+                         f"413 payload_too_large")
+        control = Arm("negative-control", "control", True,
+                      f"the accepted side exists ({d.bound} was not refused for size), so the refusal above it "
+                      f"discriminates on size rather than refusing everything")
+    elif d.refused_everything:
+        conformant = Arm("conformant", "finite-bound-witnessed", None, "no accepted side: see the control")
+        control = Arm("negative-control", "control", False,
+                      "413 payload_too_large at every stated size including 0 — the peer refuses every size a "
+                      "conformant caller would send, which is not a finite bound being enforced")
+    else:
+        conformant = Arm("conformant", "finite-bound-witnessed", None,
+                         f"no refusal at any statable size: {d.note}")
+        control = Arm("negative-control", "control", None, "no converged pair, so there is no accepted side to control on")
+
+    _finish(res, conformant, control)
+    # ⛔ THE ONE-SIDED VERDICT VOCABULARY, ENFORCED HERE rather than left to _finish's general mapping. `_finish` maps an
+    # unevaluable conformant arm to SKIP; this requirement's declared vocabulary is PASS | INCONCLUSIVE, and the
+    # difference matters because an INCONCLUSIVE says "this surface cannot answer" where a SKIP says "a precondition was
+    # unmet". Nothing here was skipped — the probe ran and the surface came back silent.
+    if res.verdict == "SKIP":
+        res.verdict = "INCONCLUSIVE"
+    assert res.verdict != "FAIL", "ECP-R66-pending-d declares surface=one-sided and MUST NOT emit FAIL"
+    return res
+
+
 def _answered_on_fresh(ctx: Ctx) -> wire.Outcome:
     s = wire.handshake(ctx.addr, Identity(), ctx.timeout, ctx.sign_message)
     if isinstance(s, wire.HandshakeFailure):
@@ -1617,20 +1902,46 @@ def _answered_on_fresh(ctx: Ctx) -> wire.Outcome:
 
 def check_r66c(ctx: Ctx) -> Result:
     res = Result("ECP-R66-pending-c", "resource_bounds/r66c_keeps_serving_after_over_bound", "ENTITY-CORE-PROTOCOL §4.10")
-    bound = ctx.declared_max_payload
-    res.witnesses["declared_max_payload"] = bound
+    res.witnesses["declared_max_payload"] = ctx.declared_max_payload  # cross-check only; never the probe's input
     # The control runs FIRST: "answered at all under this posture" must be established before anything could kill the peer.
     base = _answered_on_fresh(ctx)
     res.witnesses["baseline"] = base.brief()
     control = Arm("negative-control", "control", base.kind == "response", f"fresh-connection request, nothing preceding: {base.brief()}")
+    d = _record_discovery(ctx, res)
     if control.held is False:
+        # ⭐ THE BRANCH THAT WAS MISSING, AND IT COST US A REAL PEER DEFECT ON 2026-10-01. The baseline failing is
+        # ordinarily "could not look" — F57, and the guard is right: a connection that never opened is not an
+        # observation of any peer. ⛔ BUT IT IS NOT A NETWORK FAULT WHEN THE PEER ANSWERED US MINUTES AGO. If first
+        # contact in this family succeeded and a fresh connection is now refused, the peer WAS serving and has
+        # stopped, and that is precisely what §4.10 forbids: "the peer keeps serving — it MUST NOT crash".
+        #
+        # keystone's `typescript` peer crashed its whole Node process on an unhandled socket 'error' (EPIPE) when a
+        # client closed mid-frame, and this check reported SKIP for it. The obligation was ours, the witness was in
+        # the run, and the F57 guard swallowed it — a peer-attributable crash reading as "we could not look".
+        if d.first_contact_ok:
+            res.unreachable_is_observation = True
+            conformant = Arm("conformant", "still-serving", False,
+                             f"the peer answered at first contact in this family ({d.ceiling}) and a fresh connection "
+                             f"is now REFUSED ({base.brief()}) — it was serving and has stopped")
+            control = Arm("negative-control", "control", True,
+                          "first contact in this family succeeded, so the refusal now is a change in the peer and not "
+                          "an address that was never reachable")
+            res.message = ("the peer stopped accepting connections during this run — §4.10 'Rejection is clean, not "
+                           "collapse': it MUST NOT crash or degrade service")
+            _finish(res, conformant, control)
+            return res
         control.held = None
         res.message = "could not look: the follow-up request is not answered even with no over-bound frame (the file's antecedent)"
+    bound = d.bound if d.converged else ctx.declared_max_payload
+    if not d.converged and bound is not None:
+        res.witnesses["bound_source"] = ("FELL BACK to the run's declared max_payload — discovery did not converge. "
+                                         "⚠ The declaration is the deployment's claim, not a measurement")
     if bound is None:
-        conformant = Arm("conformant", "still-serving", None, "precondition unmet: the run declares no max_payload, so no frame is "
-                         "KNOWN to be over the bound; UNMEASURABLE under this posture")
-        # WITNESS: after the largest prefix §1.6 can state, is a fresh connection answered? Unscored for the same reason.
-        _oversize_prefix_witness(ctx, res)
+        # ⚠ A KNOWN-over-bound frame is this requirement's antecedent: "after refusing over-limit input" presupposes the
+        # input was over the limit. Without a bound there is no such frame, so the row is unmeasured — but the max-prefix
+        # probe still happened inside discovery, so what the peer did with it is recorded rather than re-asked.
+        conformant = Arm("conformant", "still-serving", None, f"no frame is KNOWN to be over the bound: {d.note}; "
+                                                              f"the antecedent is unestablished, so nothing is concluded")
         res.witnesses["fresh_after_max_prefix"] = _answered_on_fresh(ctx).brief()
         _finish(res, conformant, control)
         return res
@@ -1682,12 +1993,15 @@ CHECKS = {
     # requirement after it into a could-not-look.
     "ECP-R66": check_r66,
     "ECP-R66-pending-c": check_r66c,
+    # Reads ECP-R66's memoized bisection and sends nothing of its own, so its position here costs no connections.
+    "ECP-R66-pending-d": check_r66d,
 }
 
 # The reference oracle's check each requirement file names — provenance only, for a consumer's category filter.
 CATEGORY = {rid: "connectivity" for rid in CHECKS} | {"UNALLOCATED-key-type-mutual-verifiability": "negotiation",
                                                       "UNALLOCATED-hash-format-intersection": "negotiation",
-                                                      "ECP-R66": "resource_bounds", "ECP-R66-pending-c": "resource_bounds"} \
+                                                      "ECP-R66": "resource_bounds", "ECP-R66-pending-c": "resource_bounds",
+                                                      "ECP-R66-pending-d": "resource_bounds"} \
     | {rid: "encoding" for rid in ("ECP-R2", "ECP-R12", "ECP-R7-pending-b", "UNALLOCATED-emitted-frames-are-canonical-ecf",
                                    "UNALLOCATED-emitted-entities-conform-to-protocol-types",
                                    "UNALLOCATED-emitted-optional-fields-absent-not-null", "ECP-R3", "ECP-R7",

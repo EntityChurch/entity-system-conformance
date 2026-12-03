@@ -1,79 +1,212 @@
 {
   "header": [
-    "ECP-R66-pending-d — \"the default maximum MUST be finite\". A binding MUST that no finite probe",
-    "can discharge, declared UNREACHABLE rather than approximated."
+    "ECP-R66-pending-d — \"the default maximum MUST be finite\".",
+    "",
+    "⛔ RE-AUTHORED 2026-10-01: THIS FILE WAS DECLARED `unreachable` AND IT IS NOT. The declaration",
+    "stood from 2026-09-11 on an argument that is wrong, and the way it is wrong is worth more than the",
+    "correction, because it is a shape this seat will meet again.",
+    "",
+    "The .21 reading said: \"No finite probe distinguishes 'the bound is 2 GiB' from 'there is no bound':",
+    "every passing observation is consistent with both.\" Every clause of that is true, and the",
+    "conclusion does not follow -- because it reasons only over the probes that PASS. A probe that is",
+    "REFUSED FOR SIZE is consistent with exactly one of the two: a peer that refuses a stated size N for",
+    "size, and accepts N-1, is enforcing a bound, and that bound is finite and equal to N-1. The",
+    "original argument quantified over one of the two outcome classes and took the result as total.",
+    "",
+    "⭐ THE OBLIGATION IS POSITIVELY DECIDABLE AND NEGATIVELY UNDECIDABLE. A conformant peer can be",
+    "SHOWN conformant. A non-conformant peer cannot be shown non-conformant. That is a one-sided",
+    "surface, and it is a different state from `unreachable`, which asserts there is no surface at all.",
+    "A file that declares the stronger absence stops anybody looking for the half that exists.",
+    "",
+    "And the witness was already in our own run output, unscored, for three weeks:",
+    "`prefix 4294967295, no body: 413 payload_too_large`. ⚠ The instrument recorded the refusal, the",
+    "sibling file called the measurement UNMEASURABLE, and this file called the surface absent. ⇒ WHEN",
+    "A FILE DECLARES SOMETHING UNREACHABLE, THE RUN'S OWN WITNESSES ARE WHERE THE COUNTER-EXAMPLE WILL",
+    "BE, because an unscored witness is what a check prints when it half-knows the answer."
   ],
   "id_status": "pending-split",
   "under": "ECP-R66",
   "split_index": "d",
   "routed": "docs/status/FINDINGS-FROM-AUTHORING.md F3",
-  "title": "The peer's default maximum inbound payload size is finite",
+  "title": "The peer's maximum inbound payload size is finite and enforced",
   "spec": "ENTITY-CORE-PROTOCOL §4.10(a)",
-  "snapshot": "entity-core-protocol/v0.8.2.21",
+  "spec_also": [
+    "§1.6 (the 4-byte length prefix, whose own ceiling is what bounds this measurement)",
+    "GUIDE-CONFORMANCE §5.2a (the declared-exclusion class this file was wrongly filed under)",
+    "GUIDE-CONFORMANCE §7b T1.3 (a 413 on staging is a sizing input)"
+  ],
+  "snapshot": "entity-core-protocol/v0.8.2.26",
   "level": "MUST",
+  "level_basis": "keyword",
   "profile": [
     "core"
   ],
-  "surface": "unreachable",
+  "surface": "one-sided",
   "status": "draft",
+  "one_sided": {
+    "witnessed": "CONFORMANT. A pair of stated wire sizes (N not refused for size, N+1 refused `413 payload_too_large`) exhibits a finite enforced bound. The bound is named by the run, not inferred.",
+    "unreachable_direction": "NON-CONFORMANT. No observation establishes that a peer has no finite bound.",
+    "why_unreachable": "§1.6 frames a message with a 4-byte length prefix, so the largest size any conformant frame can STATE is 0xFFFFFFFF. A peer whose configured maximum is at or above 2^32 refuses nothing we can ask about and is wire-indistinguishable from a peer with no bound at all. Worse for the clause than for us: a peer configured at exactly 0xFFFFFFFF accepts the same inputs and allocates the same maximum as an unbounded one, and it is conformant by §4.10(a)'s own words — so the non-conformant case may have no witness on this transport even in principle. That last point is a coverage question routed to the architecture seat, not a ruling made here.",
+    "ceiling": "the §1.6 4-byte length prefix. Everything this file can say is bounded by 0xFFFFFFFF, and a transport with wider or streaming framing would move the ceiling rather than remove it.",
+    "verdicts": [
+      "PASS",
+      "INCONCLUSIVE"
+    ],
+    "never": "FAIL — and this is the content of the state, not a softening of it. A check that cannot produce a failure against a non-conformant peer must not be permitted to produce one against a conformant peer; an INCONCLUSIVE row means 'this surface cannot answer', never 'the peer is probably fine'. Under [ADR-0012] an INCONCLUSIVE counts as a failure for release purposes, which remains the correct severity.",
+    "discharged_by": [
+      "a declared-limits surface (§3.13 operational state, §9.2 SHOULD) — makes the row two-sided where it exists, which is a SHOULD being load-bearing for a MUST's measurability",
+      "a host-seam assertion driven by the peer's own harness against its configuration",
+      "an architecture ruling that the clause is configuration hygiene rather than a wire obligation, which would retire this row rather than discharge it"
+    ],
+    "promoted_from": "surface=unreachable, 2026-09-11 to 2026-10-01. The `unreachable` claim was wrong, not merely conservative: it reasoned only over probes that PASS, and a probe refused for size settles what a passing one cannot."
+  },
   "reading": [
     "§4.10(a): \"The default maximum MUST be finite (an unbounded/absent default is non-conformant).\"",
     "",
-    "THIS IS A BINDING MUST AND IT IS NOT WIRE-DECIDABLE. No finite probe distinguishes \"the bound is",
-    "2 GiB\" from \"there is no bound\": every passing observation is consistent with both, and the only",
-    "input that would separate them is one the suite cannot afford to send. It is also a property of the",
-    "peer's CONFIGURATION rather than of any response, so it is not a thing an exchange can carry.",
+    "WHAT WITNESSES THE MUST. A bound is finite and enforced if there exist two stated wire sizes, N and",
+    "N+1, such that N is not refused for size and N+1 is refused with `413 payload_too_large`. That pair",
+    "is a positive witness: it exhibits the bound rather than inferring it. `ECP-R66`'s discovery arm",
+    "produces exactly that pair by bisecting the §1.6 prefix space, so this file is measured by the same",
+    "probe and holds no probe of its own -- which is deliberate, because a second independent probe of",
+    "the same bytes would be a second chance to get the same thing wrong.",
     "",
-    "DECLARED `unreachable`, WHICH IS A STATE AND NOT A BLANK. `GUIDE-CONFORMANCE` §5.2a governs the",
-    "class -- a rule with no peer-observable surface is gated by a pinned-input vector or declared -- and",
-    "`GUIDE-CONFORMANCE` §5.2b.1 (`entity-system-architecture`; not in this snapshot) governs the temptation: \"a proxy that cannot fail the way the real case fails MUST NOT be",
-    "recorded as covering it.\" The available proxy is \"send something large and see it refused\", which is",
-    "ECP-R66 and which passes identically against a peer whose bound is merely LARGER than the probe.",
-    "**It reads as coverage while missing the case, which is worse than a declared exclusion.**",
+    "⛔ THE PAIR IS THE WITNESS, NOT THE REFUSAL. A single 413 proves only that this peer refused this",
+    "size; a peer refusing every size is not enforcing a bound, it is refusing traffic. The accepted side",
+    "is what makes the refusal mean 'bound' rather than 'closed for business', and it is why this file's",
+    "negative control is not optional decoration.",
     "",
-    "WHAT WOULD DISCHARGE IT, so this is a worklist entry rather than a shrug:",
+    "WHY THE FAILING DIRECTION IS STILL UNREACHABLE, AND THIS IS THE HONEST CEILING. §1.6 frames a",
+    "message with a 4-byte length prefix, so the largest size any conformant frame can STATE is",
+    "0xFFFFFFFF. A peer whose configured maximum is at or above 2^32 therefore refuses nothing we can",
+    "ask about, and is wire-indistinguishable from a peer with no bound at all. So:",
+    "",
+    "  * a 413/accepted pair anywhere below 2^32 → the MUST is SATISFIED, positively witnessed;",
+    "  * no 413 at any statable size → NOTHING IS ESTABLISHED. The bound may be >= 2^32, the peer may",
+    "    buffer before checking (which §4.10(a) permits where the transport allows), or there may be no",
+    "    bound. These are not separated by this surface and MUST NOT be reported as if they were.",
+    "",
+    "⇒ THE VERDICT VOCABULARY IS PASS OR INCONCLUSIVE, AND NEVER FAIL. A check that cannot produce a",
+    "failure against a non-conformant peer must not be allowed to produce one against a conformant one;",
+    "the asymmetry is declared here so that an INCONCLUSIVE row is read as 'this surface cannot answer',",
+    "not as 'the peer is probably fine'. Under [ADR-0012] an INCONCLUSIVE counts as a failure for",
+    "release purposes, and that remains the correct severity for the peers it lands on.",
+    "",
+    "⚠ AND THE FRAMING CEILING MAY MEAN THE CLAUSE HAS NO NON-CONFORMANT CASE ON THIS TRANSPORT AT ALL.",
+    "If no frame can state a size above 2^32-1, then a peer configured 'unbounded' and a peer configured",
+    "at exactly 2^32-1 accept the same set of inputs and allocate the same maximum -- the harm §4.10(a)",
+    "names (\"an unbounded payload forcing unbounded allocation\") is identical in both, and the second is",
+    "conformant by the clause's own words. On a §1.6 transport the finiteness clause may therefore be",
+    "unfalsifiable rather than merely hard to falsify. ⛔ THAT IS A QUESTION FOR THE ARCHITECTURE SEAT",
+    "AND NOT A RULING WE MAY MAKE (prohibition 2); it is carried in `coverage_questions` and routed, not",
+    "resolved here. It does not change what this file measures today either way.",
+    "",
+    "WHAT WOULD DISCHARGE THE FAILING DIRECTION, retained from the .21 file because all three remain",
+    "true and none of them is what we just found:",
     "",
     "  1. A DECLARED-LIMITS SURFACE. If the peer publishes its configured bounds as entity-native",
     "     operational state (§3.13 populates `system/config/*`), the value is readable and the assertion",
     "     becomes \"a finite value is published\". That surface is §9.2 SHOULD, not MUST, so it cannot be",
-    "     required -- but where it exists this requirement becomes reachable, and that is worth recording",
+    "     required -- but where it exists this requirement becomes two-sided, and that is worth recording",
     "     because it makes a SHOULD load-bearing for a MUST's measurability.",
     "  2. A HOST-SEAM assertion, driven by the peer's own harness against its configuration.",
-    "  3. The run's POSTURE. The suite already requires `max_payload` to be declared (ECP-R66); a run",
-    "     whose posture declares a finite value has evidence about the DEPLOYMENT, not about the peer's",
-    "     DEFAULT -- which is what §4.10(a) binds. Recorded so nobody mistakes the one for the other.",
+    "  3. The run's POSTURE. A run whose posture declares a finite value has evidence about the",
+    "     DEPLOYMENT, not about the peer's DEFAULT -- which is what §4.10(a) binds. Retained verbatim",
+    "     because it is the trap `ECP-R66` fell into from the other direction: that file DEMANDED the",
+    "     declaration and reported UNMEASURABLE without it, which is this file's error inverted.",
     "",
-    "UNTIL THEN this row is reported, never silently absent, and it is reported as `SKIP` with this",
-    "reason -- which under [ADR-0012] counts as a failure for release purposes. That is the correct",
-    "severity: the ecosystem does not currently know whether any peer satisfies it."
+    "⛔ WHAT THIS FILE STILL MUST NOT DO. `GUIDE-CONFORMANCE` §5.2b.1: \"a proxy that cannot fail the way",
+    "the real case fails MUST NOT be recorded as covering it.\" The witness above is not a proxy -- it",
+    "exhibits the bound -- but the INCONCLUSIVE branch is the case §5.2b.1 is about, and it is reported",
+    "as its own state rather than folded into the PASS."
   ],
   "preconditions": {
     "grants": [],
-    "identities": [],
-    "handlers": []
-  },
-  "unreachable": {
-    "class": "GUIDE-CONFORMANCE §5.2a — no peer-observable surface",
-    "why_no_proxy": "the only wire proxy (ECP-R66) passes identically against a peer whose bound merely exceeds the probe, so it cannot fail the way this case fails.",
-    "discharged_by": [
-      "declared-limits surface (§3.13 operational state, §9.2 SHOULD)",
-      "host-seam assertion",
-      "a pinned-input vector if one is ever authored"
+    "identities": [
+      "caller"
     ],
-    "reported_as": "SKIP, with this reason and the surface named"
+    "handlers": [],
+    "declared_limits": [],
+    "discovered_limits": [
+      "max_payload"
+    ],
+    "posture_axes": [
+      "seed_policy"
+    ],
+    "notes": {
+      "shared_probe": "measured from ECP-R66's discovery arm. This file declares no probe of its own on purpose; the two are joined so that a change to the probe cannot move one verdict without moving the other."
+    }
   },
   "arm": [
+    {
+      "name": "finite-bound-witnessed",
+      "kind": "conformant",
+      "given": "ECP-R66's discovery arm converged on a pair (N accepted, N+1 refused 413 payload_too_large)",
+      "why": "§4.10(a)'s finiteness MUST, positively witnessed. The bound is exhibited at a stated size, so no inference about what lies above the probe is required.",
+      "step": [
+        {
+          "op": "read_discovery",
+          "capture": "bound",
+          "note": "no bytes of its own. The pair comes from ECP-R66's bisection over the §1.6 prefix space."
+        }
+      ],
+      "accept": [
+        {
+          "outcome": "bound_pair_converged",
+          "why": "the peer enforces a bound, and the bound is a finite number this run can name."
+        }
+      ],
+      "inconclusive": [
+        {
+          "outcome": "no_refusal_at_any_statable_size",
+          "why": "⛔ NOT A FAILURE, AND THE DISTINCTION IS THE WHOLE FILE. Consistent with a bound >= 2^32, with a peer that buffers before checking, and with no bound at all. This surface does not separate them."
+        }
+      ]
+    },
+    {
+      "name": "control",
+      "kind": "negative-control",
+      "given": "the accepted side of the converged pair — a stated size one byte below the discovered bound",
+      "why": "MANDATORY ANTI-VACUITY, and here it carries the argument rather than merely guarding it. Without an accepted size the refusal is consistent with a peer that refuses everything, which is not an enforced bound; the control is what makes the 413 mean 'bound'. ⭐ It is also the arm that would have falsified the .21 file's `unreachable` claim, had anything scored it.",
+      "step": [
+        {
+          "op": "read_discovery",
+          "capture": "accepted_side"
+        }
+      ],
+      "accept": [
+        {
+          "outcome": "not_refused_for_size",
+          "not_status": 413,
+          "why": "the peer accepts sizes below the bound, so its refusal above the bound discriminates on size."
+        }
+      ],
+      "refuse": [
+        {
+          "outcome": "refused_at_every_size",
+          "why": "no accepted side exists. The peer refuses every statable size including ones a conformant caller would send; that is not a finite bound being enforced and this file does not record it as one."
+        }
+      ]
+    },
     {
       "name": "non-conformant-witness",
       "kind": "non-conformant",
       "given": "a peer shipping no default inbound bound, relying on the operator to configure one",
-      "expect": "unbounded allocation on a sufficiently large frame",
-      "why": "stated so the obligation stays legible while unmeasured. §4.10(a) calls this out by name — 'an unbounded/absent default is non-conformant' — so the shape is the spec's, not ours."
+      "expect": "no 413 at any statable size; unbounded allocation on a sufficiently large frame",
+      "why": "stated so the obligation stays legible. §4.10(a) calls this out by name — 'an unbounded/absent default is non-conformant' — so the shape is the spec's, not ours. ⛔ AND THIS WITNESS IS NOT CONSTRUCTIBLE AS A PASSING NEGATIVE CONTROL ON A §1.6 TRANSPORT, which is the declared ceiling in the reading, not an omission. A suite author who finds a way to build it has found something this file says does not exist, and that is a finding to file."
     }
   ],
   "notes": {
     "peer_attributable": true,
     "oracle_check": "",
-    "oracle_note": "NO reference check measures this. Recorded as a coverage gap in the reference set, not as an absence of requirement — the register is derived from the oracle's declarations and is structurally blind to it."
-  }
+    "oracle_note": "⛔ A NEGATIVE, SO IT IS SCOPED PER D15. Searched over all 791 `--profile core` checks in the reference register at the pinned keystone revision: no check asserts finiteness of the inbound bound. The region searched is the register's declared core-profile set, which is NOT the executed set, so the claim is 'no check DECLARES this' and not 'nothing measures it'. The register is derived from the oracle's own declarations and is structurally blind to an obligation nobody declared a check for.",
+    "previous_state": "surface=unreachable with a GUIDE-CONFORMANCE §5.2a exclusion block, 2026-09-11 to 2026-10-01. Removed, not retained as a second home: a file carrying both a declared exclusion and a scoring arm reads as covered to one reader and excluded to another. The reasoning is preserved in the header."
+  },
+  "coverage_questions": [
+    {
+      "q": "On a §1.6 transport the largest statable wire size is 0xFFFFFFFF, so a peer configured 'unbounded' accepts exactly the inputs a peer configured at 0xFFFFFFFF accepts, allocates the same maximum, and is conformant by §4.10(a)'s own words. Does the finiteness clause have ANY non-conformant case on this transport, or is it (a) a configuration-hygiene statement that is not a wire-conformance obligation, (b) intended to be read against a published declared-limits surface (§3.13), or (c) aimed at transports whose framing admits larger or streaming sizes?",
+      "why_it_matters": "it decides whether this row should exist as a wire requirement at all. Today it is measured one-sidedly and reports PASS or INCONCLUSIVE; if (a), the row belongs on a host seam and the INCONCLUSIVE verdicts it produces are noise charged against peers for a clause no peer can fail.",
+      "owner": "entity-core-protocol",
+      "state": "drafted 2026-10-01"
+    }
+  ]
 }

@@ -185,7 +185,12 @@ def parse(argv: list[str]):
     ap.add_argument("-posture-grants", "--posture-grants", default=None)
     ap.add_argument("-posture-pre-dispatch-layer", "--posture-pre-dispatch-layer", action="store_true")
     ap.add_argument("-declared-max-payload", "--declared-max-payload", type=int, default=None,
-                    help="the peer's CONFIGURED §4.10(a) bound in bytes, from its posture. Absent = undeclared: ECP-R66 SKIPs")
+                    help="CROSS-CHECK ONLY: the peer's configured §4.10(a) bound in bytes, from its posture. The bound "
+                         "the probe uses is DISCOVERED (GUIDE-CONFORMANCE §7b T1.3); passing this does not change it, "
+                         "and a declaration disagreeing with the enforced value is recorded as a finding about the run")
+    ap.add_argument("-discovery-wait", "--discovery-wait", type=float, default=1.5,
+                    help="seconds per prefix-probe step before a stated size counts as 'not refused for size'. ~32 steps "
+                         "bisect the §4.10(a) bound; about half of them wait this long, so it dominates the probe's cost")
     ap.add_argument("-list-requirements", "--list-requirements", action="store_true")
     return ap.parse_known_args(argv)
 
@@ -222,7 +227,7 @@ def main(argv: list[str]) -> int:
     anchor = anchor_field(info, by_id, anchor_note, selected)
     broken = self_check()
     ctx = checks.Ctx(a.addr, a.read_timeout, a.sign_message, a.posture_pre_dispatch_layer, a.quiet_wait,
-                     a.declared_max_payload)
+                     a.declared_max_payload, a.discovery_wait)
     started = time.time()
     results = [] if broken else [checks.run(r, ctx) for r in selected]
 
@@ -258,7 +263,11 @@ def main(argv: list[str]) -> int:
             "declared_by_invocation": a.posture_grants is not None,
             "grants": a.posture_grants or "not passed to the instrument — collected from the launching harness (tools/collect-run.py)",
             "pre_dispatch_layer": a.posture_pre_dispatch_layer,
-            "declared_limits": {"max_payload": a.declared_max_payload},
+            # ⚠ DECLARED, not used. The §4.10(a) bound the probe measures against is DISCOVERED per peer by prefix
+            # bisection (GUIDE-CONFORMANCE §7b T1.3) and appears in each result's `bound_discovery` witness, not here. A
+            # declaration is kept only so a disagreement with the enforced value can be reported against the run.
+            "declared_limits": {"max_payload": a.declared_max_payload,
+                                "max_payload_role": "cross-check only; the measured bound is discovered per peer"},
             "transport": "tcp",
         },
         "sign_message": a.sign_message,

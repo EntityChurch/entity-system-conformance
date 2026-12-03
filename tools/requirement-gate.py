@@ -44,7 +44,30 @@ ROOT = Path(__file__).resolve().parent.parent
 REQ_DIR = ROOT / "requirements"
 
 LEVELS = ("MUST", "MUST NOT", "SHOULD", "SHOULD NOT", "MAY", "IMPL-DEFINED")  # §8.5a's closed six
-SURFACES = ("wire", "host-seam", "offline", "cross-peer", "unreachable")
+SURFACES = ("wire", "host-seam", "offline", "cross-peer", "unreachable", "one-sided")
+
+# ── `one-sided` — ADDED 2026-10-01, THE SECOND FORMAT ADDITION, AND IT RESTARTS THE RATIFICATION
+#    CLOCK LIKE `level_basis` DID ──────────────────────────────────────────────────────────────
+#
+# The format offered two states: an obligation with a failing observation, or one declared
+# `unreachable` with no observation at all. `ECP-R66-pending-d` is NEITHER, and it sat mislabelled as
+# `unreachable` for three weeks BECAUSE there was no third slot — §4.10(a)'s "the default maximum
+# MUST be finite" is POSITIVELY decidable and NEGATIVELY undecidable: a 413 at a stated size N with
+# N-1 accepted EXHIBITS a finite enforced bound, while no observation separates "the bound is above
+# what a §1.6 4-byte prefix can state" from "there is no bound".
+#
+# ⛔ FORCING IT INTO EITHER EXISTING SLOT LOSES SOMETHING, AND WE DID BOTH BEFORE GETTING HERE:
+#   * `unreachable` — the state it was in — asserts there is NO surface, which stopped anyone looking
+#     for the half that exists. Our own run printed the witness, unscored, for three weeks.
+#   * `wire` with an invented `refuse` manufactures a failure mode the transport cannot produce,
+#     which is exactly the vacuity the per-arm rule below exists to catch.
+#
+# SO THIS STATE IS STRICTLY STRONGER THAN `unreachable`, NOT A SECOND LOOPHOLE BESIDE IT. An
+# `unreachable` file needs no control and no conformant arm. A `one-sided` file MUST carry a
+# conformant arm with a positive witness AND a negative control that can fail — it is only the
+# conformant arm's `refuse` that is excused, and only against the declared argument for why the
+# failing direction is unreachable. The count prints every run, like `unreachable`'s.
+ONE_SIDED_REQUIRED = ("witnessed", "unreachable_direction", "why_unreachable", "ceiling", "verdicts")
 STATUSES = ("draft", "reviewed", "ratified", "disputed")
 ID_STATUSES = ("allocated", "pending-split", "unallocated")
 ARM_KINDS = ("conformant", "negative-control", "non-conformant")
@@ -309,18 +332,32 @@ def validate(req: dict, name: str, spec_dir: str | None = None) -> list[str]:
         # applied to the arm rather than to the file. Scoped to OUTCOME-shaped conformant arms:
         # `assert`-shaped ones fail by their predicate, and the negative control is exempt BY
         # CONSTRUCTION, since its whole job is to fire on the conformant path.
+        # ⭐ The `one-sided` carve-out (2026-10-01): a file whose FAILING direction is unreachable
+        # cannot name what its conformant arm forbids, because nothing observable forbids it. It is
+        # excused HERE and nowhere else, and only against a [requirement.one_sided] block — and
+        # unlike `unreachable` it still owes a negative control that can fail (checked below).
+        one_sided_ok = surface == "one-sided" and isinstance(req.get("one_sided"), dict)
         if (arm.get("kind") == "conformant" and arm.get("accept")
-                and not arm.get("refuse") and not arm.get("assert")):
+                and not arm.get("refuse") and not arm.get("assert") and not one_sided_ok):
             add(f"{name}: conformant arm {arm.get('name', i)!r} declares `accept`, no `refuse` and "
                 f"no `assert`. It cannot fail, so it measures nothing — name what the obligation "
-                f"forbids.")
+                f"forbids. (Exempt only with surface=one-sided AND a [requirement.one_sided] block, "
+                f"which must also carry a negative control that CAN fail.)")
     # THE ONE EXEMPTION, AND IT WAS EARNED ON THE GATE'S FIRST REAL RUN (F8).
     #
     # "Every requirement has a negative control" is the charter's rule and it was written here
-    # without a state for the requirement that HAS NO OBSERVATION. `ECP-R66-pending-d` — §4.10(a)'s
-    # "the default maximum MUST be finite" — is unreachable by construction: no finite probe
-    # separates "the bound is 2 GiB" from "there is no bound". A control is an observation that
+    # without a state for the requirement that HAS NO OBSERVATION. A control is an observation that
     # must NOT fire, and a requirement with no admissible observation cannot have one.
+    #
+    # ⛔ AND THE CASE THIS COMMENT CITED AS ITS MOTIVATING EXAMPLE WAS THE WRONG ONE — CORRECTED
+    # 2026-10-01. It read: "`ECP-R66-pending-d` — §4.10(a)'s 'the default maximum MUST be finite' —
+    # is unreachable by construction: no finite probe separates 'the bound is 2 GiB' from 'there is
+    # no bound'." That argument quantifies only over probes that PASS. A probe REFUSED for size, with
+    # a neighbouring size accepted, exhibits a finite enforced bound — so the obligation is
+    # one-sided, not unreachable, and it now carries surface=one-sided. ⚠ The exemption itself is
+    # unaffected and stays: what is corrected is that it was earned on a file that did not need it,
+    # which means NO FILE IN THE CORPUS HAS EVER NEEDED IT. A rule whose only witness turned out to
+    # be a misreading is a candidate for removal, not a settled rule — recorded, not acted on.
     #
     # The exemption is narrow on purpose, because "declare unreachable and skip the control" is an
     # obvious loophole: it applies ONLY with surface=unreachable, which itself requires the
@@ -328,6 +365,34 @@ def validate(req: dict, name: str, spec_dir: str | None = None) -> list[str]:
     # discharge it — and the gate PRINTS the unreachable count every run, so the exemption is
     # measured rather than merely permitted.
     exempt = surface == "unreachable" and isinstance(req.get("unreachable"), dict)
+
+    # ── surface=one-sided owes its own block, and owes MORE than `unreachable` does ──────────
+    if surface == "one-sided":
+        blk = req.get("one_sided")
+        if not isinstance(blk, dict):
+            add(f"{name}: surface=one-sided without a [requirement.one_sided] block. The state "
+                f"claims one direction is observable and the other is not, so it MUST say which, "
+                f"what bounds the unobservable half, and what verdicts it may emit.")
+        else:
+            for field in ONE_SIDED_REQUIRED:
+                if not blk.get(field):
+                    add(f"{name}: [requirement.one_sided] needs `{field}`. Without it the state is "
+                        f"a label rather than an argument.")
+            # The verdict vocabulary must EXCLUDE the direction declared unreachable. A one-sided
+            # file that can emit FAIL is claiming the failing observation it just said cannot exist.
+            verdicts = blk.get("verdicts") or []
+            if isinstance(verdicts, list) and "FAIL" in [str(v).upper() for v in verdicts]:
+                add(f"{name}: [requirement.one_sided] lists FAIL in `verdicts`. A file whose "
+                    f"failing direction is declared unreachable MUST NOT be able to emit one — "
+                    f"that is the whole content of the state.")
+        # Strictly stronger than `unreachable`: the control is NOT excused, and it must be able to
+        # fire. Without this, `one-sided` would be the loophole the exemption above avoided being.
+        if not any(a.get("kind") == "negative-control" and (a.get("refuse") or a.get("assert"))
+                   for a in arms if isinstance(a, dict)):
+            add(f"{name}: surface=one-sided with no negative control that can FAIL. The positive "
+                f"witness is excused from naming a refusal; the control is not. A one-sided file "
+                f"whose control cannot fire measures nothing in EITHER direction.")
+
     if "negative-control" not in kinds and not exempt:
         add(f"{name}: NO NEGATIVE CONTROL. Mandatory — especially for a requirement that can never "
             f"fire against a correct implementation. A check that cannot be made to fail has not "
@@ -448,7 +513,7 @@ def main(argv: list[str]) -> int:
         return 2
 
     findings, tally = [], {s: 0 for s in ID_STATUSES}
-    disputed = unreachable = predictions = entailed = legacy = 0
+    disputed = unreachable = predictions = entailed = legacy = one_sided = 0
     for path in paths:
         try:
             req = load(path)
@@ -460,6 +525,7 @@ def main(argv: list[str]) -> int:
         tally[req.get("id_status", "unallocated")] = tally.get(req.get("id_status"), 0) + 1
         disputed += req.get("status") == "disputed"
         unreachable += req.get("surface") == "unreachable"
+        one_sided += req.get("surface") == "one-sided"
         predictions += bool(req.get("predicted_disagreement"))
         entailed += req.get("level_basis") == "entailed"
         legacy += not is_split(req)
@@ -488,8 +554,8 @@ def main(argv: list[str]) -> int:
     # protocol's binding text sits outside the §9 inventory (F4), and it is reported every run.
     print(f"  allocated {tally.get('allocated', 0)} · pending-split "
           f"{tally.get('pending-split', 0)} · unallocated {tally.get('unallocated', 0)}"
-          f"   |   disputed {disputed} · unreachable {unreachable} · predictions {predictions}"
-          f" · entailed {entailed}")
+          f"   |   disputed {disputed} · unreachable {unreachable} · one-sided {one_sided}"
+          f" · predictions {predictions} · entailed {entailed}")
     print(f"  ADR-0003 shape: split {len(paths) - legacy} · legacy {legacy} ≤ ceiling "
           f"{unsplit_ceiling}   |   a mixed corpus is a DECLARED state, not drift")
     per_suite = " · ".join(f"{k} {len(v)}" for k, v in impl.items()) or "no suites"
@@ -572,6 +638,34 @@ def self_test() -> int:
         ("unreachable claimed to dodge the control, with no exclusion block",
          mutate(surface="unreachable",
                 arm=[{"name": "w", "kind": "non-conformant", "why": "w"}]), "ECP-R1.diag"),
+        # ── surface=one-sided (2026-10-01). FIVE planted defects, because this state is an
+        # EXEMPTION and an unexercised exemption is the loophole the `unreachable` cases above were
+        # planted to close. Every way of claiming the carve-out without paying for it is refused.
+        ("one-sided with no [requirement.one_sided] block", mutate(surface="one-sided"), "ECP-R1.diag"),
+        ("one-sided claimed to dodge the conformant arm's `refuse`, with no block",
+         mutate(surface="one-sided",
+                arm=[{"name": "w", "kind": "conformant", "why": "w",
+                      "accept": [{"outcome": "o", "why": "w"}]},
+                     {"name": "c", "kind": "negative-control", "why": "w",
+                      "refuse": [{"outcome": "o", "why": "w"}]}]), "ECP-R1.diag"),
+        ("one-sided whose block omits the argument for the unreachable half",
+         mutate(surface="one-sided",
+                one_sided={"witnessed": "w", "unreachable_direction": "d", "ceiling": "c",
+                           "verdicts": ["PASS"]}), "ECP-R1.diag"),
+        # The one that matters most: a one-sided file that can still emit the verdict it just
+        # declared unobservable is claiming the observation back in the same file.
+        ("one-sided listing FAIL among its verdicts",
+         mutate(surface="one-sided",
+                one_sided={"witnessed": "w", "unreachable_direction": "d", "why_unreachable": "y",
+                           "ceiling": "c", "verdicts": ["PASS", "FAIL"]}), "ECP-R1.diag"),
+        ("one-sided whose negative control cannot fire",
+         mutate(surface="one-sided",
+                one_sided={"witnessed": "w", "unreachable_direction": "d", "why_unreachable": "y",
+                           "ceiling": "c", "verdicts": ["PASS", "INCONCLUSIVE"]},
+                arm=[{"name": "w", "kind": "conformant", "why": "w",
+                      "accept": [{"outcome": "o", "why": "w"}]},
+                     {"name": "c", "kind": "negative-control", "why": "w",
+                      "accept": [{"outcome": "o", "why": "w"}]}]), "ECP-R1.diag"),
         ("a pending-split carrying a minted id",
          mutate(id_status="pending-split", under="ECP-R66", routed="x"), "ECP-R66-pending-b.diag"),
         ("an unallocated requirement that was never routed",

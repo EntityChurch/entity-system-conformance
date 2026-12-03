@@ -28,13 +28,13 @@ own coverage, not a finished one.
 |---|---|---|
 | Requirements authored | **50** | 15 bind a floor row · 8 await a floor-row split upstream · 27 bind a body obligation the floor does not list |
 | Core floor covered | **15 of 98** | the rest is authoring not yet done |
-| Executed against real peers | **28 of 50** | ratcheted down-only. A requirement nobody has run has not been shown to measure anything |
+| Executed against real peers | **29 of 50** | ratcheted down-only. A requirement nobody has run has not been shown to measure anything |
 | Obligation separated from probe | **3 of 50** | the rest still fuse the two in one file; converting is per-file because a conversion that surfaces a second obligation is a finding, and a bulk pass cannot file one |
-| Suites | **2** | `py-prototype` reaches 28 requirements, `rs-conformance` reaches 3 |
+| Suites | **2** | `py-prototype` reaches 29 requirements, `rs-conformance` reaches 3 |
 | Measured by **both** suites | **3** | where the joint coverage is genuinely two instruments deep |
-| Checks re-read against the obligation they measure | **6 of 31** | the other 25 are not claimed wrong — nothing has established which version of the rule they implement |
+| Checks re-read against the obligation they measure | **9 of 32** | the other 23 are not claimed wrong — nothing has established which version of the rule they implement |
 | Spec snapshot pinned | `v0.8.2.26` | upstream is ahead; 47 of 50 requirements are authored against the older `v0.8.2.21` |
-| Peers driven | **40 declared · 6 measured** | ⚠ **three lineages, not forty** — see below. The six are five peers of one generated cohort plus one independent implementation |
+| Peers driven | **40 declared · 4 citable** | ⚠ **two lineages, not forty** — see below. The four are three peers of one generated cohort plus one independent implementation. Two more were measured and **excluded by hand** because their source was uncommitted when they ran; excluding by hand is not a control, which is its own open item |
 
 **Four down-only ratchets are printed on every run** and each names something *not* established:
 requirements no suite has executed · requirements whose obligation and probe are still fused ·
@@ -63,6 +63,30 @@ by doing the work, never by editing the number.**
   blocked — sequenced behind the core floor.
 
 ## Recent movement
+
+**Three obligations about a peer's maximum inbound message size now produce verdicts instead of
+reporting "did not run", and none of them needs the operator to tell us the limit.** The
+specification is deliberate that the value is a deployment's choice and not a constant, so a
+requirement demanding it as an input was asking the run to supply something the specification
+declines to pin — and the one value on offer was the reference cohort's. The governing conformance
+guide says the probe should *discover* it, and the mechanism is in the requirement itself: the refusal
+is owed before the message is buffered, so a probe can **state** a size in the framing header and send
+no body. Four bytes per attempt, a few attempts, and the limit is recovered and confirmed from both
+sides. ⚠ **The signal had been in our own output, unscored, for three weeks** — the instrument printed
+the refusal next to the verdict that said the measurement was impossible. **An unscored witness is
+what a check prints when it half-knows the answer**, and a requirement that declares something
+unmeasurable stops anyone looking at it.
+
+**Re-reading those requirements against the current snapshot also found a change in the specification
+that nobody was looking for:** the shape the refusal must take moved from a recommendation with a
+permitted alternative to a requirement with a discretionary ending, so a message is now owed in every
+case and only the disconnect afterwards is the peer's choice. The verdict did not change; the
+authority for it did, and the authority is the half that moved. **47 of 50 requirements are still
+read against the older snapshot**, and this is the rate to expect from the rest.
+
+**The validator gained a third state for obligations that can be confirmed but not refuted** — see
+item 11. It is enforced more strictly than the existing "no observable surface" state rather than
+beside it: such a requirement still owes a positive witness and a control that can fail.
 
 **Both suites now run against real peers through the same launcher, and the second one had never
 done so.** It reaches three obligations and was measured on five peers of a generated cohort plus one
@@ -200,10 +224,32 @@ specification (item 10).
    which is honest, while the question is directly answerable from that peer's own tree. Two of this
    cycle's six measurements are void for exactly this reason and were excluded by hand. **Excluded by
    hand is not a control.**
-11. **Two obligations report "did not run" where the reference instrument scores a result**, because
-   the launcher does not pass the peer's own configured payload bound through to the suite, which
-   correctly refuses to assume one. The obligation is right and the harness starves it; a
-   did-not-run counts as a failure, so this is a live defect rather than a gap.
+11. ⭐ **A binding requirement has a direction that cannot be failed, and nothing above it says so.**
+   The specification requires a peer's maximum inbound message size to be *finite*. A peer that
+   enforces one can now be **shown** to — the probe states a size, is refused, states one byte less
+   and is not, and the pair exhibits the bound. The opposite is not observable: the framing states a
+   size in four bytes, so a peer whose bound sits at or above that ceiling accepts exactly what a peer
+   bounded exactly at the ceiling accepts, allocates the same maximum, and is conformant by the
+   clause's own words. **So the requirement can pass and can be inconclusive, and can never fail.**
+   That is now declared in the requirement itself rather than left for a reader to infer, and the
+   validator refuses a requirement in this state that does not name which direction is observable and
+   what bounds the other. ⛔ **Whether the clause has any failing case at all on this transport is a
+   question routed upstream, not one we may answer** — if it has none, the inconclusive verdicts it
+   produces are charged against peers for something no peer can get wrong.
+
+12. **A probe can measure the wrong bound and not say so.** Discovering the size limit costs a few
+   connections; a peer that limits concurrent connections more tightly than message size will be
+   measured by the first and reported as the second. One peer was taken down by an earlier, more
+   expensive version of this probe. The cost is now small enough that it has not recurred, which is
+   not the same as a guard against it, and no check warns when the two budgets are confused.
+
+13. ⭐ **A peer that stops answering mid-run was being reported as "we could not look".** The
+   instrument deliberately withholds a verdict when a connection cannot be opened, because an
+   unreachable address is not an observation of any peer — and that guard is correct. But a peer that
+   answered a minute earlier and refuses now **was serving and has stopped**, which is precisely what
+   the specification forbids, and for three runs that scored as an absent measurement instead of a
+   failure. Fixed. **The general shape is the one worth carrying: a guard that protects against
+   blaming a peer for the network will, unmodified, also hide a peer that died.**
 
 ## How to check any of this
 

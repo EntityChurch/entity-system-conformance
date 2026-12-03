@@ -1,11 +1,12 @@
 # Check Set — Entity Core Protocol, core profile
 
-**Version**: 0.1 (DRAFT — group 1 of 5: the channel and the session)
-**Status**: Draft. Items are written and **not yet run** by any suite built from this document.
-**Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.3.40**, sha256
-`cd6605ca3205bc2be3e9a7dc99206845334368e0f7a08453577dba5a6d52f3e8`, with the channel-binding documents
+**Version**: 0.2 (DRAFT — group 1 of 5: the channel and the session)
+**Status**: Draft. Results of suites built from this document are reported beside each run, never in it: this
+document is what a suite author is handed, and a recorded result in it would be an answer key.
+**Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.3.41**, sha256
+`054e124457022771a03000c8271c4e2eb918b9522f3b5e89c2d288c52e6bfbbc`, with the channel-binding documents
 and test-vector corpora it makes normative at that version. All are pinned byte-for-byte under
-`spec-data/entity-core-protocol/v0.8.3.40/` (see its `MANIFEST.md`).
+`spec-data/entity-core-protocol/v0.8.3.41/` (see its `MANIFEST.md`).
 **Profile**: `core` (`ENTITY-CORE-PROTOCOL.md` §9.0).
 
 ---
@@ -67,7 +68,7 @@ These are stated once so that each item can be short. Each is the specification'
 
 ### 3.1 The channel, transport messages, and the `plain` and `ecs` bindings
 
-All quotations are from the pinned `ENTITY-CORE-PROTOCOL.md` 0.8.3.40 unless another document is named; `ENTITY-CHANNEL-PLAIN.md` 1.2 is "PLAIN" and `ENTITY-CHANNEL-ECS.md` 1.1 is "ECS". Two terms are used in every item below:
+All quotations are from the pinned `ENTITY-CORE-PROTOCOL.md` 0.8.3.41 unless another document is named; `ENTITY-CHANNEL-PLAIN.md` 1.3 is "PLAIN" and `ENTITY-CHANNEL-ECS.md` 1.1 is "ECS". Two terms are used in every item below:
 
 - **"Closed with no byte"**, as every item here uses it: after the drive the suite receives zero further bytes from the peer, and the transport ends within a window W that the suite declares (the text pins no deadline). The probe or next drive step sent after W is never answered. Any byte received → FAIL. If the transport is still open at W and the later probe is unanswered, the result is `inconclusive`, with the observation recorded. If the probe is answered → FAIL.
 - **"The probe"**: an authored request that the item's own setup shows the session's grant answers `200` (§2.4b antecedent), carrying `expires_at` over `plain` (§4.2a). `connect:renew` would avoid authority setup, but avoid it as the probe: under §4.2 (0.8.3.38) a freshly minted token revokes the identity's previous one, so the suite could revoke its own shared credential (the `shared_credential` row's failure).
@@ -1299,7 +1300,7 @@ established session?"*).
 |---|---|
 | level | MUST |
 | class | behavioural |
-| drives | §4.2: *"**A token a fresh mint replaces is revoked `[MUST]` (0.8.3.38).** When the authenticate exchange or `renew` delivers a freshly minted token to a remote identity to which this granter previously delivered one that is unexpired and unrevoked, the granter revokes the previous token (§5.1) when it records the new one."* §5.1: revocation is a marker; §5.2 order: revocation of every link → `403 capability_revoked`. §9.1: *"Revocation at every link (§5.1, 0.8.3.26) — … a handshake mint revokes the token it replaces (§4.2, 0.8.3.38) …"* |
+| drives | §4.2: *"**A token a fresh mint replaces is revoked `[MUST]` (0.8.3.38).** When the granter records a freshly minted handshake token for a remote identity (at `authenticate` or `renew`), it revokes (§5.1), in the same step, every handshake token it has recorded for that identity that is unexpired and unrevoked (0.8.3.41). Whether an earlier token's response was delivered does not matter. So a granter holds at most one live handshake token per remote identity."* §5.1: revocation is a marker; §5.2 order: revocation of every link → `403 capability_revoked`. §9.1: *"Revocation at every link (§5.1, 0.8.3.26) — … a handshake mint revokes the token it replaces (§4.2, 0.8.3.38) …"* |
 | binding | any; over `plain` every probe carries `expires_at` |
 | setup | session A established with identity I, token T1. A probe P covered by T1 (chosen as in `CORE-GRANT-OPERABLE-1`) is sent on A with T1 and is not refused `401`/`403` — **this establishes that T1 is live**. T1 is still unexpired when the next step runs |
 | drive | open session B with the same identity I and authenticate; it delivers T2. Then send P again (new `request_id`) under T1 |
@@ -1322,6 +1323,26 @@ established session?"*).
 | negative control | P under T2 → not refused `401`/`403` |
 | satisfaction mode | wire |
 | oracle_check | none |
+
+#### `CORE-GRANT-REPLACED-3` — two concurrent handshakes under one identity leave at most one live token
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural |
+| drives | §4.2: as quoted in `CORE-GRANT-REPLACED-1` — *"… it revokes (§5.1), in the same step, every handshake token it has recorded for that identity that is unexpired and unrevoked (0.8.3.41). Whether an earlier token's response was delivered does not matter. So a granter holds at most one live handshake token per remote identity."* §9.1: the *Revocation at every link* row, which restates §4.2 as *"a handshake mint revokes the token it replaces"* and does not carry the 0.8.3.41 sentence; the body is the rule's home, and the two do not conflict |
+| binding | any; over `plain` every authored probe carries `expires_at` |
+| setup | two channels A and B to the peer, each through its first frame, both under identity I |
+| drive | send the establishing authenticate on A and on B **before reading either response**; they deliver Ta and Tb. Then a probe P (chosen as in `CORE-GRANT-OPERABLE-1`) on A under Ta, and P (new `request_id`) on B under Tb |
+| expect | if Ta = Tb, **not-applicable** (§4.2's *"MAY return a previously minted token"*). Otherwise exactly one of the two probes → `403` `capability_revoked`, and the other is not refused `401`/`403` |
+| negative control | the probe under the token that was not revoked: it is admissible, so the refusal of the other is due to its token alone |
+| satisfaction mode | wire |
+| oracle_check | none — searched: the `connectivity` and `session_layer` check lists of three executed core runs, and the 91-row group-1 inventory; no check opens two handshakes under one identity before either completes |
+
+⚠ **What a pass does not show.** The item fails only at a granter that records the second token before the first
+response is delivered and then leaves both live. A granter whose two handshakes happen to complete one after the
+other is held to the same outcome by `CORE-GRANT-REPLACED-1`, so a pass does not establish that the interleaving
+0.8.3.41 governs was exercised. A suite reports whether both responses were outstanding at once when it can tell.
 
 **`renew`**
 
@@ -1586,8 +1607,8 @@ established session?"*).
 
 ### 3.4 What a session carries, signed responses, and the request order
 
-All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.3.40/` (`ENTITY-CORE-PROTOCOL.md`
-0.8.3.40 unless another document is named). No `CORE-*` id in the pinned text names any obligation in this section, so every id below is new.
+All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.3.41/` (`ENTITY-CORE-PROTOCOL.md`
+0.8.3.41 unless another document is named). No `CORE-*` id in the pinned text names any obligation in this section, so every id below is new.
 
 **Terms used by every item below.** They are defined here once so the items can be short.
 
@@ -2197,7 +2218,7 @@ with no coded frame). Arm (d) has its own entry below, because it carries four i
 
 ### 3.6 Resource admission
 
-All text cited is `ENTITY-CORE-PROTOCOL.md` 0.8.3.40 unless named otherwise. `{p}` is the peer under
+All text cited is `ENTITY-CORE-PROTOCOL.md` 0.8.3.41 unless named otherwise. `{p}` is the peer under
 test's peer-id; `{q}` is a different well-formed canonical peer-id (the suite's own serves).
 
 **Shared setup, named once and referenced by the items.**
@@ -2473,20 +2494,20 @@ for the specification's authors; this document never decides one, and an item it
 
 ## 5. Coverage
 
-Counted per section, never as a percentage. **Run** and **agreeing** are zero because no suite built from
-this document has run yet; they move only when one has, against a named peer.
+Counted per section, never as a percentage. **Run** and **agreeing** are not carried here: this document is
+handed to suite authors, so they are reported beside each run, against named peers, and the columns stay zero.
 
 | section | items written | with no `validate-peer` counterpart | run | agreeing with a second suite |
 |---|---|---|---|---|
 | 3.1 The channel and the bindings | 36 | 26 | 0 | 0 |
 | 3.2 First frame, proofs, identity checks | 26 | 10 | 0 | 0 |
-| 3.3 The grant, negotiation, connect operations | 32 | 10 | 0 | 0 |
+| 3.3 The grant, negotiation, connect operations | 33 | 11 | 0 | 0 |
 | 3.4 What a session carries, responses, order | 13 | 0 | 0 | 0 |
 | 3.5 The receive boundary and dispatch | 24 | 0 | 0 | 0 |
 | 3.6 Resource admission | 6 | 1 | 0 | 0 |
 
 `CORE-PREADMISSION-REFUSAL-1`'s arm (d) is a second entry under the same id, so §3.5 counts 24 entries for
-23 ids, and the document holds **136 items**.
+23 ids, and the document holds **137 items**.
 
 **Against the reference oracle's check list** for the two categories this group covers, `connectivity`
 (18 checks) and `session_layer` (73), 88 checks correspond to at least one item. Three do not:

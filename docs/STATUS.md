@@ -3,7 +3,7 @@
 **The rolling status of the instrument.** One file, kept current, written for someone deciding
 whether to rely on it. **Every number here is measured, and the ones that flatter us are marked.**
 
-*Current as of 2026-11-28. First public release: `0.8.3`, cut 2026-09-22.*
+*Current as of 2026-11-29. First public release: `0.8.3`, cut 2026-09-22.*
 
 ⚠ **A version number here is not a coverage claim.** It tracks the public surface named in the
 contributor guide, and coverage figures move independently of it.
@@ -12,20 +12,20 @@ contributor guide, and coverage figures move independently of it.
 
 ## The one-paragraph state
 
-**The project has been reset to two deliverables. The first now exists in part; the second does not yet.**
-`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.1, draft) holds **136 items for the
-channel and the session**, written against `ENTITY-CORE-PROTOCOL.md` 0.8.3.40, and **37 places where the
-specification does not decide an item**, each sent to its authors. **No item has run yet**, so none of them is
-evidence about any peer. The first
-is **a check-set document for the core protocol**: an implementation-agnostic statement of every check a
-core peer must pass, written in the specification corpus's own conformance-item format, with each item
-naming the rule it drives, its expected outcome and its negative control. The second is **a repeatable
-way to build an independent test suite from that document alone**, in any language, whose results can
-be compared check by check with the reference oracle's. Until now this repository expressed
-requirements in a format of its own design. That format is **superseded**: it duplicated what the
-specification corpus already defines, and it was written against a protocol revision that has since
-been rewritten. **Today no suite here can open a session with a current peer**, because both drive the
-session handshake the protocol retired. So nothing above the session layer is currently measured here.
+**The project has been reset to two deliverables, and both now exist in a first form.**
+The first is **a check-set document for the core protocol**: an implementation-agnostic statement of every
+check a core peer must pass, written in the specification corpus's own conformance-item format, with each
+item naming the rule it drives, its expected outcome and its negative control.
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.2, draft) holds **137 items for
+the channel and the session**, read from `ENTITY-CORE-PROTOCOL.md` 0.8.3.41, and lists **37 places where the
+specification does not decide an item**, each sent to the specification's authors and not yet ruled. The
+second is **a repeatable way to build an independent test suite from that document alone**, in any
+language (`docs/RECIPE-SUITE.md`). **One suite has been built that way**, by an author given only the
+recipe, and it has run beside the reference oracle on two peers of two independent lineages. Every
+disagreement between the two instruments was triaged and sent to the owner of whichever side was wrong.
+**That is one suite lineage**, so its agreement with the oracle is not yet independent confirmation of
+anything (see *What is deliberately not claimed*). The requirement format this repository used before is
+**superseded**, and the two suites written for it drive a session handshake the protocol has retired.
 
 ## Why the reset, stated plainly
 
@@ -55,12 +55,13 @@ session handshake the protocol retired. So nothing above the session layer is cu
 
 | | | |
 |---|---|---|
-| Check-set items written | **0** | the document does not exist yet |
+| Check-set items written | **137** | group 1 of 5: the channel, the bindings and the session |
+| Items implemented by a suite built from the check set | **91** | one suite. Two independent suites per item is the bar, and no item has met it yet |
+| Peers that suite has run against | **2** | of two lineages: one generated, one ground-up. Widening to three lineages is next |
 | Core-profile categories to cover | **17** | as the architecture seat counts them. ⚠ The oracle's register flags **15**, and two of the 17 declare their checks only at run time. The discrepancy is raised upstream, not resolved here |
 | Oracle checks declared in core-profile categories | **289** | declared, not executed. Parametric checks expand when run, so the executed set is several times larger. **Always say which count** |
-| Suites that can open a session with a current peer | **0** | both existing suites drive the retired handshake |
-| Superseded requirement files | **50** | to be re-read once against the current specification, then archived. Their ids are retired, never reissued |
-| Spec snapshot pinned | `v0.8.3.19` | ⚠ **behind**: the specification is at `0.8.3.40`. Re-pinning to the live revision is the next step |
+| Superseded requirement files | **50** | re-read once against the current specification; to be archived. Their ids are retired, never reissued |
+| Spec snapshot pinned | `v0.8.3.41` | the live core revision on 2026-11-29 |
 
 ## What is deliberately not claimed
 
@@ -76,13 +77,14 @@ session handshake the protocol retired. So nothing above the session layer is cu
 
 ## Next, in order
 
-1. **Pin the current specification**, and take the inventory of core-profile checks from the reference
-   oracle's generated register, plus one executed run for the categories that only exist at run time.
-2. **Write the check-set document's first group**: connectivity and the session layer. Nothing else
-   runs without a session.
-3. **Write the suite recipe, and build a suite from it** that opens a session at the current revision
-   and runs that group against at least two peers of different languages, beside the reference oracle,
-   with every divergence triaged.
+Done: the current specification is pinned, the inventory of the oracle's core-profile checks is taken,
+the first group is written, and the recipe exists with one suite built from it, run beside the oracle
+with every divergence triaged.
+
+1. **Settle the first group's open findings** with the specification's authors, and correct the items
+   their rulings move.
+2. **Finish the first group in the suite**, and run it on peers of at least three independent lineages.
+3. **Archive the superseded requirement corpus** and the two suites written for it.
 4. **The remaining category groups**, each run before the next is written.
 5. **A second suite in another language from the recipe alone.** The recipe is finished when doing
    this is routine.

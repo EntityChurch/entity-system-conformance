@@ -473,7 +473,7 @@ lint-version-published:
 	 if [ "$$pubv" != "$$v" ]; then \
 	   echo "lint-version-published: status=CLEAN — $$v is unreleased ($$ref publishes $$pubv)"; exit 0; fi; \
 	 moved=$$(git diff --name-only "$$ref..HEAD" -- . | while read f; do \
-	            git ls-tree -r --name-only "$$ref" | grep -qxF "$$f" && echo "$$f"; done); \
+	            if git ls-tree -r --name-only "$$ref" | grep -qxF "$$f"; then echo "$$f"; fi; done); \
 	 n=$$(printf '%s\n' "$$moved" | grep -c . || true); \
 	 if [ "$$n" -eq 0 ]; then \
 	   echo "lint-version-published: status=CLEAN — $$v is published at $$ref and no published file has changed since"; exit 0; fi; \

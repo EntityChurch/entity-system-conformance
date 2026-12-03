@@ -9,15 +9,56 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 below has moved since it. The number is not chosen here — it follows from the breaking verdict when a
 release is actually cut.
 
-**Breaking:** no, **but the next removal will be.** The requirement corpus under `requirements/` is
+**Breaking:** **yes — the suite contract.** The verdict document a suite built under the contract writes
+is now keyed by **check-set item id** (`item_id`) rather than requirement id, and is written as CBOR
+diagnostic notation plus its canonical CBOR (`-out <stem>` → `<stem>.diag`, `<stem>.cbor`) rather than
+JSON (`--json-out`). The contract was declared and not ratified, and its field names were kept still
+where they could be; these two could not, because the thing they named was replaced. **The two existing
+suites are unchanged** and still accept their old flags and write their old document. They retire with
+the requirement corpus.
+
+**And the next removal will be breaking too.** The requirement corpus under `requirements/` is
 **deprecated**: it is superseded by a check-set document per specification, written in the specification
-corpus's own conformance-item format, and it will be removed from the tree after one final re-read. That
-removal is breaking, and the release carrying it will say so. Its requirement ids are retired, never
-reissued. Earlier in this cycle, nothing in the public surface was removed, renamed or re-signatured. No requirement
-id changed, no requirement-file or verdict field changed meaning, and no format read as declared data
-changed shape. **A suite flag was ADDED and none moved**, which is additive on the one surface this
-release touches. The changes below add a rule to a published document, correct a tool's document
-parsing, fix a suite's build and invocation, and add a check.
+corpus's own conformance-item format, and it will be removed from the tree after one final re-read. The
+release carrying that removal will say so. Its requirement ids are retired, never reissued; no
+requirement id changed meaning in this cycle.
+
+### Added
+
+- **The core check set** — `checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md`, version 0.2
+  DRAFT: 137 conformance items over the core profile's first group (the channel, the bindings and the
+  session), each with its expected outcome, a negative control, and the section of the specification it
+  is read from. It is the definition a suite implements and the authority over every suite built from it.
+  Item ids take the specification's `CORE-*` form. It reads `ENTITY-CORE-PROTOCOL` 0.8.3.41, pinned by
+  digest; a findings section lists where the specification does not decide an item.
+- **The suite recipe** — `docs/RECIPE-SUITE.md`: how to build an independent suite in any language from
+  the check set and the pinned specification alone, and what it must emit.
+- **`suites/py-entity-core-protocol`** — the first suite built from the check set (Python standard
+  library only, written from scratch by an author given only the recipe). It drives a peer as a client
+  over the `plain` binding.
+- **A peer harness and an item-keyed comparison**: `tools/peer-run.py` builds and runs each peer under
+  test in an isolated container with no network, under a declared posture, recording the peer's
+  identity; `tools/item-differential.py` joins a suite's results to a second instrument's, row by row on
+  *(item, check)*.
+- **Specification snapshots `entity-core-protocol` 0.8.3.40 and 0.8.3.41**, each the whole normative
+  `specs/` tree with a sha256 per file.
+
+- **A check that compares this repository's version against the version already published**, and
+  refuses when published files have changed while nothing records it. Everything that existed before
+  compared this tree's version numbers only to each other, which cannot answer *"is this number
+  already on the shelf?"* — that fact is not in the working tree. It never chooses the next number.
+- **A discipline clause for enumerators, and the reasoning for it**, in the published discipline
+  charter: a negative result is claimed only over a region that could have contained the positive,
+  and **the region a scanner covers is itself a claim** — so the bound it searched is stated in its
+  output when it is written, not after that bound has failed.
+- **The host contract is stated** in the contributor guide rather than referred to: `make`, `podman`
+  and `python3`, plus the two things it previously did not say and a reader discovered by failing —
+  the first build needs network access, and the bundled interpreter is pinned to one architecture.
+
+### Changed
+
+- **The suite contract** (`docs/DESIGN-THE-SUITE-CONTRACT.md`): keyed to item ids, verdicts in `.diag` and
+  canonical `.cbor`, durations as integer milliseconds — see *Breaking* above.
 
 ### Deprecated
 
@@ -30,6 +71,10 @@ parsing, fix a suite's build and invocation, and add a check.
 
 ### Fixed
 
+- **The check that compares this repository's version with the published one could fail without saying
+  why.** When the last file to have changed since the published release was a new file, a loop's exit
+  status ended the check before it printed anything, so it refused with no reason given — a refusal that
+  cannot be read is not distinguishable from a crash. It now reports its result in that case too.
 - **The Rust suite could not be built inside a container, which is the only place the host contract
   allows it to be built at all.** Its build refused the binary on a static-linkage check that tested
   for two spellings of *health* instead of for the defect — so it passed on a host with a system Rust
@@ -55,20 +100,6 @@ parsing, fix a suite's build and invocation, and add a check.
   repository nested one level further down could never be found however it was addressed. The search
   depth is now explicit, recursed, and **printed on every run** — a bound nobody can see is a bound
   nobody can check.
-
-### Added
-
-- **A check that compares this repository's version against the version already published**, and
-  refuses when published files have changed while nothing records it. Everything that existed before
-  compared this tree's version numbers only to each other, which cannot answer *"is this number
-  already on the shelf?"* — that fact is not in the working tree. It never chooses the next number.
-- **A discipline clause for enumerators, and the reasoning for it**, in the published discipline
-  charter: a negative result is claimed only over a region that could have contained the positive,
-  and **the region a scanner covers is itself a claim** — so the bound it searched is stated in its
-  output when it is written, not after that bound has failed.
-- **The host contract is stated** in the contributor guide rather than referred to: `make`, `podman`
-  and `python3`, plus the two things it previously did not say and a reader discovered by failing —
-  the first build needs network access, and the bundled interpreter is pinned to one architecture.
 
 ## [0.8.3] — 2026-09-22
 

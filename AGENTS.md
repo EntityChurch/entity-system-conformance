@@ -260,10 +260,13 @@ standalone interpreter and musl loader into `output/bin/py-prototype{,.d}`. `tes
 interpreter, the codec against the snapshot's ECF corpus and Ed25519 against RFC 8032. `fmt` is a
 no-op that says so.
 
-⚠ **Both existing suites drive the RETIRED session handshake** (`hello` with a nonce, retired at
-`0.8.3.26`), so neither can open a session with a current peer. They build and their unit tests pass;
-**nothing above the session can be measured with them today.** P3 decides what of their substrate the
-new suite reuses.
+⭐ **The current suite is `suites/py-entity-core-protocol/`**, built from the check set and the recipe
+(`docs/RECIPE-SUITE.md`). **Peers are run through `tools/peer-run.py`** (`build`, `up`, `py`, `local`,
+`oracle`, `down`): each peer in a pod with no network, under a declared posture (`postures/*.diag`),
+identity recorded in `output/peers/<peer>/UP.diag`. ⛔ **`up` restarts the pod**, so never `up` a peer another
+agent is using. The join is `tools/item-differential.py`. ⚠ The two older suites (`py-prototype`,
+`rs-conformance`) drive the **retired** handshake and retire with `requirements/`; the corpus gates are scoped to
+them **by name**.
 
 ⭐ **`build` knows exactly ONE suite, and the RUN PATH knows none — `SUITE=<name>`.** A suite that is
 not suite 1 is **DELIVERED, not built here**: drop the executable at `output/bin/<name>` and declare

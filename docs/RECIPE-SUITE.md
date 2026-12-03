@@ -27,9 +27,10 @@ Read these, and only these. Anything not listed is off-limits (§2).
 | **this recipe** | the process, the contract, the pitfalls |
 | **the check-set document** you were assigned, in full: its §1 (what an item is) and §2 (conventions every item assumes) before any item | **the authority.** Where your suite and the document disagree, the suite is wrong. Where the document and the specification disagree, the document is wrong and that is a finding (§7) |
 | **the pinned specification** the check-set header names, under `spec-data/<spec>/v<version>/` (its `MANIFEST.md` lists every file and digest) | the items quote it, and the expected values come from it. Read the sections an item cites, in the pinned text, not from the item's quotation alone |
-| `GUIDE-CONFORMANCE` §2.4a, §2.4b, §2.4c, §3.6a, §5.2b.1, §5.2d, §7.0 and `SPECIFICATION-FORMAT` §7, §8.5, §8.5a (the specification corpus's authoring documents) | the item rules: negative halves, antecedents, discriminating fields, the five outcomes, borrowing, the data format. **Read them in full before the first item** |
+| `GUIDE-CONFORMANCE` §2.4a, §2.4b, §2.4c, §3.6a, §5.2b.1, §5.2d, §7.0 and `SPECIFICATION-FORMAT` §7, §8.5, §8.5a — the specification corpus's authoring documents, in the `entity-system-architecture` repository (`guides/GUIDE-CONFORMANCE.md`, `specs/SPECIFICATION-FORMAT.md`) | the item rules: negative halves, antecedents, discriminating fields, the five outcomes, borrowing, the data format. **Read them in full before the first item** |
 | `docs/DESIGN-THE-SUITE-CONTRACT.md` | how your suite is invoked and what it emits (§5 below summarizes it) |
 | `fixtures/` | external vectors for your substrate (RFC 8032's Ed25519 vectors) |
+| each pinned vector corpus's own `README.md` and `CHANGELOG.md`, under `spec-data/<spec>/v<version>/test-vectors/` | what each row asserts, and which rows the corpus itself records as known-divergent |
 | `postures/` | the posture files a peer is started under |
 | `tools/peer-run.py --help` and its module docstring | **how to start a peer and run your suite against it.** Use it; do not read the code it imports |
 
@@ -73,6 +74,11 @@ binding, framing, the session, and signed requests.
   corpus (`spec-data/<spec>/v<version>/test-vectors/ecf-conformance/`), Ed25519 against
   `fixtures/rfc8032-7.1.diag`, the channel binding against its known answers
   (`test-vectors/channel-bindings/`). These are your unit tests and they run on every build.
+  **Load each corpus from its `.cbor`**, not its `.diag`: some corpus `.diag` sources put `/` inside a
+  comment, which strict RFC 8949 notation cannot parse. **A row the corpus's own `CHANGELOG.md` records
+  as known-divergent is special-cased in your tests, by id, with the reason**, never silently skipped and
+  never "fixed" by changing your substrate to match it. Run the unit tests without a peer:
+  `tools/peer-run.py local --cwd suites/<name> -- -m unittest discover -s tests`.
 - **Your suite reads and writes CBOR diagnostic notation** (RFC 8949 §8) for its data: the posture it
   is given, the verdict it emits. That is the specification corpus's format (`SPECIFICATION-FORMAT`
   §7.1, §8.5). You need a diag parser and emitter of your own.
@@ -113,7 +119,14 @@ and what it observed), `peer_attributable`, and a `message`. The verdict's heade
 name, version and source digest, the check-set document's version and sha256, the specification
 version and sha256 it reads, the channel, the posture, and the peer's identity.
 
-**Declare your implemented items in `suites/<name>/IMPLEMENTS`**, one id per line. Partial is normal.
+**Declare your implemented items in `suites/<name>/IMPLEMENTS`**: one item id per line, nothing else
+on the line; lines starting `#` are comments. Partial is normal. **The peer set a run covers is declared
+by whoever runs the suite, not by you**; you do not write a `PEERS.diag`.
+
+**The posture record (`UP.diag`) names the posture's name, file and digest, and the peer's build
+identity. It does not carry the peer's `peer_id`.** So the run's first connection is a discovery dial
+(trust on first use), every later connection is judged against the `peer_id` learnt there, and the
+verdict says so in a `peer_id_source` member.
 
 ## 6. Writing an item — the rules that make a result mean something
 
@@ -122,7 +135,10 @@ value.** Never a peer's answer.
 
 1. **Implement the item as written**: its setup, its drive, its expectation, its negative control.
    Where an item lists arms, each arm is scored.
-2. **The negative control runs in the same run, every run**, on the same setup with only the
+2. **The negative control runs in the same run, every run**, and `control.outcome` is one of four words:
+   `differed` (the control came out differently, as required), `same` (it did not: the result is
+   `inconclusive`), `baseline-held` (the item's control is a positive baseline that must come out the
+   same, and did), `not-constructible` (the item says no control exists). It runs on the same setup with only the
    property under test changed (`GUIDE-CONFORMANCE` §2.4a, §2.4b). **A PASS whose control did not come
    out differently is `inconclusive`, not PASS.** Where the item says no control is constructible,
    record that.
@@ -146,6 +162,16 @@ value.** Never a peer's answer.
 8. **A peer FAIL is a legitimate result.** Never make an expectation more lenient because a peer does
    not meet it. If you think the item is wrong, that is §7, not an edit to your suite.
 
+### 6a. Non-PASS results that are expected by construction — score them honestly, do not chase them
+
+- **A setup the posture cannot express** (an extension the peer must run, a per-identity policy entry, a
+  bound on chain depth, a way to make the peer close): the item is `SKIP`, naming the setup. Postures grow
+  by adding a member to `postures/<name>.diag`; that is the runner's change to make, not the suite's.
+- **An item whose control runs on a binding your round does not implement** is `inconclusive`, naming
+  the binding.
+- **An item satisfied by a declared exclusion** (its satisfaction mode is not `wire`) is `SKIP`, naming the
+  mode.
+
 ## 7. When the item is unclear, or you think it is wrong
 
 **This is the most valuable thing a suite author produces.** Never resolve it silently in code.
@@ -168,12 +194,12 @@ read-only at `/repo` and `output/` writable at `/out`.
 ```sh
 tools/peer-run.py list                     # the declared peers, and which are built
 tools/peer-run.py up go                    # start one over plain, under the `open` posture
-tools/peer-run.py py go --cwd suites/<name> -- run.py -addr 127.0.0.1:9000 -channel plain \
+tools/peer-run.py py --cwd suites/<name> go -- run.py -addr 127.0.0.1:9000 -channel plain \
     -profile core -posture /out/peers/go/UP.diag -out /out/suite-runs/<name>/go
 tools/peer-run.py down go
 ```
 
-`py` runs the repository's pinned Python 3.12 (standalone, stdlib only). A suite in another language
+⚠ **`--cwd` goes before the peer name.** `py` runs the repository's pinned Python 3.12 (standalone, stdlib only). A suite in another language
 uses `exec` with its own static binary. **Develop against at least two peers of different lineages**
 (a keystone peer and a ground-up one), so that nothing you build fits one implementation's habits.
 

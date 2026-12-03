@@ -123,13 +123,20 @@ def validate(manifest_rows: list[tuple[str, str | None]], suite: str,
     return f, unreviewed
 
 
+# ⛔ THE SUPERSEDED MODEL'S SUITES, NAMED. Their IMPLEMENTS claim requirements/ ids. A suite built from a check-set
+# document claims ITEM ids, which this gate has no way to resolve, so it is out of this gate's scope BY NAME, never by
+# inferring a model from an id's shape (a malformed claim would then slip through unremarked). Retires with the corpus
+# (plan P3); checking item-id claims against the check set is a new gate, owed after the freeze.
+LEGACY_SUITES = ("py-prototype", "rs-conformance")
+
+
 def main(argv: list[str]) -> int:
     if "--self-test" in argv:
         return self_test()
     if not SUITES.is_dir():
         print("implements-gate: COULD NOT LOOK — no suites/", file=sys.stderr)
         return 2
-    manifests = sorted(SUITES.glob("*/IMPLEMENTS"))
+    manifests = sorted(SUITES / n / "IMPLEMENTS" for n in LEGACY_SUITES if (SUITES / n / "IMPLEMENTS").is_file())
     if not manifests:
         print("implements-gate: COULD NOT LOOK — no suites/*/IMPLEMENTS", file=sys.stderr)
         return 2

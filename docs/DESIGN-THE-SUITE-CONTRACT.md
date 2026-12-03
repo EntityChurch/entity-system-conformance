@@ -79,6 +79,9 @@ only thing two instruments share and so the only thing a comparison can join on.
 }
 ```
 
+**A verdict carries no float.** Every duration is an integer count of milliseconds in a member named
+`*_ms`, as the protocol's own members are (`skew_ms`, `ttl_ms`), so every reader agrees on its bytes.
+
 **A consumer that reads only JSON** gets a JSON rendering derived from the `.diag` by a converter
 outside the suite. The rendering is never the verdict: the `.diag` and `.cbor` are.
 
@@ -90,9 +93,10 @@ outside the suite. The rendering is never the verdict: the `.diag` and `.cbor` a
    `inconclusive` count as not passing, and each names the reason and the surface not reached.
 3. **Fail closed on could-not-look.** A suite that could not reach a surface **MUST NOT** report a pass
    for it. *"Could not look"* and *"looked and found nothing"* are different results.
-4. **Every result carries its negative control.** `control.ran` false is allowed only where the item
-   says no control is constructible, and then `control.outcome` says so. A `PASS` whose control did
-   not come out differently is not a `PASS`; it is `inconclusive`.
+4. **Every result carries its negative control.** `control.outcome` is `differed`, `same`,
+   `baseline-held` (a positive baseline that must come out the same, and did) or `not-constructible`
+   (the item says no control exists, and then `control.ran` is false). A `PASS` whose control came out
+   `same` is not a `PASS`; it is `inconclusive`.
 5. **`peer_attributable` is per result.** An item run against the suite's own computation (a
    known-answer vector) does not score the peer.
 
@@ -116,24 +120,25 @@ release are all defensible; none has been argued yet.
 
 ## 4. The posture document
 
-```toml
-[posture]
-name = "floor"      # the §6.9a bootstrap default, no wide debug grant
-[posture.grants]
-default = "discovery-floor"
-[posture.identities]
-owner = "self-signed"
+A posture is a `.diag` file (`postures/<name>.diag`): the grants every authenticating identity receives,
+and how each kind of peer is given them. The harness that starts a peer records which posture it used,
+and the file's digest, in the peer's start record (`UP.diag`); a suite is handed that record as
+`-posture` and copies it into the verdict verbatim.
+
+```
+{
+  "name": "open",
+  "seed_policy": { "version": 1, "entries": [ { "grantee": "default", "grants": [ ] } ] },
+  "keystone": "--debug-open-grants"
+}
 ```
 
-**Why this is a first-class input rather than launcher trivia.** One peer run twice — once as the
-ecosystem has always run it, once on the specification's own bootstrap default — **changed the SIZE
-of the check set**: 778 → 717, with 54 severities moving, every one downward, including every
-`universal_address_space` check and every `core_register_*` check, both core-profile. Under
-`[ADR-0012]` that is 47 failures.
+**Why this is a first-class input rather than launcher trivia.** The grants a peer was started under
+decide which checks can run at all and how many of them pass. The same peer run under two postures
+produces two different check sets.
 
 > **Two runs under different postures are not a better and a worse number. They are not comparable
-> measurements.** And every published figure in the ecosystem was produced in one posture that no
-> document names — not from carelessness, but because **there was no field to write it in.**
+> measurements**, and a figure whose posture is not written down cannot be compared with anything.
 
 **A suite refuses to emit a verdict without a posture.** That is cheap now and impossible to
 retrofit once numbers are circulating.

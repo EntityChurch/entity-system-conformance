@@ -462,9 +462,16 @@ SUITES = ROOT / "suites"
 CEILING = REQ_DIR / "UNEXECUTED-CEILING"
 
 
+# ⛔ THE SUPERSEDED MODEL'S SUITES, NAMED. Their IMPLEMENTS claim requirements/ ids. A suite built from a check-set
+# document claims ITEM ids, which this gate has no way to resolve, so it is out of this gate's scope BY NAME, never by
+# inferring a model from an id's shape (a malformed claim would then slip through unremarked). Retires with the corpus
+# (plan P3); checking item-id claims against the check set is a new gate, owed after the freeze.
+LEGACY_SUITES = ("py-prototype", "rs-conformance")
+
+
 def implemented(suites: Path) -> dict[str, set[str]]:
     out = {}
-    for manifest in sorted(suites.glob("*/IMPLEMENTS")):
+    for manifest in sorted(suites / n / "IMPLEMENTS" for n in LEGACY_SUITES if (suites / n / "IMPLEMENTS").is_file()):
         ids = {l.split()[0] for l in manifest.read_text().splitlines() if l.strip() and not l.startswith("#")}
         out[manifest.parent.name] = ids
     return out

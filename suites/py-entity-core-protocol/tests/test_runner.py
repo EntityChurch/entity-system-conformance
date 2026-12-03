@@ -1,0 +1,93 @@
+"""Offline checks of the instrument: IMPLEMENTS matches the registry, every id is one the check set defines,
+the transport parser flags CORE-TRANSPORT-MALFORMED-1's inputs, the first-frame judges fail their mutations,
+and the invocation contract refuses to run without a posture."""
+
+import os
+import re
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from ecp import model, paths, plain, runner, session as S  # noqa: E402
+from ecp import items as I  # noqa: E402
+from ecp.items import s31  # noqa: E402
+
+
+class Registry(unittest.TestCase):
+    def test_implements_file_is_the_registry(self):
+        with open(os.path.join(paths.SUITE, "IMPLEMENTS"), encoding="utf-8") as f:
+            listed = [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+        self.assertEqual(listed, runner.implemented())
+
+    def test_every_id_is_a_check_set_heading(self):
+        with open(paths.CHECK_SET, encoding="utf-8") as f:
+            text = f.read()
+        headings = set(re.findall(r"^#### `(CORE-[A-Z0-9-]+)`", text, re.M))
+        for r in I.REGISTRY:
+            self.assertIn(r["id"], headings)
+            self.assertIn(r["section"], ("3.1", "3.2", "3.3", "3.4"))
+
+    def test_oracle_check_is_copied_from_the_item(self):
+        with open(paths.CHECK_SET, encoding="utf-8") as f:
+            text = f.read()
+        for r in I.REGISTRY:
+            block = text[text.index("#### `%s`" % r["id"]):]
+            block = block[:block.index("\n#### ", 5)] if "\n#### " in block[5:] else block
+            row = [ln for ln in block.splitlines() if ln.startswith("| oracle_check |")][0]
+            cited = re.findall(r"`([a-z_]+/[a-z0-9_]+|none)`", row) or (["none"] if re.search(r"\|\s*none\s*\|", row) else [])
+            ours = [x.strip() for x in r["oracle_check"].split(",")]
+            self.assertEqual(ours, cited[:len(ours)], r["id"])
+
+
+class Transport(unittest.TestCase):
+    def test_parser_flags_malformed(self):
+        for t in (0x00, 0x03, 0x04, 0x7F, 0xFF):
+            self.assertTrue(s31._parser_flags(plain.message(t)))
+        self.assertTrue(s31._parser_flags(plain.message(plain.CLOSE, b"\x00")))
+        self.assertTrue(s31._parser_flags(b"\x00\x00"))
+        self.assertFalse(s31._parser_flags(plain.message(plain.DATA, b"\x00\x00\x00\x00")))
+
+    def test_data_split(self):
+        b = plain.data_messages(bytes(70000))
+        self.assertEqual(b[:3], b"\xff\xff\x01")
+
+
+class FirstFrameJudges(unittest.TestCase):
+    def frame(self):
+        ident = model.Identity(bytes(32))
+        binding = bytes(range(32))
+        hello = model.entity(S.HELLO, {"peer_id": ident.peer_id, "protocols": [S.PROTOCOL], "timestamp": 1})
+        proof = model.entity(S.PROOF, {"role": "responder", "peer_id": ident.peer_id, "binding": binding,
+                                       "channel": "plain", "declarations": hello["content_hash"]})
+        env = model.make_envelope(hello, [ident.peer, proof, ident.signature_entity(proof["content_hash"])])
+        return env, binding, ident
+
+    def test_a_self_built_frame_passes_and_mutations_fail(self):
+        env, b, ident = self.frame()
+        j = S.judge_first_frame(env, b, "plain", ident.peer_id)
+        self.assertTrue(all(v[0] for v in j.values()), j)
+        m = S.deep(env)
+        S.the_proof(m)["data"]["role"] = "initiator"
+        self.assertFalse(S.j_role(m)[0])
+        self.assertFalse(S.j_binding(env, bytes(32))[0])
+        self.assertFalse(S.j_identity(env, model.Identity(b"\x01" * 32).peer_id)[0])
+
+
+class Contract(unittest.TestCase):
+    def test_no_posture_exits_2(self):
+        self.assertEqual(runner.main(["-addr", "127.0.0.1:1", "-channel", "plain", "-profile", "core",
+                                      "-out", "/tmp/x"]), 2)
+
+    def test_ecs_exits_2(self):
+        self.assertEqual(runner.main(["-addr", "127.0.0.1:1", "-channel", "ecs", "-profile", "core",
+                                      "-posture", "/dev/null", "-out", "/tmp/x"]), 2)
+
+    def test_double_dash_flags(self):
+        o = runner.parse_args(["--addr", "h:1", "-items=CORE-PLAIN-KAT-1", "--list-items"])
+        self.assertEqual(o["addr"], "h:1")
+        self.assertTrue(o["list-items"])
+
+
+if __name__ == "__main__":
+    unittest.main()

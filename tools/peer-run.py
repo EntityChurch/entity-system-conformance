@@ -4,7 +4,8 @@
     tools/peer-run.py list
     tools/peer-run.py build <peer>... [--allow-dirty]
     tools/peer-run.py up <peer> [--channel plain] [--posture open]
-    tools/peer-run.py py <peer> [--cwd suites/<name>] -- <script.py> [args...]   pinned interpreter, in the peer's pod
+    tools/peer-run.py py [--cwd suites/<name>] <peer> -- <script.py> [args...]   pinned interpreter, in the peer's pod
+    tools/peer-run.py local [--cwd suites/<name>] -- <script.py> [args...]      pinned interpreter, no peer, no network
     tools/peer-run.py exec <peer> -- <argv...>                                   any argv, in the peer's pod
     tools/peer-run.py oracle <peer> [-- <extra validate-peer args>]
     tools/peer-run.py identity <peer>
@@ -328,8 +329,9 @@ def client(name: str, argv: list[str], cwd: str = "", check=True) -> subprocess.
     if argv and argv[0] == "python":
         argv = ["/pyrt/ld-musl-x86_64.so.1", "--library-path", "/pyrt/python/lib",
                 "/pyrt/python/bin/python3.12", "-s", "-B", *argv[1:]]
-    env = ["-e", "PYTHONHOME=/pyrt/python", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", f"PEER_ADDR=127.0.0.1:{PORT}"]
-    run = ["podman", "run", "--rm", "--pod", pod(name), *NOLABEL, *CAPS,
+    env = ["-e", "PYTHONHOME=/pyrt/python", "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", f"PEER_ADDR=127.0.0.1:{PORT}"] if name else ["-e", "PYTHONHOME=/pyrt/python", "-e", "PYTHONDONTWRITEBYTECODE=1"]
+    where = ["--pod", pod(name)] if name else ["--network", "none", "--userns=keep-id"]
+    run = ["podman", "run", "--rm", *where, *NOLABEL, *CAPS,
            "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{ROOT}:/repo:ro", "-v", f"{OUT}:/out",
            "-v", f"{PYRT}:/pyrt:ro", *env, "-w", f"/repo/{cwd}" if cwd else "/repo", musl_image(), *argv]
     return subprocess.run(run, text=True)
@@ -363,10 +365,13 @@ def main():
     u.add_argument("--posture", default="open")
     for c in ("down", "identity"):
         sub.add_parser(c).add_argument("peer")
-    for c in ("py", "exec", "oracle"):
-        s = sub.add_parser(c); s.add_argument("peer"); s.add_argument("rest", nargs=argparse.REMAINDER)
-        if c == "py":
+    for c in ("py", "exec", "oracle", "local"):
+        s = sub.add_parser(c)
+        if c in ("py", "local"):
             s.add_argument("--cwd", default="")
+        if c != "local":
+            s.add_argument("peer")
+        s.add_argument("rest", nargs=argparse.REMAINDER)
     a = ap.parse_args()
     rest = [x for x in getattr(a, "rest", []) or []]
     if rest and rest[0] == "--":
@@ -389,6 +394,9 @@ def main():
     elif a.cmd == "py":
         require_up(a.peer); ensure_pyrt()
         sys.exit(client(a.peer, ["python", *rest], cwd=a.cwd, check=False).returncode)
+    elif a.cmd == "local":
+        ensure_pyrt()
+        sys.exit(client(None, ["python", *rest], cwd=a.cwd, check=False).returncode)
     elif a.cmd == "exec":
         require_up(a.peer); ensure_pyrt()
         sys.exit(client(a.peer, rest, check=False).returncode)

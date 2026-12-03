@@ -263,6 +263,12 @@ blurb = "What an independent author may read, what they must not, and why the se
 group = "The suites"
 
 [[doc]]
+path  = "suites/py-entity-core-protocol/README.md"
+title = "Suite py-entity-core-protocol"
+blurb = "An independent suite for the core check set, written from scratch in Python from the check-set document and the specification alone."
+group = "The suites"
+
+[[doc]]
 path  = "suites/py-prototype/README.md"
 title = "Suite 1 — py-prototype"
 blurb = "Python, standard library only: what each module was written from, and the hazards its language forced it to refuse."

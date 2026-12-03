@@ -1,0 +1,198 @@
+{
+  "header": [
+    "FINDINGS of suite py-entity-core-protocol (recipe docs/RECIPE-SUITE.md §7), round 1, stage A + §3.4.",
+    "Check set CHECK-SET-ENTITY-CORE-PROTOCOL.md 0.1, reading ENTITY-CORE-PROTOCOL.md 0.8.3.40.",
+    "Each entry: the item, the text that is unclear (check set and specification), the readings, and what the suite does meanwhile.",
+    "Observations cited as evidence are the suite's own runs; they are evidence about an item, not a verdict on a peer."
+  ],
+  "findings": [
+    {
+      "id": "F-31-1",
+      "items": ["CORE-PLAIN-CHANNEL-1", "CORE-PLAIN-RECORDED-1"],
+      "check_set": [
+        "CORE-PLAIN-CHANNEL-1 negative control: \"The same peer over ecs → its proof's channel is \"ecs\".\"",
+        "CORE-PLAIN-RECORDED-1 negative control: \"The same read from an ecs session → \"ecs\" for that session's record.\""
+      ],
+      "spec": ["PLAIN §3: \"names this binding as channel: \"plain\"\"", "PLAIN §4 rule 4"],
+      "readings": [
+        "The control needs a second binding; a suite that runs plain only can never score either item PASS.",
+        "A suite-side mutation control (channel replaced, judged failing) would make CORE-PLAIN-CHANNEL-1 runnable on one binding."
+      ],
+      "suite_does": "Runs the drive, records the observed field and an executed suite-side mutation, and scores inconclusive (the item's control did not run). Resolves when the suite gains ecs."
+    },
+    {
+      "id": "F-31-2",
+      "items": ["CORE-TRANSPORT-FRAME-SPLIT-1", "CORE-PLAIN-MAX-DATA-1"],
+      "check_set": [
+        "FRAME-SPLIT-1 negative control: \"The same frames, each in exactly one DATA message → answered identically (baseline ...)\"",
+        "MAX-DATA-1 negative control: \"The same stream in DATA messages of 1,024-byte bodies → answered identically.\""
+      ],
+      "spec": [
+        "GUIDE-CONFORMANCE §2.4a/§2.4b: the control is the arm that MUST come out differently",
+        "docs/DESIGN-THE-SUITE-CONTRACT.md §2 rule 4: \"A PASS whose control did not come out differently is not a PASS\""
+      ],
+      "readings": [
+        "The 'negative control' of these items is a positive baseline that MUST come out the same; the contract's rule 4 cannot express it.",
+        "The items have no negative control (a peer that ignores the split cannot be told from one that handles it by any arm that must differ)."
+      ],
+      "suite_does": "Runs the baseline, requires it to hold (else SKIP the setup), and records the control with outcome \"baseline-held\", which the suite's rule-4 check accepts. A contract vocabulary word for a baseline is wanted."
+    },
+    {
+      "id": "F-31-3",
+      "items": ["CORE-TRANSPORT-EMPTY-DATA-1"],
+      "check_set": [
+        "negative control: \"The same message with type 0x00 instead of 0x01 → closed with no byte (CORE-TRANSPORT-MALFORMED-1).\""
+      ],
+      "spec": ["§4.0: \"A message that ... is malformed ... ends the session with no byte sent\""],
+      "readings": [
+        "The control must come out exactly as CORE-TRANSPORT-MALFORMED-1 expects; a peer that fails MALFORMED-1 (sends a CLOSE) makes EMPTY-DATA-1 inconclusive too, so one defect is counted twice.",
+        "The control only has to differ from the arms (the session does not continue); whether it ends with no byte is MALFORMED-1's to score."
+      ],
+      "suite_does": "Second reading: the control 'differed' when the probe after the type-0x00 message was not answered (session closed, silent, or only a CLOSE sent). Observed: one development peer sends a CLOSE message here."
+    },
+    {
+      "id": "F-31-4",
+      "items": ["CORE-CHANNEL-PREAUTH-FRAME-1"],
+      "check_set": [
+        "drive (a): \"an authored EXECUTE at a non-connect path (the probe's request, as it would be sent on an established session)\"",
+        "negative control: \"Send authenticate first and the same frame pipelined behind it → ... (a) is answered (the probe's answer)\""
+      ],
+      "spec": [
+        "§4.2: \"A token a fresh mint replaces is revoked [MUST] (0.8.3.38)\"",
+        "§4.2: \"A granter MAY return a previously minted token only if ...\""
+      ],
+      "readings": [
+        "Before authenticate the connection has no token, so (a) must carry a token from an earlier session of the identity; the pipelined authenticate in the control then mints afresh and revokes it, so the control's (a) is answered 403 capability_revoked at a peer that mints afresh and 200 at one that reuses, and 'the probe's answer' is not one value.",
+        "'Answered' means any signed, named response, whatever its status."
+      ],
+      "suite_does": "Second reading: control (a) passes on any signed response naming the frame. Observed on the development peers: 403 capability_revoked at one, 200 at the other."
+    },
+    {
+      "id": "F-32-1",
+      "items": ["CORE-FIRSTFRAME-HELLO-PEERID-1", "CORE-PROOF-RESPONDER-IDENTITY-1"],
+      "check_set": [
+        "\"is byte-equal to the session-proof's data.peer_id and to the peer_id the suite dialed\"",
+        "setup: \"a peer it dialed by a known peer_id (not a discovery dial, §4.7)\""
+      ],
+      "spec": [
+        "§4.7: \"A dial by address alone is a discovery dial ... on one, it sends nothing after the exchange until its caller has accepted the received peer_id (trust on first use)\""
+      ],
+      "readings": [
+        "The harness gives the suite an address and an UP.diag with no peer_id, so every run's first dial is a discovery dial; the 'known peer_id' must come from somewhere the suite is not handed.",
+        "Trust on first use within the run satisfies the setup for every connection after the first."
+      ],
+      "suite_does": "Second reading: the run's discovery dial learns the peer_id; every later connection, including these items', is judged against it. The verdict records peer_id_source. A peer_id in UP.diag would remove the question."
+    },
+    {
+      "id": "F-32-2",
+      "items": ["CORE-AUTHN-PEERID-UNDECODABLE-1"],
+      "check_set": [
+        "drive: \"A0 with authenticate.peer_id (and, re-derived honestly, the proof's peer_id) set to, one arm each: ... (d) absent\""
+      ],
+      "spec": [
+        "§3.8 session-proof: peer_id is declared without optional",
+        "§4.7 step 4: \"an absent peer_id\" → 400 invalid_request"
+      ],
+      "readings": [
+        "(d) re-derived honestly removes the proof's peer_id too, adding a CSF-10-shaped fault (a required proof member absent).",
+        "(d) keeps the proof's peer_id as A0's, so authenticate.peer_id's absence is the only fault."
+      ],
+      "suite_does": "Second reading (one fault per arm). Both readings expect 400 invalid_request at step 4, so the outcome is the same unless CSF-10 is ruled to type the proof before the params."
+    },
+    {
+      "id": "F-33-1",
+      "items": ["CORE-NEGOTIATE-KEY-TYPES-1"],
+      "check_set": [
+        "drive: \"key_types = a non-empty list that omits the responder's own key_type and contains the suite's own ... so that only this half of mutual verifiability fails\""
+      ],
+      "spec": [
+        "§4.5: \"each peer's own identity key_type MUST appear in the other peer's advertised key_types set\""
+      ],
+      "readings": [
+        "With an Ed25519 suite identity at an Ed25519 responder (every floor pair) 'omits the responder's' and 'contains the suite's own' contradict; the item is unconstructible without a second key type in the suite.",
+        "'Contains the suite's own' is not needed for a single-dimension failure: the other half is the responder's set containing the suite's key type, which key_types does not touch. key_types = [\"ed448\"] fails only this half."
+      ],
+      "suite_does": "Second reading: key_types = [\"ed448\"] (from scratch, the suite holds Ed25519 only); recorded in the result's observed note."
+    },
+    {
+      "id": "F-33-2",
+      "items": ["CORE-CONNECT-UNIMPLEMENTED-1"],
+      "check_set": [
+        "\"A peer that implements ping (EXTENSION-NETWORK, outside the core) serves it, and the item is not-applicable for that peer only where its declared posture names that extension\""
+      ],
+      "spec": [
+        "§4.2: \"a core-profile peer that does not implement it is conformant\"; a peer that implements it MUST serve it"
+      ],
+      "readings": [
+        "postures/open.diag has no member that names an extension, so not-applicable can never be declared and a peer that serves ping lands outside both arms.",
+        "A peer serving ping is FAIL (the expect is 501)."
+      ],
+      "suite_does": "Scores inconclusive with the observed answer when ping is served (200). Observed: one development peer serves ping. A posture member listing the extensions a peer runs is wanted."
+    },
+    {
+      "id": "F-34-1",
+      "items": ["CORE-CARRY-OWN-CAPABILITY-1", "CORE-ORDER-DEADLINE-BEFORE-CHAIN-1"],
+      "check_set": [
+        "OWN-CAPABILITY-1 setup: \"Declared posture: T's policy entry for S grants system/tree get on a suite path P that A's own capability does not cover\"",
+        "DEADLINE-BEFORE-CHAIN-1 setup (a): \"S's session grant does not cover a get target Z\"; (c): \"T's declared maximum capability-chain depth N (... declared posture data — SKIP if T declares none)\""
+      ],
+      "spec": ["§4.2a carried requests; §4.10 (b)"],
+      "readings": [
+        "The only posture declared (open) gives every identity one grant over everything, and the posture format has no member for a per-identity entry or a chain-depth bound, so these setups cannot hold on any peer this round."
+      ],
+      "suite_does": "SKIP with the precondition named (OWN-CAPABILITY-1 whole; DEADLINE-BEFORE-CHAIN-1 arms (a) and (c); its arm (b) runs). Needs a second posture."
+    },
+    {
+      "id": "F-34-2",
+      "items": ["CORE-CARRY-REPLAY-1"],
+      "check_set": [
+        "negative control: \"③ sent after the suite's clock passes R's expires_at + 300 s + margin ... ⚠ Costs a wait greater than T's S (≤ 300 s; T's hello.skew_ms where declared)\""
+      ],
+      "spec": ["§5.5: S is at most 300 s"],
+      "readings": [
+        "Where the responder declares no skew_ms the control costs over five minutes per run; this is a cost, not an ambiguity."
+      ],
+      "suite_does": "Waits expires_at + S + 3 s, with S = hello.skew_ms when present, else 300 s; records the wait and its source."
+    },
+    {
+      "id": "F-33-3",
+      "items": [
+        "CORE-GRANT-GRANTEE-1",
+        "CORE-GRANT-OPERABLE-1",
+        "CORE-GRANT-REPLACED-1",
+        "CORE-GRANT-REPLACED-2",
+        "CORE-NEGOTIATE-HASH-FORMATS-1",
+        "CORE-NEGOTIATE-KEY-TYPES-1",
+        "CORE-NEGOTIATE-KEY-TYPES-2"
+      ],
+      "check_set": ["oracle_check cells read bare none, where every other item writes `none`"],
+      "spec": [],
+      "readings": ["Formatting only; a parser keyed on backticks reads no value."],
+      "suite_does": "Copies none."
+    },
+    {
+      "id": "F-SUB-1",
+      "items": [],
+      "check_set": [],
+      "spec": [
+        "test-vectors/ecf-conformance/conformance-vectors.cbor signature.1-3 sign ECF({type, data}); §7.3 names the content_hash as the message; the corpus CHANGELOG (2026-09-16) records them KNOWN-DIVERGENT, correction owed."
+      ],
+      "readings": [
+        "Already recorded upstream; restated because a suite's vector tests must special-case three rows of the corpus they are told to pass."
+      ],
+      "suite_does": "Its Ed25519 reproduces the three artifacts' bytes over the ECF construction, and its tests assert the §7.3 construction gives different bytes; on the wire it signs per §7.3."
+    },
+    {
+      "id": "F-SUB-2",
+      "items": [],
+      "check_set": [],
+      "spec": [
+        "test-vectors/ecf-conformance/conformance-vectors.diag writes comments such as \"/ f16 / f32 / f64 boundaries /\" and \"(71/71 PASS)\"; an RFC 8949 §8 comment ends at the next \"/\"."
+      ],
+      "readings": [
+        "The .diag source is not strict diagnostic notation; a strict parser cannot read it. It is declared non-normative (Appendix E.2); the .cbor is the artifact."
+      ],
+      "suite_does": "Loads the .cbor; its test records that a strict parse of the .diag fails. envelope-name-vectors.diag is strict and is checked against its .cbor."
+    }
+  ]
+}

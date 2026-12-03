@@ -1507,7 +1507,7 @@ established session?"*).
 | expect | each: `501` `unsupported_operation`, signed, naming its envelope |
 | negative control | `connect:renew` carrying the same member → `400` `invalid_request` (`CORE-CONNECT-BARE-1`): the operation is the only difference |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_amend_d13_connect_carries_no_authoring_member`, `session_layer/session_amend_d7_once_on_connect` |
+| oracle_check | `session_layer/session_amend_d13_connect_carries_no_authoring_member`, `session_layer/session_amend_d7_once_on_connect` (part: its authoring-member half; its `once` half is `CORE-CONNECT-UNKNOWN-MEMBER-1`'s) |
 
 #### `CORE-CONNECT-ORDER-2` — a second `authenticate` is `409` whatever authoring members it carries
 
@@ -1522,7 +1522,7 @@ established session?"*).
 | expect | each: `409` `connection_already_established` |
 | negative control | the same authenticate carrying the same member as a fresh session's first frame → `400` `invalid_request`, not established (`CORE-CONNECT-BARE-2`) |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_amend_d7_once_on_connect` |
+| oracle_check | `session_layer/session_amend_d7_once_on_connect` (part: its authoring-member half; its `once` half is `CORE-CONNECT-UNKNOWN-MEMBER-1`'s) |
 
 #### `CORE-CONNECT-ORDER-3` — a second `authenticate` has its params not evaluated
 
@@ -1661,7 +1661,7 @@ All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.3.4
 | expect | ① and ③ each `200`, named, signed by T, with the same `request` = name(R) — the response cannot tell the presentations apart (§1.12), so it is not the witness. **The witness is ④ (§2.4c): the hash bound at P is E1's**, which only the second execution of R can have put there after ② |
 | negative control | The same sequence with ③ sent after the suite's clock passes R's `expires_at` + 300 s + margin (R built with `expires_at` a few seconds after ①, still live at ①): ③ → `403 request_expired`, named; ④ → E2's hash (unchanged, the §2.4a state probe). Differs from the item only in time. ⚠ Costs a wait greater than T's `S` (≤ 300 s; T's `hello.skew_ms` where declared) |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_carried_request_replay_executes_again`, `session_layer/session_once_is_an_unknown_member` (its repetition half) |
+| oracle_check | `session_layer/session_carried_request_replay_executes_again` (part: arm (a)), `session_layer/session_once_is_an_unknown_member` (its repetition half: arm (b)) |
 
 #### `CORE-CARRY-UNAUTHORED-1` — an EXECUTE with no `author` outside the connect path is `401`
 
@@ -2377,8 +2377,8 @@ for the specification's authors; this document never decides one, and an item it
 
 ### 4.3 What `authenticate` returns, negotiation, and the connect operations
 
-- **CSF-14** · **An `authenticate.grant` whose `token` is the zero hash** — blocks no item (the row is not covered). The oracle check
-  expects `400 invalid_request`, not established. The text that types the field accepts it: §3.6 `grant := { token:
+- **CSF-14** · **An `authenticate.grant` whose `token` is the zero hash** — blocks no item (the row is not covered). The text does not
+  establish a refusal for this input. The text that types the field accepts it: §3.6 `grant := { token:
   {type_ref: "system/hash"} }`, §2.5 *"`system/hash` is `primitive/bytes`"*; the zero hash under `0x00` decodes at the
   right width, so it passes §4.11's hash causes and §4.7 step 4's *"any declared field not of its declared type"*. The
   only text that excludes the zero hash is scoped elsewhere: §5.2 *"a well-formed `grantee` (the zero hash is not one,
@@ -2493,8 +2493,8 @@ this document has run yet; they move only when one has, against a named peer.
 `connectivity/keepalive_ping_pong` exercises `EXTENSION-NETWORK`'s `ping`, which §4.2 says is not a core
 operation (the core rule there is `CORE-CONNECT-UNIMPLEMENTED-1`);
 `connectivity/shared_credential_live_after_every_category` checks the suite's own credential, not the
-peer; and `session_layer/session_amend_zero_authenticate_grant_token_400` asserts a refusal the pinned
-text does not state (CSF-14). One check can correspond to several items, so a comparison between suites
+peer; and `session_layer/session_amend_zero_authenticate_grant_token_400` drives an input whose required
+outcome the pinned text does not state (CSF-14). One check can correspond to several items, so a comparison between suites
 joins on the pair *(item, check)*, not on the check alone.
 
 ### 5.1 Notes on rows, by section
@@ -2524,8 +2524,8 @@ None. Every row in the assignment is in an item's `oracle_check`:
 
 **What `authenticate` returns, negotiation, and the connect operations.**
 
-- `session_layer/session_amend_zero_authenticate_grant_token_400` — the text does not support the expected `400
-  invalid_request` (finding *"An `authenticate.grant` whose `token` is the zero hash"*). The record-shape half it shares
+- `session_layer/session_amend_zero_authenticate_grant_token_400` — the pinned text states no outcome for this
+  input (finding *"An `authenticate.grant` whose `token` is the zero hash"*). The record-shape half it shares
   with `session_fold_authenticate_grant_is_a_record` is `CORE-GRANT-RECORD-1`.
 
 **What a session carries, signed responses, and the request order.**

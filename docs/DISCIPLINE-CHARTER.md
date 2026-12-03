@@ -80,7 +80,8 @@ run ledger. Earn that on an incident, not in advance (`AP-3`).
 ## D15 — a negative is claimed only over a region that could have contained the positive
 
 **Trigger:** writing "X does not exist", "nothing defines X", "no check measures X", "the oracle is blind to X", or an
-empty `oracle_check` · reading an ORACLE BLIND row · any bounded negative in a finding or a requirement file.
+empty `oracle_check` · reading an ORACLE BLIND row · any bounded negative in a finding or a requirement file · ⭐ **writing
+or changing any ENUMERATOR — a scanner, an inbox, a sweep — whose empty result a reader will take as "nothing there".**
 
 > **Name the region searched, and say why the thing would be visible there if it existed.** A register of declaration
 > sites cannot show a check named at runtime; a live corpus cannot show the archive. A search over a region that could
@@ -94,12 +95,32 @@ connectivity checks and the oracle runs 38; the other 33 are named at runtime. T
 (declared 201 against executed 778) two days before the finding was written. Arch had called F4 the best finding of the
 track, so a wrong negative travelled a long way.
 
+⭐ **Third and fourth shapes, 2026-09-27 (`AP-19`) — and they extend the rule from a CLAIM to an INSTRUMENT.** The first two
+instances are negatives a person wrote. These are negatives a **tool** printed: `make inbox` reported *"0 packet(s)
+addressed to us"* over regions that could not have held the answer — a packet home after counterparts moved to another, a
+sibling root with a counterpart outside it, **one line of a `To:` field that needed two**, and **one level of directory
+depth.** In the third, 3 of 9 recipients were dropped and this repo was among them; the packet went unseen for eight days.
+**Every parse control held through all four** — the classifier was never wrong, the *scan region* was.
+
+⛔ **And the fourth was introduced by the fix for the second.** That commit made the sibling root a *list*, correcting
+"one parent" and leaving "one level" in place; the enumerated counterpart count fell from 22 to 15 and every run afterwards
+printed a clean scan. **A partial repair of an enumerator is indistinguishable from a complete one.** ⇒ The rule:
+
+> **A scanner's SCAN REGION IS A CLAIM. State the bound you searched — path, root, depth, field extent — in the output,
+> when you write the scanner, not after that bound has failed.** And check it by **planting the thing in each part of the
+> region**, never by reading the code and agreeing with it.
+
+⚠ **Bounds are chosen by measurement, not by taste.** The depth was set by measuring what each value reaches: depth 2 was
+tidier and **wrong about a repository that receives packets**. *An empty inbox and an unread inbox print the same thing*
+was already in that tool's own header; it was true of the tool four times.
+
 **Enforcement:**
 
 | Shape | Enforcement point | Kind |
 |---|---|---|
 | "the oracle has no check for this requirement" | `tools/differential.py` — for every ORACLE BLIND row, lists each **executed** oracle check citing a core section the requirement cites (§9 excluded), every run, under *"ORACLE BLIND is a negative — check it"*. A real join is written into the file's `oracle_check`; a non-join is recorded in the run's triage | mechanical listing, in `make differential`; the disposition is procedural |
 | "X is defined / specified / implemented nowhere" | the finding carries its **region list**, and that list includes the archive or says why not (`AP-1`'s rule) | procedural, at authoring; no grep can check it, and that is said rather than hidden |
+| ⭐ **an ENUMERATOR returning the empty set** — *"0 packets addressed to us"*, a clean sweep, a scan with no hits | `python3 tools/inbox.py --self-test`, in `make lint-inbox` and `make check`: **6 discovery controls** plant the thing in each region the scan must cover (both packet homes, a counterpart with neither, an unreadable root as *could not look* rather than clean) and **5 parse-region controls** plant a recipient on a **continuation line**. The scan region is a control, not a comment | mechanical, and it is the one that has actually fired |
 
 **Not yet enforced, and said so:** the section match only catches a check that cites a section the requirement also
 cites. A check exercising the obligation while citing something else is still invisible. Keyword matching was not added:

@@ -70,6 +70,9 @@ help:
 	@echo "  peers           expand the declared peer set (suites/*/PEERS.diag) — membership is a RULE, not a list"
 	@echo "  peer-identity   PEER=<name>: that peer's identity/pin, and whether it is contract-certified"
 	@echo "  ⭐ inbox         sibling ROUTING-* whose To: names us, and which are on no tracker (AP-17)"
+	@echo "  ⭐ lint-version-published   is our number already on the shelf, and did the published"
+	@echo "                  surface move without anything recording it? Reads a remote ref, so it is"
+	@echo "                  NOT in make check. Run it at the release boundary (F-A2)"
 	@echo "  the lint parts, each runnable alone and each with a --self-test:"
 	@echo "    lint-requirements lint-items lint-sources lint-spec-data lint-suite-independence"
 	@echo "    lint-suite-slot lint-suite-constants lint-peer-diversity lint-implements lint-control-set"
@@ -434,6 +437,55 @@ lint-version:
 	 if [ "$$bad" = 2 ]; then echo "lint-version: status=COULD-NOT-LOOK — a manifest above could not be read for a version, so this run did not cover the tree" >&2; exit 2; fi; \
 	 if [ "$$bad" = 1 ]; then echo "lint-version: status=FINDING — an undeclared version axis, above" >&2; exit 1; fi; \
 	 echo "lint-version: status=CLEAN — $$v, $$scanned manifest(s) scanned, $$declared on a declared separate axis, 0 undeclared disagreement(s)"
+
+# ⛔ THE HALF `lint-version` STRUCTURALLY CANNOT SEE, and it is the half that stops a cut (F-A2).
+# Everything above compares this tree's version numbers TO EACH OTHER. None of it can answer "is this
+# number already on the shelf?", because that fact does not live in this working tree. Meanwhile the
+# ecosystem's promote gate DOES compare the top changelog version against the public tree and the
+# forge's tags — so the refusal arrives at someone else's gate, at cut time, which is the most
+# expensive place to learn it. `make check` was exit 0 over exactly this state.
+#
+# ⚠ WHAT IT DOES NOT DO: it never picks the next number. The number is chosen at the cut, from the
+# breaking verdict, and a gate that guessed it would be wrong in both directions. It answers one
+# question — has the published surface MOVED while the version stayed at the published one?
+#
+# The three outcomes stay distinguishable, and an unreachable published ref is COULD-NOT-LOOK rather
+# than a pass: a check that cannot read its inputs must never report clean.
+#
+# ⛔ DELIBERATELY NOT IN `make lint`, for the same reason `inbox` is not: it reads a remote-tracking
+# ref, which lives OUTSIDE this tree and may simply not be fetched. `make check` must stay green in a
+# clean clone with nothing else present. Putting this in `lint` leaves two bad options — exit 2 in a
+# legitimate configuration, or report a pass when it could not look, which is the one shape this repo
+# refuses everywhere. ⇒ It is a PERSON-RUN target at the release boundary, and AGENTS.md names the
+# trigger. **So it is not gated, and that is stated rather than implied.**
+PUBREF ?=
+lint-version-published:
+	@set -e; v=$$(head -n1 VERSION | tr -d '[:space:]'); ref=''; \
+	 for r in $(PUBREF) upstream/master origin/master master; do \
+	   [ -n "$$r" ] || continue; \
+	   if git rev-parse --verify --quiet "$$r^{commit}" >/dev/null 2>&1; then ref="$$r"; break; fi; \
+	 done; \
+	 if [ -z "$$ref" ]; then \
+	   echo "lint-version-published: status=COULD-NOT-LOOK — no published ref resolves (tried PUBREF, upstream/master, origin/master, master). NOT a clean result: nothing here established whether $$v is already published" >&2; exit 2; fi; \
+	 pubv=$$(git show "$$ref:VERSION" 2>/dev/null | head -n1 | tr -d '[:space:]' || true); \
+	 if [ -z "$$pubv" ]; then \
+	   echo "lint-version-published: status=COULD-NOT-LOOK — $$ref carries no readable VERSION" >&2; exit 2; fi; \
+	 if [ "$$pubv" != "$$v" ]; then \
+	   echo "lint-version-published: status=CLEAN — $$v is unreleased ($$ref publishes $$pubv)"; exit 0; fi; \
+	 moved=$$(git diff --name-only "$$ref..HEAD" -- . | while read f; do \
+	            git ls-tree -r --name-only "$$ref" | grep -qxF "$$f" && echo "$$f"; done); \
+	 n=$$(printf '%s\n' "$$moved" | grep -c . || true); \
+	 if [ "$$n" -eq 0 ]; then \
+	   echo "lint-version-published: status=CLEAN — $$v is published at $$ref and no published file has changed since"; exit 0; fi; \
+	 unrel=$$(sed -n '/^## \[Unreleased\]/,/^## \[/p' CHANGELOG.md | sed '1d;/^## \[/d' | grep -c '[^[:space:]]' || true); \
+	 if [ "$$unrel" -eq 0 ]; then \
+	   echo "lint-version-published: status=FINDING — $$ref ALREADY PUBLISHES $$v, $$n published file(s) have changed since that commit, and CHANGELOG [Unreleased] is EMPTY:" >&2; \
+	   printf '%s\n' "$$moved" | grep . | sed 's/^/    /' >&2; \
+	   echo "  ⇒ The defect is not the number, it is that the published surface MOVED and nothing records it." >&2; \
+	   echo "    Write what changed under [Unreleased]. Do NOT bump VERSION to satisfy this gate — the number is chosen at the cut, from the breaking verdict." >&2; \
+	   exit 1; fi; \
+	 echo "lint-version-published: status=CLEAN — $$v is published at $$ref and $$n published file(s) have moved since, all recorded under [Unreleased] ($$unrel line(s))"; \
+	 echo "  ⚠ A CUT FROM HERE MUST BUMP: $$v is already on the shelf. This gate will not choose the number."
 
 # The self-test. Each case plants ONE defect in an otherwise clean tree and asserts the STATUS the
 # gate reports, because the three outcomes have to stay distinguishable: CLEAN · FINDING · COULD

@@ -3,7 +3,12 @@
 **The rolling status of the instrument.** One file, kept current, written for someone deciding
 whether to rely on it. **Every number here is measured, and the ones that flatter us are marked.**
 
-*Current as of 2026-09-17.*
+*Current as of 2026-09-27. First public release: `0.8.3`, cut 2026-09-22 — everything in this
+repository became public at that release and none of it had been published before.*
+
+⚠ **A version number here is not a coverage claim.** It tracks the surface named under *the public
+surface* in the contributor guide — requirement ids above all — and the figures below move
+independently of it. **A release that lowers one of the ratchets has not broken anything.**
 
 ---
 
@@ -92,7 +97,36 @@ was scanning one directory and reporting a clean result over another that held 1
 were found by adopting a project-wide documentation standard and actually running its steps rather
 than reading them.
 
+**The first release went out, and then an audit found two holes that had been reporting clean.** The
+tool that enumerates documents other projects have addressed to this one was reading a recipient list
+**one line at a time**, so a list long enough to wrap dropped every name after the first line — and
+this repository was one of the names dropped. It was found by a person reading the document, eight
+days late, not by the tool. Separately the same tool searched **only the directories immediately
+below each search root**, so a repository nested one level further down could not be found however it
+was addressed; one active project sits exactly there. **Neither failure cost anything, and that is
+the uncomfortable part** — the requests in the document that went missing had already been satisfied
+here independently. *The outcome was luck; the blind spot was structural.*
+
+Both are now the same rule, and it is the one this project keeps relearning: **the region a search
+covers is itself a claim, so the bound it searched — path, root, depth, or how much of a field it
+read — is printed in its output, written down when the search is written, not after that bound has
+failed.** A search keyed to a path goes blind when something moves; one keyed to a line goes blind
+when a field needs two. **Every one of them prints the same sentence as a genuine clean result**, and
+no amount of correctness in the part that classifies what it found will detect it.
+
+**And a third gap, at the release boundary itself:** every version check here compared this
+repository's version numbers *to each other*, which cannot answer *"is this number already
+published?"* — that fact is not in the working tree. A check that reads the published version now
+exists, and it refuses when published files have moved while nothing records the change. It never
+chooses the next number.
+
 ## Open, in priority order
+
+⭐ **The next concrete batch is item 7**, and it is the one that moves the headline figure: twelve
+requirements are authored, unblocked and never run. *"Twelve"* is measured rather than asserted — of
+the twenty-two no suite has executed, four await a split that is upstream's to make, four are blocked
+on a question parked with another project, and two are recorded as disputed. **The remaining twelve
+have nothing in front of them.**
 
 1. **Rewrite the moved-out guidance for an outside reader.** It is a straight move today, so it
    still speaks in this project's internal shorthand and is deliberately not published; a file that
@@ -107,7 +141,13 @@ than reading them.
 5. **The generated peer cohort is mostly unrun** by the second suite.
 6. **Nothing triggers a re-pin when the specification moves.** Every artifact here is pinned to the
    one above it and none is pinned to the top.
-7. **Twelve requirements unblocked by a recent ruling** are authored but not yet executed.
+7. **Twelve requirements unblocked by a recent ruling** are authored but not yet executed —
+   **the figure re-measured 2026-09-27 and it holds.** This is the next batch.
+8. **Nothing refuses a fall in the number of projects this repository looks at for inbound
+   documents.** A seven-project drop went unnoticed for five days because the only record of the
+   earlier figure was a sentence in a working note. The search bound is now stated in the output on
+   every run, which makes the drop *visible*; **it does not make it refusable**, and a floor that
+   does is the open piece.
 
 ## How to check any of this
 

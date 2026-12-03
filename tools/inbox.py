@@ -49,12 +49,54 @@ US = "entity-system-conformance"
 
 # The addressee block is prose written by many hands and its shapes are real, sampled across the
 # tree: backticked and bare; several `**To:**` lines; `From:` and `cc:` packed onto the To: line
-# after an em dash, a middle dot or a parenthesis; and brace lists.
-TO_LINE = re.compile(r"^\s*\*\*To:\*\*(.*)$", re.MULTILINE)
-CC_LINE = re.compile(r"^\s*\*\*cc:\*\*(.*)$", re.MULTILINE)
+# after an em dash, a middle dot or a parenthesis; brace lists; and A FIELD THAT WRAPS ONTO THE
+# NEXT LINE.
+#
+# ⛔ THE WRAPPED FIELD IS THE THIRD DISCOVERY MISS IN THIS ONE TOOL AND IT COST A REAL ASK.
+# `To:` was matched to end-of-line only, so a recipient list long enough to wrap lost every name
+# on the continuation line. Measured: a coordinating repository addressed a packet to nine repos over
+# two lines and we were the LAST NAME ON THE SECOND LINE. The tool reported it as not addressed
+# to us, which is the one direction the header forbids -- a cc read as a To costs a minute, a To
+# read as absent LOSES AN ASK and prints identically to a clean scan. It was found by a human
+# reading the packet, not by this tool, which is exactly how the previous two were found.
+#
+# The general form, and it is the same one AGENTS-STANDARD draws for the watermark: A PARSE KEYED
+# TO A LINE goes blind the day a field needs two of them. The standard saying "the three fields go
+# on their own lines" does not help -- we do not control what a counterpart writes, and a parser
+# that is only correct for conformant senders is a parser that fails exactly when it matters.
+FIELD_START = re.compile(r"^\s*\*\*\s*(?:to|from|cc|re|tip|date|kind)\s*:", re.IGNORECASE)
+# A continuation stops at a blank line, another field, a rule, a heading, a table or a quote.
+NOT_CONTINUATION = ("---", "***", "#", "|", ">")
 # Anything from one of these separators onward is somebody else's field, not part of To.
 TAIL = re.compile(r"(—|·|\(\s*cc\b|\bcc\s|\*\*From:\*\*|\*\*cc:\*\*| - cc\b)", re.IGNORECASE)
 REPO = re.compile(r"[A-Za-z][A-Za-z0-9-]*(?:\{[a-z0-9,\s-]+\})?[A-Za-z0-9-]*")
+
+
+def field_blocks(text, name):
+    """Every `**<name>:**` field in `text`, each joined with its CONTINUATION LINES.
+
+    One field that wraps is ONE block, not a first line and some lost prose. Generous by design,
+    like the rest of this parse: over-absorbing a line puts a packet on the list, under-absorbing
+    one takes an ask off it.
+    """
+    want = re.compile(r"^\s*\*\*\s*" + name + r"\s*:\*\*(.*)$", re.IGNORECASE)
+    lines, out, i = text.splitlines(), [], 0
+    while i < len(lines):
+        m = want.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        parts, j = [m.group(1)], i + 1
+        while j < len(lines):
+            nxt = lines[j]
+            if (not nxt.strip() or FIELD_START.match(nxt)
+                    or nxt.lstrip().startswith(NOT_CONTINUATION)):
+                break
+            parts.append(" " + nxt)
+            j += 1
+        out.append("".join(parts))
+        i = max(j, i + 1)
+    return out
 
 
 def expand(name):
@@ -66,9 +108,9 @@ def expand(name):
     return [f"{head}{p.strip()}{tail}" for p in inner.split(",") if p.strip()]
 
 
-def recipients(text, pattern):
+def recipients(text, field):
     out = []
-    for raw in pattern.findall(text):
+    for raw in field_blocks(text, field):
         head = TAIL.split(raw, maxsplit=1)[0]
         for tok in REPO.findall(head):
             out.extend(expand(tok))
@@ -77,8 +119,8 @@ def recipients(text, pattern):
 
 def classify(text):
     """(addressed_to_us, cc_only). Generous on To by design -- see the header."""
-    to = recipients(text, TO_LINE)
-    cc = recipients(text, CC_LINE)
+    to = recipients(text, "To")
+    cc = recipients(text, "cc")
     return (US in to, US in cc and US not in to)
 
 
@@ -86,6 +128,65 @@ def classify(text):
 # `docs/status/` is where they were before it, and where most of the cohort still writes.
 # BOTH are globbed on every run. Dropping either one is the miss this tool already shipped once.
 PACKET_HOMES = ("docs/outbox", "docs/status")
+
+# ⛔ AND THE REGION IS BOUNDED BY DEPTH TOO -- the fourth blind spot, F-A1, found by an audit rather
+# than by a packet going missing. `root.iterdir()` is ONE level, so a counterpart nested under
+# another repository was unreachable by construction. An active counterpart that was being routed
+# to on the day this was found sits two levels down. Cost that day: zero,
+# because it has no packet home yet -- which is exactly what the wrapped-To: miss looked like right
+# up until it wasn't.
+#
+# ⭐ The previous fix made the root a LIST, which addressed "one parent" and left "one level"
+# untouched: the same partial repair, one axis over. So the rule this tool is now built on, and it
+# is D15's clause for enumerators:
+#
+#     A SCANNER'S SCAN REGION IS A CLAIM. State the bound you searched -- path, root, DEPTH, field
+#     extent -- in the output, when you write the scanner, not after the bound has failed.
+#
+# Hence: the depth is a named constant, it is RECURSED rather than assumed to be 1, and it is
+# PRINTED on every run including a clean one. A bound nobody can see is a bound nobody can check.
+#
+# ⭐ WHY 3, MEASURED RATHER THAN PICKED. Counterparts reached, over the real tree:
+#   depth 1 -> 15   an ACTIVE counterpart nested two levels down is unreachable
+#   depth 2 -> 22   reaches it; still misses a counterpart nested three levels down
+#   depth 3 -> 38   reaches everything in the known set
+# That three-level counterpart is named on a real multi-recipient `To:` line, so 2 is not merely
+# tidier, it is WRONG about a seat that gets packets, and that is the whole argument.
+#
+# ⚠ The cost is noise: depth 3 also enumerates unrelated local repositories, so the homeless list is
+# long. That is the DELIBERATE direction -- over-reporting costs a read, under-reporting loses an
+# ask -- but it is a real cost, because a warning listing twenty names is a warning that gets
+# skimmed and an ecosystem seat can hide in it. If that starts happening, the fix is to make the
+# LIST better (rank the ones we hold trackers for first), NEVER to lower the depth back.
+#
+# ⛔ And the count itself is why the depth bound went unnoticed for five days: a session handoff
+# recorded "22 counterparts", the Makefile's SIBLING_ROOTS landed on 2026-09-22 with a depth-1
+# `iterdir()`, and the figure silently became 15. SEVEN COUNTERPARTS WENT DARK IN THE COMMIT THAT WAS
+# FIXING THE PREVIOUS DISCOVERY BUG, and every run after it printed a clean scan.
+SCAN_DEPTH = 3
+
+
+def counterpart_dirs(root, max_depth=SCAN_DEPTH):
+    """Every git repository at most `max_depth` levels below `root`, nearest first.
+
+    A repository is still DESCENDED INTO: a coordinating repository may itself be a repo and hold
+    several counterparts beneath it, so stopping at the first `.git` reproduces the defect one level down.
+    """
+    out, frontier = [], [(root, 1)]
+    while frontier:
+        d, depth = frontier.pop(0)
+        try:
+            children = sorted(p for p in d.iterdir() if p.is_dir())
+        except OSError:
+            continue
+        for p in children:
+            if p.name.startswith("."):
+                continue
+            if (p / ".git").exists():
+                out.append((p, depth))
+            if depth < max_depth:
+                frontier.append((p, depth + 1))
+    return out
 
 
 def scan(sibling_roots, tracker_dir, include_rowed=False):
@@ -102,8 +203,8 @@ def scan(sibling_roots, tracker_dir, include_rowed=False):
     found, unreadable, homeless = [], [], []
     seen_repos = set()
     for root in roots:
-        for repo in sorted(root.iterdir()):
-            if not repo.is_dir() or repo.name == US or not (repo / ".git").exists():
+        for repo, _depth in counterpart_dirs(root):
+            if repo.name == US:
                 continue
             if repo.name in seen_repos:
                 continue
@@ -162,7 +263,8 @@ def report(found, unreadable, homeless, scanned, missing_roots, include_rowed, s
     print(f"\ninbox: {len(to_us)} packet(s) addressed to us"
           + (f", {len(cc_us)} cc" if cc_us else "")
           + (" (rowed included)" if include_rowed else " unrowed")
-          + f"   [{len(scanned)} counterpart(s) scanned, homes: {'/'.join(PACKET_HOMES)}]")
+          + f"   [{len(scanned)} counterpart(s) scanned, homes: {'/'.join(PACKET_HOMES)},"
+          + f" depth ≤ {SCAN_DEPTH}]")
 
     # ⛔ The scope of the scan is part of the result. A count with no statement of what it ranged
     # over is the bounded negative this repo's own D15 refuses.
@@ -206,6 +308,29 @@ SELF_TEST = [
     ("multi-repo cc list including us",
      "**To:** `entity-core-go`\n**cc:** `entity-core-rust`, `entity-system-conformance`\n", False, True),
     ("a near-name must not match", "**To:** `entity-system-conformance-archive`\n", False, False),
+
+    # ⛔ THE WRAPPED FIELD. The first case is the REAL SHAPE, copied from the packet this tool
+    # missed -- nine recipients over two lines, us the last name on the second. Before the fix it
+    # returned (False, False): not addressed, not cc'd, indistinguishable from a packet for
+    # somebody else. The four that follow are the over-absorbing direction, because a
+    # continuation rule that swallowed the whole document would "pass" the case above.
+    ("a wrapped To: field, us on the CONTINUATION line — the shape that cost an ask",
+     "**To:** `entity-core-{go,py,rust,keystone,formalization}`, `entity-workbench-go`,\n"
+     "`entity-browser-rust`, `entity-system-{generator,conformance}`\n"
+     "**From:** `example-coordinator`\n"
+     "**cc:** `entity-system-architecture`\n", True, False),
+    ("a wrapped To: stops at the cc: field — a cc on the next line is still only a cc",
+     "**To:** `entity-core-go`,\n`entity-core-rust`\n**cc:** `entity-system-conformance`\n",
+     False, True),
+    ("a wrapped To: stops at a blank line — a body mention is still not an addressee",
+     "**To:** `entity-core-go`,\n`entity-core-rust`\n\nWe read entity-system-conformance's tree.\n",
+     False, False),
+    ("a wrapped To: stops at a horizontal rule",
+     "**To:** `entity-core-go`,\n`entity-core-rust`\n\n---\n\nentity-system-conformance\n",
+     False, False),
+    ("a wrapped cc: field with us on the continuation line is cc, NOT a To",
+     "**To:** `entity-core-go`\n**cc:** `entity-core-rust`,\n`entity-system-conformance`\n",
+     False, True),
 ]
 
 
@@ -238,6 +363,16 @@ def discovery_self_test():
         (root / "peer-homeless" / "docs").mkdir(parents=True)
         (root / "peer-homeless" / ".git").mkdir()
         (root / "not-a-repo").mkdir()          # no .git — not a counterpart, must not be named
+
+        # F-A1: a counterpart NESTED INSIDE another repository, which is the shape that was
+        # unreachable by construction. A real, active counterpart sits exactly here.
+        # The outer directory is itself a repo, so this also pins that we DESCEND INTO a repo
+        # rather than stopping at the first `.git` we meet.
+        nested = root / "peer-parent" / "peer-nested" / "docs" / "outbox"
+        nested.mkdir(parents=True)
+        (root / "peer-parent" / ".git").mkdir()
+        (root / "peer-parent" / "peer-nested" / ".git").mkdir()
+        (nested / "ROUTING-2026-09-27-a-entity-system-conformance-nested.md").write_text(TO_US)
         trackers = pathlib.Path(td) / "trackers"
         trackers.mkdir()
 
@@ -246,9 +381,16 @@ def discovery_self_test():
         cases = [
             ("a packet in docs/outbox/ is found", "docs/outbox" in homes_found),
             ("a packet in docs/status/ is still found", "docs/status" in homes_found),
-            ("both homes are globbed in one run", len([f for f in found if f["to"]]) == 2),
+            ("both homes are globbed in one run", len([f for f in found if f["to"]]) == 3),
+            # F-A1. Before the depth fix this was invisible and the run printed a clean scan.
+            ("a counterpart NESTED inside another repo is found (depth, the fourth blind region)",
+             "peer-nested" in scanned),
+            ("descending does not stop at the first .git — the outer repo is scanned too",
+             "peer-parent" in scanned or "peer-parent" in homeless),
+            # Kept as exact equality rather than an `in`: the point is that NOTHING ELSE gets named,
+            # and `peer-parent` (a repo with no packet home, holding one that has) belongs in it.
             ("a counterpart with no packet home is NAMED, not a silent zero",
-             homeless == ["peer-homeless"]),
+             sorted(homeless) == ["peer-homeless", "peer-parent"]),
             ("a directory that is not a git repo is not counted as a counterpart",
              "not-a-repo" not in scanned and "not-a-repo" not in homeless),
             # Its COULD NOT LOOK goes to stderr by design; muted here so a PASSING control does
@@ -277,12 +419,16 @@ def self_test():
     if bad:
         print(f"inbox self-test: {bad} of {total} control(s) FAILED", file=sys.stderr)
         return 1
-    print(f"inbox self-test: OK — {total} control(s) held: {len(SELF_TEST)} on the addressee parse,"
-          " including the four shapes that pack cc or From onto the To: line (a cc read as a To"
-          " over-reports; a To read as a cc LOSES an ask, so the controls pin both directions);"
-          f" and {dtotal} on DISCOVERY, which is the half that failed — both packet homes globbed,"
-          " a counterpart with neither named rather than counted as zero, an unreadable root"
-          " could-not-look")
+    print(f"inbox self-test: OK — {total} control(s) held: {len(SELF_TEST)} on the addressee parse"
+          " (the four shapes that pack cc or From onto the To: line, and the five on a field that"
+          " WRAPS — a cc read as a To over-reports; a To read as absent LOSES an ask, so the"
+          " controls pin both directions);"
+          f" and {dtotal} on DISCOVERY — both packet homes globbed, a counterpart NESTED inside"
+          " another repo found, a counterpart with neither home named rather than counted as zero,"
+          " an unreadable root could-not-look."
+          f" ⛔ FOUR regions have been blind here: a packet home, a sibling root, one LINE of a To:"
+          f" field, and one level of DEPTH (now ≤ {SCAN_DEPTH}). Each printed as a clean scan, and"
+          " the fourth arrived in the fix for the second (AP-19, D15)")
     return 0
 
 

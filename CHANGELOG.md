@@ -5,6 +5,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**A cut from here must choose a new number.** `0.8.3` is already published, and the published surface
+below has moved since it. The number is not chosen here — it follows from the breaking verdict when a
+release is actually cut.
+
+**Breaking:** no — nothing in the public surface was removed, renamed or re-signatured. No requirement
+id changed, no requirement-file or verdict field changed meaning, no suite flag or exit code moved, and
+no format read as declared data changed shape. The changes below add a rule to a published document,
+correct a tool's document parsing, and add a check.
+
+### Fixed
+
+- **The inbox scanner dropped recipients from an addressee field that wrapped onto a second line.**
+  A `To:` field is prose written by many hands, and one long enough to need two lines had every name
+  on the continuation silently discarded — so a document addressed to this repository could be
+  reported as addressed to somebody else. The parse now reads a field with its continuation lines.
+  **The direction of that error is the whole problem:** over-listing a document costs a reader a
+  minute, while under-listing one loses the request inside it and prints exactly like a clean result.
+- **The same scanner enumerated only the directories immediately below each search root**, so a
+  repository nested one level further down could never be found however it was addressed. The search
+  depth is now explicit, recursed, and **printed on every run** — a bound nobody can see is a bound
+  nobody can check.
+
+### Added
+
+- **A check that compares this repository's version against the version already published**, and
+  refuses when published files have changed while nothing records it. Everything that existed before
+  compared this tree's version numbers only to each other, which cannot answer *"is this number
+  already on the shelf?"* — that fact is not in the working tree. It never chooses the next number.
+- **A discipline clause for enumerators, and the reasoning for it**, in the published discipline
+  charter: a negative result is claimed only over a region that could have contained the positive,
+  and **the region a scanner covers is itself a claim** — so the bound it searched is stated in its
+  output when it is written, not after that bound has failed.
+- **The host contract is stated** in the contributor guide rather than referred to: `make`, `podman`
+  and `python3`, plus the two things it previously did not say and a reader discovered by failing —
+  the first build needs network access, and the bundled interpreter is pinned to one architecture.
+
 ## [0.8.3] — 2026-09-22
 
 **The first public release of this repository.** Nothing below has been published before, so all

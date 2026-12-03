@@ -251,7 +251,8 @@ disciplines numbered from D13**, earned on our own incidents.
 
 | Trigger | Open |
 |---|---|
-| ⭐ **starting ANY session, and before authoring a line** | **`make inbox`** — delivery here is PULL and this is the only thing on our side that pulls. ⛔ Not in `make check`: check must run with no sibling tree, and **an empty inbox and an unread inbox print the same thing.** ⚠ It counts PACKETS — count the asks yourself. Details and the two ways it has been blind: `docs/agents/memory/ROUTING-AND-COUNTERPARTS.md` |
+| ⭐ **starting ANY session, and before authoring a line** | **`make inbox`** — delivery here is PULL and this is the only thing on our side that pulls. ⛔ Not in `make check`: check must run with no sibling tree, and **an empty inbox and an unread inbox print the same thing.** ⚠ It counts PACKETS — count the asks yourself. ⛔ **It has now been blind FOUR times — a packet home, a sibling root, one LINE of a `To:` field, and one level of DEPTH** (`AP-19`, `D15`). All four printed as a clean scan, and the fourth was introduced by the fix for the second. Details: `docs/agents/memory/ROUTING-AND-COUNTERPARTS.md` |
+| ⭐ **cutting a release, or asked "can we cut from here?"** | **`make lint-version-published`** — is our number already on the shelf, and did the published surface move with nothing recording it? ⛔ **Not in `make check`**: it reads a remote-tracking ref, and `check` must stay green in a clean clone. **So nothing gates it — a cut without it is a cut that learns the answer at someone else's gate.** It never chooses the number; that comes from the breaking verdict in `CHANGELOG.md` |
 | ⭐⭐ **standing up a suite, picking the chunk it builds against, or asked "do we have a process or a habit?"** | **`docs/WORKFLOW-SUITE-BRINGUP.md`** — ten stages, each with an honest state (**SOLID** = has caught a real incident · **BUILT** = never fired · **MANUAL** · **IMPROVISED** · **MISSING**). ⛔ **The chunk criterion is not negotiable: a requirement is fit for bring-up only when BOTH outcome classes have been observed on real peers**, because a suite reporting FAIL everywhere and a suite that is simply broken produce identical output. Enforcement: `suites/CONTROL-SET.diag` + `make lint-control-set` |
 | ⭐ **about to trust a recorded verdict — a run document, a control row, a remembered number** | **`suites/CONTROL-SET.diag`**'s `staleness` block. **Every verdict carries the sha256 of the obligation it was scored against, or it is not evidence.** ⛔ **And the control set is an ANSWER KEY to nobody**: a new suite disagreeing with a row is one of the three outcomes, never automatically the new suite's fault |
 | starting a requirement batch, taking a snapshot, or claiming "read / pinned / covered" | **D13** — `docs/DISCIPLINE-CHARTER.md`: scope is set by what the spec declares normative, never by a pointer into it |
@@ -283,8 +284,21 @@ is not suite 1 is **DELIVERED, not built here**: drop the executable at `output/
 declare `suites/<name>/{PEERS.diag,IMPLEMENTS}`. **`make require-suite SUITE=<name>` names which is
 missing.** Enforcement: **`make lint-suite-slot`**.
 
-⚠ **What the build assumes about the host, the one network fetch it makes, and why `make help`
-opens with a `COULD NOT LOOK` line, are in `docs/agents/memory/BUILD-AND-THE-RUN-PATH.md`.**
+**The host contract — what the host actually needs**, stated here rather than inherited: **`make`,
+`podman`, and `python3`** (stdlib only; the gates and `tools/` run on the host interpreter, the suite
+runs on the bundled one). No formatter, no toolchain manager, no language runtime for either suite —
+suite 1 brings its own interpreter and suite 2 is delivered as a binary.
+
+⚠ **Two things the contract does not say and a reader finds out by failing.** The **first** `make
+build` on a clean tree **needs network egress** — one interpreter tarball and one container image,
+cached in `output/` and never fetched again; offline it surfaces as a bare `wget` failure inside a
+container. And **the interpreter pin is `x86_64-unknown-linux-musl`**: on another architecture the
+fetch *succeeds* and produces a bundle that cannot execute. Override `PYRT_URL`. **Neither is a
+build assertion yet** — that is the open promotion candidate, not a claim that it is handled.
+
+⚠ **Why `make help` opens with a `COULD NOT LOOK` line, and the rest of what the build assumes, are
+in `docs/agents/memory/BUILD-AND-THE-RUN-PATH.md`.** `build`, `test`, `lint` and `check` all run
+with **no sibling repository present**; only the peer-run targets need them.
 
 **Four ratchets, all down-only, all printed every run.** `requirements/UNEXECUTED-CEILING` (D14, a
 requirement no suite has run) · `requirements/UNSPLIT-CEILING` (ADR-0003, obligation and probe still

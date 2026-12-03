@@ -12,7 +12,11 @@ contributor guide, and coverage figures move independently of it.
 
 ## The one-paragraph state
 
-**The project has been reset to two deliverables, and neither exists yet in its new form.** The first
+**The project has been reset to two deliverables. The first now exists in part; the second does not yet.**
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.1, draft) holds **136 items for the
+channel and the session**, written against `ENTITY-CORE-PROTOCOL.md` 0.8.3.40, and **37 places where the
+specification does not decide an item**, each sent to its authors. **No item has run yet**, so none of them is
+evidence about any peer. The first
 is **a check-set document for the core protocol**: an implementation-agnostic statement of every check a
 core peer must pass, written in the specification corpus's own conformance-item format, with each item
 naming the rule it drives, its expected outcome and its negative control. The second is **a repeatable

@@ -195,6 +195,12 @@ group = "Process"
 # ── The deliverable ───────────────────────────────────────────────────────────────
 
 [[doc]]
+path  = "checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md"
+title = "Check set — Entity Core Protocol, core profile"
+blurb = "The definition every suite here implements: one conformance item per obligation, with its setup, what is sent, the expected answer and its negative control, read from the pinned specification."
+group = "The check set"
+
+[[doc]]
 path  = "requirements/README.md"
 title = "The requirement corpus"
 blurb = "What a requirement file carries, the three states of an id, and the rules each file is held to."

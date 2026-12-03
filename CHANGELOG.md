@@ -5,23 +5,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-**A cut from here must choose a new number.** `0.8.3` is already published, and the published surface
-below has moved since it. The number is not chosen here — it follows from the breaking verdict when a
-release is actually cut.
+Nothing yet.
 
-**Breaking:** **yes — the suite contract.** The verdict document a suite built under the contract writes
-is now keyed by **check-set item id** (`item_id`) rather than requirement id, and is written as CBOR
-diagnostic notation plus its canonical CBOR (`-out <stem>` → `<stem>.diag`, `<stem>.cbor`) rather than
-JSON (`--json-out`). The contract was declared and not ratified, and its field names were kept still
-where they could be; these two could not, because the thing they named was replaced. **The two existing
-suites are unchanged** and still accept their old flags and write their old document. They retire with
-the requirement corpus.
+## [0.8.4] — 2026-12-03
+
+**The number.** From this release, this repository's version follows the Entity Core Protocol's release
+line: `0.8.4` is the protocol release the check set reads. That replaces what `0.8.3` said — that a version
+here does not track the specification's — and it is stated here because a reader holding `0.8.3` was told
+the opposite. The number names which protocol release the instrument measures against; **it is not a
+coverage claim**, and whether a release breaks anything is answered separately, below, rather than read off
+the size of the bump.
+
+**Is it breaking?** Asked as three questions against the public surface stated in `AGENTS.md`:
+a part of that surface changed shape (yes — the suite contract); a behaviour an existing caller can notice
+(no — the two existing suites keep their flags and their output); a format something else pins (yes — the
+suite contract's verdict document).
+
+### Changed in ways that can break an existing caller
+
+- **The suite contract's verdict document is keyed by check-set item id, not requirement id.** A suite built
+  under the contract (`docs/DESIGN-THE-SUITE-CONTRACT.md`) writes one result per **item**, under `item_id`.
+  *A consumer that joined results on requirement id must join on `item_id`*; the item ids are the
+  specification's own `CORE-*` form.
+- **The verdict document is CBOR diagnostic notation plus its canonical CBOR, not JSON.** The flag is
+  `-out <stem>`, which writes `<stem>.diag` and `<stem>.cbor`, where it was `--json-out <file>`. Durations
+  are integer milliseconds. *A consumer that parsed the JSON document must read the `.cbor` (or the
+  `.diag`), and a launcher that passed `--json-out` must pass `-out`.*
+- **Neither change reaches the two existing suites** (`suites/py-prototype`, `suites/rs-conformance`). They
+  keep their old flags and write their old document, and they retire with the requirement corpus. The
+  contract was declared and not ratified; its field names were kept still where they could be, and these two
+  could not, because the thing they named was replaced.
 
 **And the next removal will be breaking too.** The requirement corpus under `requirements/` is
 **deprecated**: it is superseded by a check-set document per specification, written in the specification
-corpus's own conformance-item format, and it will be removed from the tree after one final re-read. The
-release carrying that removal will say so. Its requirement ids are retired, never reissued; no
-requirement id changed meaning in this cycle.
+corpus's own conformance-item format, and it will be removed from the tree in a later release, which will
+say so. Its requirement ids are retired, never reissued; no requirement id changed meaning in this release.
 
 ### Added
 
@@ -46,8 +64,9 @@ requirement id changed meaning in this cycle.
   test in an isolated container with no network, under a declared posture, recording the peer's
   identity; `tools/item-differential.py` joins a suite's results to a second instrument's, row by row on
   *(item, check)*.
-- **Specification snapshots `entity-core-protocol` 0.8.3.40, 0.8.3.41 and 0.8.4**, each the whole normative
-  `specs/` tree with a sha256 per file.
+- **Specification snapshots `entity-core-protocol` 0.8.3.41 and 0.8.4**, each the whole normative `specs/`
+  tree with a sha256 per file. `0.8.4` is the text the check set reads; `0.8.3.41` is the one the current
+  suite was built against, and goes when that suite moves to `0.8.4`.
 
 - **A check that compares this repository's version against the version already published**, and
   refuses when published files have changed while nothing records it. Everything that existed before
@@ -64,7 +83,7 @@ requirement id changed meaning in this cycle.
 ### Changed
 
 - **The suite contract** (`docs/DESIGN-THE-SUITE-CONTRACT.md`): keyed to item ids, verdicts in `.diag` and
-  canonical `.cbor`, durations as integer milliseconds — see *Breaking* above.
+  canonical `.cbor`, durations as integer milliseconds — see *Changed in ways that can break an existing caller*, above.
 
 ### Deprecated
 
@@ -74,6 +93,16 @@ requirement id changed meaning in this cycle.
   session with a current peer. The replacement is one check-set document per specification, starting with
   the core protocol, and suites built from that document alone. The contributor guide and the status
   page describe the reset.
+
+### Removed
+
+- **Two superseded copies of the protocol specification**, `spec-data/entity-core-protocol/v0.8.2.24/` and
+  `v0.8.2.25/`. Nothing in the repository read either one. `spec-data/` now vendors one released text as
+  current, and keeps an older copy only while something here still reads it; `spec-data/README.md` lists
+  each copy and its reader. Every revision remains available from the upstream `entity-core-protocol`
+  project, and each removed copy's digests are in the `MANIFEST.md` this repository published at `0.8.3`.
+  `spec-data/` is upstream's text and outside this repository's versioned surface, so this is recorded
+  rather than counted as breaking.
 
 ### Fixed
 

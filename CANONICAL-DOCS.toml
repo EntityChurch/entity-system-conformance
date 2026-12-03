@@ -26,9 +26,10 @@ probe and implements the obligations more than once, in different languages, by 
 authors, without them reading each other. Where the suites agree, the requirement said so;
 where they disagree, the disagreement is the product, and it is always exactly one of three
 things: a specification gap, an implementation bug, or a bad check. Early and honest about
-it: 50 requirements authored, 15 of the core floor's 98 obligations covered, 28 requirements
-executed against real peers, two suites. The numbers this repo publishes about itself are
-ratcheted and are lowered by doing the work, never by editing the number.
+it: the definition is a check-set document per specification, and the first one — the core
+protocol's channel and session — is a draft; one suite has been built from it alone, and a
+second, independent one is what makes agreement mean anything. The repository's earlier
+requirement corpus is superseded and kept only until it is archived.
 """
 
 # ── What each directory IS ────────────────────────────────────────────────────────
@@ -94,6 +95,24 @@ internal = true
 # opens by naming. So they are declared and held internal, and the scrub is the next pass: a file
 # that becomes a clean read for a stranger moves to [[doc]] and publishes. The half of this
 # material that IS written for an outside reader already publishes, as docs/PROCESS.md.
+
+[[living]]
+path     = "docs/ANTI-PATTERN-CATALOG.md"
+internal = true
+# Named failure modes, each with the incident that earned it. Durable and edited in place, and internal
+# because every entry cites finding ids, counterpart seats, packets and peer outcomes. Nothing published
+# links to it; the published half of this material is docs/DISCIPLINE-CHARTER.md and docs/PROCESS.md.
+
+[[living]]
+path     = "docs/OPEN-QUESTIONS.md"
+internal = true
+# What is unsettled and who owns each question. Internal: it is routing state between seats.
+
+[[living]]
+path     = "docs/SOURCES.md"
+internal = true
+# The governing documents and their read state, as sibling-repository paths. Internal: it indexes
+# documents a reader outside this ecosystem cannot open.
 
 # ── Overview ──────────────────────────────────────────────────────────────────────
 

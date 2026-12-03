@@ -303,6 +303,8 @@ the per-category coverage table**, and no new ratchet is added before then.
   in its own header). At `0.x` its field names are what we keep still *where we can*, and the
   changelog says which way each release went.
 - **Numbers are never surface.** Coverage counts move on purpose.
+- **The version follows the core protocol's release line** (from `0.8.4`: the protocol release the
+  check set reads). It is not a breaking signal — every changelog section answers that separately.
 
 ## Publication
 

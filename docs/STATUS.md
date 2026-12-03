@@ -3,7 +3,7 @@
 **The rolling status of the instrument.** One file, kept current, written for someone deciding
 whether to rely on it. **Every number here is measured, and the ones that flatter us are marked.**
 
-*Current as of 2026-11-29. First public release: `0.8.3`, cut 2026-09-22.*
+*Current as of 2026-12-03. First public release: `0.8.3`, cut 2026-09-22; the next is prepared as `0.8.4`.*
 
 ⚠ **A version number here is not a coverage claim.** It tracks the public surface named in the
 contributor guide, and coverage figures move independently of it.
@@ -62,7 +62,7 @@ anything (see *What is deliberately not claimed*). The requirement format this r
 | Core-profile categories to cover | **17** | as the architecture seat counts them. ⚠ The oracle's register flags **15**, and two of the 17 declare their checks only at run time. The discrepancy is raised upstream, not resolved here |
 | Oracle checks declared in core-profile categories | **289** | declared, not executed. Parametric checks expand when run, so the executed set is several times larger. **Always say which count** |
 | Superseded requirement files | **50** | re-read once against the current specification; to be archived. Their ids are retired, never reissued |
-| Spec snapshot pinned | `v0.8.4` | the released core revision, taken 2026-12-03 (an earlier take under the same number, before its last amendment was folded, is kept as `v0.8.4-pre-fold`). The suite still implements check set 0.4.1 at `v0.8.3.41` and is re-scored against 0.6 next |
+| Spec snapshot pinned | `v0.8.4` | the released core revision, taken 2026-12-03, and the one released text vendored as current. Older copies stay only while something here still reads them: the suite still implements check set 0.4.1 at `v0.8.3.41` and is re-scored against 0.6 next, and the superseded requirement files cite three older texts until they are archived. `spec-data/README.md` lists each and why |
 
 ## What is deliberately not claimed
 

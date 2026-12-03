@@ -6,7 +6,8 @@ from the `0.8.4` release text (exported from the commit, not from a worktree; th
 release names.
 
 **This is a pin, not a track.** Nothing here is edited, and nothing is re-synced in place. When upstream
-moves, a new version directory is taken beside this one. The older snapshots stay.
+moves, a new version directory is taken and the pin moves to it; an older copy stays only while something
+in this repository still reads it (`spec-data/README.md`, rule 2).
 
 **Why this one:** `0.8.4` is the released number. Its normative text is the `0.8.3.42` revision plus one
 amendment folded under the same number before release: before a session is established, a responder
@@ -14,9 +15,9 @@ answers only the session's first `authenticate` (§4.2), and a session whose `au
 end within a finite time it declares. Four files moved against the earlier take: the core, and the three
 channel documents (`ecs` 1.2, `plain` 1.5, `tls13` 1.3). No vector file moved.
 
-**The earlier take is kept, not replaced.** A text carrying the same `0.8.4` header was taken on
-2026-12-02, before the amendment was folded. It is at `../v0.8.4-pre-fold/`, unchanged, so that anything
-pinned by its digest still resolves. It is not the released text.
+**An earlier take was removed.** A text carrying the same `0.8.4` header was taken on 2026-12-02, before
+the amendment was folded. It was not the released text, nothing here reads it any longer, and it is no
+longer carried; this directory is the only `0.8.4` text in this repository.
 
 | File | Version header | sha256 |
 |---|---|---|

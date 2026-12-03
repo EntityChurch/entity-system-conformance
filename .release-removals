@@ -14,11 +14,20 @@
 # vanished path cannot be told apart from a mistake — which is what this file is for.
 temp.txt
 
-# ⭐ NOTHING ELSE IS LISTED, AND THAT IS A MEASUREMENT RATHER THAN AN OVERSIGHT.
-# No released version of this repository has been published yet, so apart from the
-# placeholder above there is no earlier public tree for anything to have disappeared
-# from. The first release adds files and withdraws nothing a reader ever used.
+# ── Two superseded copies of the protocol specification (removed in 0.8.4) ────
+# `spec-data/` vendors the Entity Core Protocol text this repository measures against. These two
+# directories held revisions 0.8.2.24 and 0.8.2.25 of that text, copied unchanged from upstream. By
+# this release nothing in the repository read either one: no requirement file cites them, no suite
+# is built against them, no tool loads them. From this release on, `spec-data/` carries one released
+# text as current, and an older copy only for as long as something here still reads it —
+# `spec-data/README.md` lists what is carried and why.
 #
+# Where to look instead: the upstream `entity-core-protocol` project, which publishes every revision.
+# Each copy's file digests are in its `MANIFEST.md` as published in this repository's 0.8.3 release, so
+# a copy fetched from upstream can still be checked against what was published here.
+spec-data/entity-core-protocol/v0.8.2.24
+spec-data/entity-core-protocol/v0.8.2.25
+
 # Two things worth knowing if you are the next person here: a path that stops being published is
 # just as invisible to a reader as a path that is deleted, so both belong above; and if you
 # de-version a filename — `…-v1.<ext>` to `…-<ext>` — assume something out there pins the old one.

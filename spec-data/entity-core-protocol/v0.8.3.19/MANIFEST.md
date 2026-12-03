@@ -4,9 +4,8 @@
 `0` modified paths).
 
 **This is a pin, not a track.** The documents below are copied, never edited here, and never re-synced
-in place. `v0.8.2.26`, `v0.8.2.25`, `v0.8.2.24` and `v0.8.2.21` stay — a requirement authored against any
-of them remains readable and re-verifiable, which is why an old directory is never deleted
-(`spec-data/README.md` rule 2).
+in place. An older copy stays only while something in this repository still reads it, and
+goes in the commit that removes or moves its last reader (`spec-data/README.md` rule 2).
 
 **Why it was taken:** the core tier crossed a MINOR boundary. The previous pin was `0.8.2.26`; upstream is
 `0.8.3.19`, and the `0.8.3` line is not a hygiene series — it re-specifies row-1 authority

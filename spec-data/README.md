@@ -14,15 +14,11 @@ corpus, the suites and the tooling — not this directory.
 
 | Snapshot | Covers | State |
 |---|---|---|
-| `entity-core-protocol/v0.8.4` | the whole `specs/` tree, as for `v0.8.3.41` | **current** — the released core number: `0.8.3.42`'s text plus one amendment folded under the same number (§4.2, before establishment). Four files moved from the pre-fold take, no vector file. Taken 2026-12-03 |
-| `entity-core-protocol/v0.8.4-pre-fold` | as `v0.8.4` | **retained, not the released text** — taken 2026-12-02 under the `0.8.4` header before the amendment was folded; the check set read it at 0.5. Kept so its digests resolve |
-| `entity-core-protocol/v0.8.3.41` | the whole `specs/` tree: the three core documents, the three channel-binding documents the core makes normative, and three vector corpora | retained; the check set read it through 0.4.1. Three documents moved from `v0.8.3.40`, no wire form. Taken 2026-11-29 |
-| `entity-core-protocol/v0.8.3.40` | the whole `specs/` tree: the three core documents, the three channel-binding documents the core makes normative, and three vector corpora | retained; the core check set's first pin, superseded one minor revision later. Taken 2026-11-28 |
-| `entity-core-protocol/v0.8.3.19` | the three core normative documents + the encoding-vector corpus | retained; the superseded requirement corpus was last re-pinned to it. Taken 2026-10-01, at the MINOR boundary: the `0.8.3` line re-specifies row-1 authority, makes the connect refusal order total, and is the surface the next authoring batch targets |
-| `entity-core-protocol/v0.8.2.26` | the same documents, previous pin | retained; **the three §4.10(a) requirements were re-authored against it on 2026-10-01** and §4.10 is byte-identical at `.19`, so their reading survives the boundary |
-| `entity-core-protocol/v0.8.2.25` | the same documents one revision earlier | retained; superseded within a day of being taken, and that is the normal case rather than an incident |
-| `entity-core-protocol/v0.8.2.24` | the same documents | retained |
-| `entity-core-protocol/v0.8.2.21` | the same six files at `0.8.2.21` / `1.6` / `4.2.1` | **retained, and still cited by 47 of the 50 requirement files.** Never deleted while a requirement names it (rule 2) |
+| `entity-core-protocol/v0.8.4` | the whole `specs/` tree: the three core documents, the three channel-binding documents the core makes normative, and three vector corpora | **current, and the one released text this repository vendors.** The check set reads it, pinned by digest. Taken 2026-12-03 |
+| `entity-core-protocol/v0.8.3.41` | as `v0.8.4` | **retained because something reads it:** the suite `suites/py-entity-core-protocol` is still built against it (its own pin, with a digest). It goes in the commit that moves that suite to `v0.8.4` |
+| `entity-core-protocol/v0.8.3.19` | the three core normative documents + the encoding-vector corpus | **retained because something reads it:** three files of the superseded requirement corpus cite it, and the prototype suite's tests load its corpus. It goes with that corpus |
+| `entity-core-protocol/v0.8.2.26` | the same documents, previous pin | **retained because something reads it:** three requirement files cite it and both older suites declare it. It goes with the requirement corpus |
+| `entity-core-protocol/v0.8.2.21` | the same six files at `0.8.2.21` / `1.6` / `4.2.1` | **retained because something reads it:** 44 of the 50 requirement files cite it, the id index is computed from it, and the prototype suite's tests load its corpus. It goes with the requirement corpus |
 | *(extension corpus)* | the 26 extension specifications | **not taken.** The sweep that would allocate their requirement ids (2 of 26 declare a prefix) gates **id allocation**, not authoring: an extension obligation with no id is exactly the `unallocated` shape, which is ruled shippable. The extension half is **startable**; it is unstarted because the core floor sits at 15 of 98, which is a sequencing choice rather than a block |
 
 ⚠ **The distance is the honest state rather than a backlog nobody noticed.** A requirement whose section
@@ -64,7 +60,7 @@ and it means a 27th extension adds one directory rather than one per version.
 > name.** The mirror between `requirements/<spec>/` and `spec-data/<spec>/` is now enforced by
 > `tools/requirement-gate.py`, which is the only part of this a reader does not have to remember.
 
-`entity-core-protocol/v0.8.2.24` pins the three core normative documents in one directory because
+`entity-core-protocol/v0.8.4` pins the three core normative documents in one directory because
 they version together and a core requirement cites across all three; `MANIFEST.md` stays
 authoritative for the per-document versions, which the directory name deliberately does not carry.
 An extension pins separately (`extension-content/v3.7/`, `extension-tree/v4.11/`) because it versions
@@ -92,8 +88,11 @@ field name is theirs on purpose.
 ## Rules
 
 1. **Never edit a document inside a snapshot.** If upstream moved, take a new directory.
-2. **Never delete a snapshot** while any requirement cites it. A retired snapshot is how a
-   superseded requirement stays readable.
+2. **Vendor one released text per specification, pinned by digest.** Moving the pin removes the
+   old copy **in the same commit**. An older copy stays only while something in this tree still reads
+   it — a requirement that cites it, a suite built against it, a tool that loads it — and the table
+   above says which; it is removed in the commit that removes or moves its last reader. A copy kept
+   for no reader is not provenance, it is weight a reader has to rule out.
 3. **Every requirement carries `snapshot = "<spec>/v<version>"`.** A requirement without one cannot
    be re-verified, because nobody can tell which text it was read from. **And it must live in
    `requirements/<spec>/`, matching the first component** — the two trees mirror name-for-name, and

@@ -25,12 +25,18 @@ requirement id changed meaning in this cycle.
 
 ### Added
 
-- **The core check set** — `checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md`, version 0.4.1
-  DRAFT: 151 conformance items over the core profile's first group (the channel, the bindings and the
-  session), twelve of them against two proposals in draft and labelled as such, each with its expected outcome, a negative control, and the section of the specification it
+- **The core check set** — `checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md`, version 0.6
+  DRAFT: 152 conformance items over the core profile's first group (the channel, the bindings and the
+  session), each with its expected outcome, a negative control, and the section of the specification it
   is read from. It is the definition a suite implements and the authority over every suite built from it.
-  Item ids take the specification's `CORE-*` form. It reads `ENTITY-CORE-PROTOCOL` 0.8.3.41, pinned by
-  digest; a findings section lists where the specification does not decide an item.
+  Item ids take the specification's `CORE-*` form. It reads `ENTITY-CORE-PROTOCOL` 0.8.4, pinned by
+  digest; a findings section lists where the specification does not decide an item. Moving from 0.8.3.41 to
+  0.8.4 changed the expected outcome of thirteen items, widened or narrowed nine, and re-quoted seventeen; one
+  item, `CORE-CHAIN-SIGNATURE-FROM-STORE-1`, now expects the opposite outcome, because 0.8.4 verifies a
+  request's chain from what the request carries. The pinned 0.8.4 is the released text, which folded one
+  amendment under the same number (before establishment, only the session's first `authenticate` is
+  answered, and a refused session must end within a declared deadline): eleven items re-quoted with no
+  outcome changed, and one item added, `CORE-CONNECT-REFUSED-DEADLINE-1`.
 - **The suite recipe** — `docs/RECIPE-SUITE.md`: how to build an independent suite in any language from
   the check set and the pinned specification alone, and what it must emit.
 - **`suites/py-entity-core-protocol`** — the first suite built from the check set (Python standard
@@ -40,7 +46,7 @@ requirement id changed meaning in this cycle.
   test in an isolated container with no network, under a declared posture, recording the peer's
   identity; `tools/item-differential.py` joins a suite's results to a second instrument's, row by row on
   *(item, check)*.
-- **Specification snapshots `entity-core-protocol` 0.8.3.40 and 0.8.3.41**, each the whole normative
+- **Specification snapshots `entity-core-protocol` 0.8.3.40, 0.8.3.41 and 0.8.4**, each the whole normative
   `specs/` tree with a sha256 per file.
 
 - **A check that compares this repository's version against the version already published**, and

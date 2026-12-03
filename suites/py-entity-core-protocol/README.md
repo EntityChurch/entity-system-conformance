@@ -3,7 +3,8 @@
 An independent conformance suite for `checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md`
 (version 0.4, the core profile), which reads `ENTITY-CORE-PROTOCOL.md` 0.8.3.41 pinned under
 `spec-data/entity-core-protocol/v0.8.3.41/`. (Round 1 read check set 0.1 at 0.8.3.40; round 2 re-pinned and
-added the items below.) Built from the check-set document, the pinned specification
+added the items below.) **The check set has since moved to 0.5, reading 0.8.4**, and this suite has not
+yet been re-scored against it: until it is, its results are against 0.4.1 at 0.8.3.41 and say so. Built from the check-set document, the pinned specification
 and the documents `docs/RECIPE-SUITE.md` §1 lists, and nothing else. Python 3.12, standard library only.
 
 The suite is a client: it dials a peer over the `plain` binding, judges the responder's first frame, opens

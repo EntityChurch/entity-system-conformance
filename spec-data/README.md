@@ -14,7 +14,9 @@ corpus, the suites and the tooling — not this directory.
 
 | Snapshot | Covers | State |
 |---|---|---|
-| `entity-core-protocol/v0.8.3.41` | the whole `specs/` tree: the three core documents, the three channel-binding documents the core makes normative, and three vector corpora | **current** — the core check set is written against it. Three documents moved from `v0.8.3.40`, no wire form. Taken 2026-11-29 |
+| `entity-core-protocol/v0.8.4` | the whole `specs/` tree, as for `v0.8.3.41` | **current** — the released core number: `0.8.3.42`'s text plus one amendment folded under the same number (§4.2, before establishment). Four files moved from the pre-fold take, no vector file. Taken 2026-12-03 |
+| `entity-core-protocol/v0.8.4-pre-fold` | as `v0.8.4` | **retained, not the released text** — taken 2026-12-02 under the `0.8.4` header before the amendment was folded; the check set read it at 0.5. Kept so its digests resolve |
+| `entity-core-protocol/v0.8.3.41` | the whole `specs/` tree: the three core documents, the three channel-binding documents the core makes normative, and three vector corpora | retained; the check set read it through 0.4.1. Three documents moved from `v0.8.3.40`, no wire form. Taken 2026-11-29 |
 | `entity-core-protocol/v0.8.3.40` | the whole `specs/` tree: the three core documents, the three channel-binding documents the core makes normative, and three vector corpora | retained; the core check set's first pin, superseded one minor revision later. Taken 2026-11-28 |
 | `entity-core-protocol/v0.8.3.19` | the three core normative documents + the encoding-vector corpus | retained; the superseded requirement corpus was last re-pinned to it. Taken 2026-10-01, at the MINOR boundary: the `0.8.3` line re-specifies row-1 authority, makes the connect refusal order total, and is the surface the next authoring batch targets |
 | `entity-core-protocol/v0.8.2.26` | the same documents, previous pin | retained; **the three §4.10(a) requirements were re-authored against it on 2026-10-01** and §4.10 is byte-identical at `.19`, so their reading survives the boundary |

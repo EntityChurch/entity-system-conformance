@@ -16,9 +16,10 @@ contributor guide, and coverage figures move independently of it.
 The first is **a check-set document for the core protocol**: an implementation-agnostic statement of every
 check a core peer must pass, written in the specification corpus's own conformance-item format, with each
 item naming the rule it drives, its expected outcome and its negative control.
-`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.3, draft) holds **142 items for
-the channel and the session**, read from `ENTITY-CORE-PROTOCOL.md` 0.8.3.41, and lists **37 places where the
-specification did not decide an item**. Every one has now been answered by the specification's authors; the document records each answer's state, and marks the one it reads differently. The
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.6, draft) holds **152 items for
+the channel and the session**, read from `ENTITY-CORE-PROTOCOL.md` 0.8.4, and lists **38 places where the
+specification did not decide an item**. The first 37 have been answered by the specification's authors, and 0.8.4
+decides all but seven of them in its text; the 38th, on how a refused session's deadline can be measured, is new and open; the document records each one's state. The
 second is **a repeatable way to build an independent test suite from that document alone**, in any
 language (`docs/RECIPE-SUITE.md`). **One suite has been built that way**, by an author given only the
 recipe, and it has run beside the reference oracle on two peers of two independent lineages. Every
@@ -55,13 +56,13 @@ anything (see *What is deliberately not claimed*). The requirement format this r
 
 | | | |
 |---|---|---|
-| Check-set items written | **142** | group 1 of 5: the channel, the bindings and the session |
+| Check-set items written | **152** | group 1 of 5: the channel, the bindings and the session |
 | Items implemented by a suite built from the check set | **91** | one suite. Two independent suites per item is the bar, and no item has met it yet |
 | Peers that suite has run against | **2** | of two lineages: one generated, one ground-up. Widening to three lineages is next |
 | Core-profile categories to cover | **17** | as the architecture seat counts them. ⚠ The oracle's register flags **15**, and two of the 17 declare their checks only at run time. The discrepancy is raised upstream, not resolved here |
 | Oracle checks declared in core-profile categories | **289** | declared, not executed. Parametric checks expand when run, so the executed set is several times larger. **Always say which count** |
 | Superseded requirement files | **50** | re-read once against the current specification; to be archived. Their ids are retired, never reissued |
-| Spec snapshot pinned | `v0.8.3.41` | the live core revision on 2026-11-29 |
+| Spec snapshot pinned | `v0.8.4` | the released core revision, taken 2026-12-03 (an earlier take under the same number, before its last amendment was folded, is kept as `v0.8.4-pre-fold`). The suite still implements check set 0.4.1 at `v0.8.3.41` and is re-scored against 0.6 next |
 
 ## What is deliberately not claimed
 

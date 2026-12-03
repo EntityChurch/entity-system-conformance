@@ -35,7 +35,7 @@
     "GUIDE-CONFORMANCE §5.2a (the declared-exclusion class this file was wrongly filed under)",
     "GUIDE-CONFORMANCE §7b T1.3 (a 413 on staging is a sizing input)"
   ],
-  "snapshot": "entity-core-protocol/v0.8.2.26",
+  "snapshot": "entity-core-protocol/v0.8.3.19",
   "level": "MUST",
   "level_basis": "keyword",
   "profile": [

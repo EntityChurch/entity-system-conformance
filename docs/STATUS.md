@@ -3,7 +3,7 @@
 **The rolling status of the instrument.** One file, kept current, written for someone deciding
 whether to rely on it. **Every number here is measured, and the ones that flatter us are marked.**
 
-*Current as of 2026-09-27. First public release: `0.8.3`, cut 2026-09-22 — everything in this
+*Current as of 2026-10-01. First public release: `0.8.3`, cut 2026-09-22 — everything in this
 repository became public at that release and none of it had been published before.*
 
 ⚠ **A version number here is not a coverage claim.** It tracks the surface named under *the public
@@ -17,8 +17,8 @@ independently of it. **A release that lowers one of the ratchets has not broken 
 The requirement corpus exists and is real: **50 obligations authored from pinned specification
 text**, each independently failable, each with a negative control. **Two independent suites** run
 against real peers — one Python, one Rust, sharing no code, no codec, no cryptography and no
-language — and the second was built by an author who had not read the first. **28 of the 50
-requirements have been executed against real peers; 22 have not.** Against the protocol's core
+language — and the second was built by an author who had not read the first. **29 of the 50
+requirements have been executed against real peers; 21 have not.** Against the protocol's core
 floor of 98 obligations, **15 are covered.** This is an early instrument that is honest about its
 own coverage, not a finished one.
 
@@ -29,12 +29,12 @@ own coverage, not a finished one.
 | Requirements authored | **50** | 15 bind a floor row · 8 await a floor-row split upstream · 27 bind a body obligation the floor does not list |
 | Core floor covered | **15 of 98** | the rest is authoring not yet done |
 | Executed against real peers | **29 of 50** | ratcheted down-only. A requirement nobody has run has not been shown to measure anything |
-| Obligation separated from probe | **3 of 50** | the rest still fuse the two in one file; converting is per-file because a conversion that surfaces a second obligation is a finding, and a bulk pass cannot file one |
-| Suites | **2** | `py-prototype` reaches 29 requirements, `rs-conformance` reaches 3 |
+| Obligation separated from probe | **5 of 50** | the rest still fuse the two in one file; converting is per-file because a conversion that surfaces a second obligation is a finding, and a bulk pass cannot file one. ⛔ **At least one of the remaining 45 is blocked on an unresolved format question, not on effort** — see below |
+| Suites | **2** | `py-prototype` reaches 29 requirements, `rs-conformance` reaches 3. ⭐ **The gap is not a property of the second suite:** it reaches **3 of the 3** obligations that were separated from a probe when it was written, which is all of them. A suite may only implement a separated obligation — otherwise it would either copy the first suite's assertions or fork the obligation into two homes, and both defeat the reason for having two. **The binding constraint is the row above, in the corpus, not in either suite** |
 | Measured by **both** suites | **3** | where the joint coverage is genuinely two instruments deep |
 | Checks re-read against the obligation they measure | **9 of 32** | the other 23 are not claimed wrong — nothing has established which version of the rule they implement |
-| Spec snapshot pinned | `v0.8.2.26` | upstream is ahead; 47 of 50 requirements are authored against the older `v0.8.2.21` |
-| Peers driven | **40 declared · 4 citable** | ⚠ **two lineages, not forty** — see below. The four are three peers of one generated cohort plus one independent implementation. Two more were measured and **excluded by hand** because their source was uncommitted when they ran; excluding by hand is not a control, which is its own open item |
+| Spec snapshot pinned | `v0.8.3.19` | taken at the minor boundary, matching upstream at the time of writing. **43 of 50 requirements cite text that moved** under it and are *unverified* — not wrong, not right — and **26 of the 29 a suite executes** are among them. That is measured per requirement, not estimated from a count of files |
+| Peers driven | **42 declared · 8 citable** | ⚠ **two lineages, not forty-two** — see below. The eight are seven peers of one generated cohort plus one independent implementation. **The hand-exclusion is gone:** the two peers whose source was uncommitted when they ran were re-measured against committed bytes, and two peers excluded for a year-old build failure were re-attempted and now build. ⛔ **And all of them returned the same result** — which is what one generated cohort is expected to do, and is the reason the next row is the one that matters |
 
 **Four down-only ratchets are printed on every run** and each names something *not* established:
 requirements no suite has executed · requirements whose obligation and probe are still fused ·
@@ -63,6 +63,30 @@ by doing the work, never by editing the number.**
   blocked — sequenced behind the core floor.
 
 ## Recent movement
+
+**The pinned specification moved up a minor version, and for the first time we can say which
+requirements that invalidates rather than how many files are old.** The snapshot contract always
+promised that a moved section leaves a requirement *unverified* — not wrong, not right — and that this
+makes the re-read "a worklist with a number on it". There was no worklist: the honest state was recorded
+as a count of files sitting at an older pin, which says nothing about which of them depends on text that
+actually changed. Those differ by an order of magnitude — a requirement citing a byte-identical section
+is re-pinned by editing one field.
+
+So the comparison is now a tool and runs in the standard lint: for every requirement it extracts the
+sections that requirement itself names, pulls each from both snapshots, and compares bytes. At this
+boundary **7 of 50 are unchanged and 43 cite text that moved** — and the number that matters is that
+**26 of the 29 requirements a suite actually executes** are in the second group, because a stale
+requirement file is inert while a stale *check* returns a verdict indistinguishable from a good one.
+⚠ **Unchanged is not still-correct:** the tool compares the sections a requirement cites, and a
+requirement can be falsified by a section it never cited.
+
+⛔ **Building the tool found two defects in the tool.** Its first version attributed every section to one
+document per requirement, so a governing guide's section and a second specification's section were both
+reported as dangling citations of the main document — citations that had never lived there. Then a
+section that no snapshot has ever contained was reported as newly broken by the boundary, charging a
+pre-existing authoring slip to the re-pin. Both are now distinct reported states, and the second is a
+real finding about the corpus rather than about the move. **A worklist that invents work is worse than
+no worklist.**
 
 **Three obligations about a peer's maximum inbound message size now produce verdicts instead of
 reporting "did not run", and none of them needs the operator to tell us the limit.** The

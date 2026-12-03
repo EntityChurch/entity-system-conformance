@@ -89,18 +89,17 @@
       "peers": [
         "crystal",
         "csharp",
-        "lean",
         "pd",
         "php",
         "rust-wasm",
         "rust-wasm-wasmtime",
-        "swift",
         "unison",
         "wasm-wat"
       ],
       "reason": "does not build on a fresh machine, instrument-independent",
-      "evidence": "F51, measured 2026-09-13 under BOTH instruments",
+      "evidence": "F51, measured 2026-09-13 under BOTH instruments; RE-MEASURED 2026-10-01 at keystone d22c7c24 — all 8 still produce rc=125 NO JSON PRODUCED, and collect-run recorded NO REPORT for each rather than a verdict",
       "kind": "could-not-look",
+      "retested": "2026-10-01",
       "note": [
         "⛔ A COULD-NOT-LOOK, NEVER A RESULT. These peers are not absent from our numbers because they",
         "failed anything — they are absent because nothing ran. A verdict set that silently omits them",
@@ -108,11 +107,48 @@
         "of this seat in miniature (a check set that changed SIZE between two runs with no field saying",
         "so).",
         "",
-        "⚠ STALE BY CONSTRUCTION, AND RE-TESTED RATHER THAN TRUSTED. Measured 2026-09-13, before",
-        "keystone swept all 46 peers to 0.8.2.25 (complete at b0f18921). Any of these may now build.",
-        "The runner RE-ATTEMPTS every excluded peer and reports when one succeeds; the exclusion",
-        "suppresses the noise, never the attempt. An exclusion nobody retries becomes permanent by",
-        "accident, and this list was already three days stale on the day it was written down."
+        "⚠ STALE BY CONSTRUCTION, AND RE-TESTED RATHER THAN TRUSTED. First measured 2026-09-13, before",
+        "keystone swept all 46 peers to 0.8.2.25 (complete at b0f18921). Re-attempted 2026-10-01: these",
+        "8 still do not build, and `lean` and `swift` DO — see `promoted_out` below. ⭐ THE RE-ATTEMPT IS",
+        "THE ONLY REASON THAT WAS DISCOVERED, and it was done BY HAND.",
+        "",
+        "⛔ AND THIS NOTE USED TO CLAIM THE RE-ATTEMPT WAS AUTOMATIC — it read *'the runner RE-ATTEMPTS",
+        "every excluded peer and reports when one succeeds; the exclusion suppresses the noise, never",
+        "the attempt.'* NOTHING DOES THAT. `tools/peer-binding.py` has no retry mode; an exclusion simply",
+        "subtracts the peer from the resolved set, and the only way to re-attempt one is to override",
+        "KEYSTONE_PEERS on the command line, which is the hand-typed argument this very file exists to",
+        "abolish. The sentence sat here for 18 days describing a mechanism that was never built, while",
+        "the paragraph above it correctly predicted the consequence — *'an exclusion nobody retries",
+        "becomes permanent by accident'* — and that is exactly what happened to `lean` and `swift`.",
+        "F88. ⚠ A re-attempt target is the obvious fix and is NOT built either; claiming it here would",
+        "repeat the defect."
+      ]
+    }
+  ],
+  "promoted_out": [
+    {
+      "peers": [
+        "lean",
+        "swift"
+      ],
+      "was": "excluded as could-not-look since 2026-09-13 (F51)",
+      "measured": "2026-10-01 at keystone d22c7c24, peer trees clean (diff_sha256 = clean, contract_certified = absent)",
+      "why": [
+        "Both BUILD and RUN now. Each produced a full report and a collected verdict, so the",
+        "could-not-look that justified excluding them no longer holds and the exclusion is lifted.",
+        "The declared keystone set rises 36 -> 38.",
+        "",
+        "⚠ THE EXCLUSION WAS NOT LIFTED BY ANYTHING NOTICING. It was lifted because a session re-attempted",
+        "all 10 excluded peers by hand after a handoff conflated two different facts about these two peers",
+        "— that keystone's tree went clean (true, and about CITABILITY) with their being measurable at all",
+        "(a separate question nobody had re-asked). ⇒ Three states were collapsed into one: measured",
+        "against dirty bytes, never attempted, and excluded for a build reason. `haskell` and `ocaml` were",
+        "the first; `lean` and `swift` were the second and third.",
+        "",
+        "⛔ AND THEY ADD NO NEW OUTCOME CLASS. All four returned byte-identical P/W/F/S to each other and to",
+        "the peers already run. That is COHORT CONSISTENCY — they share one generation lineage — and it is",
+        "not independent convergence. The declared set got wider; the evidence did not get stronger, and no",
+        "requirement became fit for bring-up as a result."
       ]
     }
   ],

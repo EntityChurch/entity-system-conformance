@@ -350,7 +350,7 @@ differential:
 
 # <<< RUN PATH — end of the suite-generic region ────────────────────────────────────────────────
 
-lint: lint-version-selftest lint-version lint-ignored lint-suite-independence lint-suite-slot lint-codec-agreement lint-suite-constants lint-sources lint-spec-data lint-requirements lint-items lint-peer-diversity lint-implements lint-control-set lint-inbox
+lint: lint-version-selftest lint-version lint-ignored lint-suite-independence lint-suite-slot lint-codec-agreement lint-suite-constants lint-sources lint-spec-data lint-snapshot-impact lint-requirements lint-items lint-peer-diversity lint-implements lint-control-set lint-inbox
 
 # ⭐ THE ENFORCEMENT POINT FOR "NO UNDECLARED VERSION AXIS". `VERSION` is this repository's release
 # number. Anywhere else in the tree that states a version either states the same one, or is named
@@ -668,6 +668,20 @@ lint-ignored:
 lint-spec-data:
 	@$(PY) tools/spec-snapshot-gate.py --self-test
 	@$(PY) tools/spec-snapshot-gate.py
+
+# ⭐ WHICH requirements became unverified when the pin moved — the worklist the snapshot contract always
+# promised and never had. `spec-data/README.md` said a snapshot "makes the re-read a worklist with a
+# number on it"; for three weeks the only number was a count of FILES at an old snapshot, which says
+# nothing about which of them cites text that actually moved.
+#
+# ⛔ IT IS A REPORT, NOT A RATCHET, AND THAT IS DELIBERATE. The count rises every time upstream moves —
+# which is their work, not a regression of ours — so a down-only ceiling here would fail the tree for
+# somebody else's commit and would be gamed by re-pinning rather than by re-reading. The ratchet that
+# DOES hold this is `suites/IMPLEMENTS-REVIEW-DEBT` (AP-18): it counts checks never read against the
+# obligation they measure, which is the half that can return a wrong verdict.
+lint-snapshot-impact:
+	@$(PY) tools/snapshot-impact.py --self-test
+	@$(PY) tools/snapshot-impact.py | tail -4
 
 # The requirement format, and the ECP id index it binds against (ids are POSITIONAL).
 lint-requirements:

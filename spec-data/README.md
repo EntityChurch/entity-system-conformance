@@ -14,17 +14,34 @@ corpus, the suites and the tooling — not this directory.
 
 | Snapshot | Covers | State |
 |---|---|---|
-| `entity-core-protocol/v0.8.2.26` | the three core normative documents + the encoding-vector corpus | **current** — new authoring goes here. **3 requirements** are on it |
+| `entity-core-protocol/v0.8.3.19` | the three core normative documents + the encoding-vector corpus | **current** — new authoring goes here. Taken 2026-10-01, at the MINOR boundary: the `0.8.3` line re-specifies row-1 authority, makes the connect refusal order total, and is the surface the next authoring batch targets |
+| `entity-core-protocol/v0.8.2.26` | the same documents, previous pin | retained; **the three §4.10(a) requirements were re-authored against it on 2026-10-01** and §4.10 is byte-identical at `.19`, so their reading survives the boundary |
 | `entity-core-protocol/v0.8.2.25` | the same documents one revision earlier | retained; superseded within a day of being taken, and that is the normal case rather than an incident |
 | `entity-core-protocol/v0.8.2.24` | the same documents | retained |
 | `entity-core-protocol/v0.8.2.21` | the same six files at `0.8.2.21` / `1.6` / `4.2.1` | **retained, and still cited by 47 of the 50 requirement files.** Never deleted while a requirement names it (rule 2) |
 | *(extension corpus)* | the 26 extension specifications | **not taken.** The sweep that would allocate their requirement ids (2 of 26 declare a prefix) gates **id allocation**, not authoring: an extension obligation with no id is exactly the `unallocated` shape, which is ruled shippable. The extension half is **startable**; it is unstarted because the core floor sits at 15 of 98, which is a sequencing choice rather than a block |
 
-⚠ **47 of 50 requirements are authored against `v0.8.2.21` while the current pin is `v0.8.2.26`, and
-that distance is the honest state rather than a backlog nobody noticed.** A requirement whose
-section has moved is **unverified** — not wrong, not right — and re-reading it is tracked work with
-a number on it. The upstream specification moved four revisions in six days; a hand-authored corpus
-cannot chase that, so the rule is **pin, declare the distance, build against the pin.**
+⚠ **The distance is the honest state rather than a backlog nobody noticed.** A requirement whose section
+has moved is **unverified** — not wrong, not right — and re-reading it is tracked work. The upstream
+specification moves several revisions a week; a hand-authored corpus cannot chase that, so the rule is
+**pin, declare the distance, build against the pin.**
+
+⛔ **AND FOR THREE WEEKS THE DISTANCE WAS DECLARED AND THE DIRECTION WAS NOT.** This paragraph used to
+read *"47 of 50 requirements are authored against `v0.8.2.21` while the current pin is `v0.8.2.26`"* —
+a count of FILES, which says nothing about which of them actually depends on text that moved. Those are
+different questions by an order of magnitude: a requirement citing a byte-identical section is re-pinned
+by editing one field, and one citing a rewritten section needs its reading argued from scratch. Nothing
+pointed at the second kind, and on 2026-10-01 re-authoring `ECP-R66` found §4.10(a)'s emission shape had
+changed from a SHOULD to a MUST — a check had been scoring the superseded rule on six peers.
+
+⇒ **`make lint-snapshot-impact` is now the worklist**, and it answers per requirement: cited text
+unchanged · MOVED · dangling · resolving in neither pin · no parseable citation at all. At the
+`0.8.2.26`→`0.8.3.19` boundary: **6 of 50 unchanged, 44 MOVED, and 26 of the 29 a suite EXECUTES cite
+text that moved.** The executed ones are the hazard — a stale file is inert, a stale *check* returns a
+verdict indistinguishable from a good one (`AP-18`).
+
+⚠ **`unchanged` is not `still correct`.** The tool compares the sections a requirement NAMES, and a
+requirement can be falsified by a section it never cited (`AP-16`).
 
 ## Naming, and what a snapshot directory is a snapshot OF
 

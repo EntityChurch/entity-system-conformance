@@ -1,6 +1,19 @@
 # `requirements/` — what the protocol requires, in neutral language
 
-**This is the deliverable.** Not a test, not code, not a description of what any oracle does. One
+> ⛔ **SUPERSEDED, and kept only until it has been re-read.** This directory is no longer the
+> definition of what a conformant peer does. It is being replaced by **one check-set document per
+> specification**, starting with `CHECK-SET-ENTITY-CORE-PROTOCOL.md`. That document is written in the
+> specification corpus's own conformance-item format, and its item ids come from the specification,
+> not from this repository. The files below were written against a protocol revision that has since
+> been rewritten, including the session handshake their probes drive. They are not a current
+> statement of the protocol.
+>
+> **What happens to them:** each is re-read once against the current specification, and every reading
+> that survives is carried into the new document. Then the whole directory moves to the archive, intact.
+> **Every `ECP-R<n>` id below is retired in place, never reissued**, so a result anybody holds that is
+> keyed to one still means what it meant. Nothing new is authored here.
+
+**This was the deliverable.** Not a test, not code, not a description of what any oracle does. One
 file per independently failable obligation, authored **from the specification** against a pinned
 `spec-data/` snapshot, stating what a conformant peer does *and* what a non-conformant one does.
 

@@ -77,6 +77,12 @@ internal = true
 # absence of a date, and internal because every row names a counterpart and a packet.
 
 [[living]]
+path     = "docs/status/PLAN-core-check-set.md"
+internal = true
+# The work plan after the 2026-11-28 reset. Undated because it is ticked in place phase by phase, and
+# internal because it names packets, counterparts and trackers.
+
+[[living]]
 glob     = "docs/agents/memory/*.md"
 internal = true
 # ⚠ WHY MEMORY IS INTERNAL HERE, stated because the standard's example publishes it and we do not.

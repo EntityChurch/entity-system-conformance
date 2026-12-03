@@ -9,11 +9,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 below has moved since it. The number is not chosen here — it follows from the breaking verdict when a
 release is actually cut.
 
-**Breaking:** no — nothing in the public surface was removed, renamed or re-signatured. No requirement
+**Breaking:** no, **but the next removal will be.** The requirement corpus under `requirements/` is
+**deprecated**: it is superseded by a check-set document per specification, written in the specification
+corpus's own conformance-item format, and it will be removed from the tree after one final re-read. That
+removal is breaking, and the release carrying it will say so. Its requirement ids are retired, never
+reissued. Earlier in this cycle, nothing in the public surface was removed, renamed or re-signatured. No requirement
 id changed, no requirement-file or verdict field changed meaning, and no format read as declared data
 changed shape. **A suite flag was ADDED and none moved**, which is additive on the one surface this
 release touches. The changes below add a rule to a published document, correct a tool's document
 parsing, fix a suite's build and invocation, and add a check.
+
+### Deprecated
+
+- **The requirement corpus and its file format.** The format was this project's own, where the
+  specification corpus already defines a conformance-item form. And the files were written against a
+  protocol revision whose session handshake has since been retired, so neither existing suite can open a
+  session with a current peer. The replacement is one check-set document per specification, starting with
+  the core protocol, and suites built from that document alone. The contributor guide and the status
+  page describe the reset.
 
 ### Fixed
 

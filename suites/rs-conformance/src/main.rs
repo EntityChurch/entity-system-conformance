@@ -125,6 +125,31 @@ fn parse_args() -> Result<Args, String> {
                     v
                 );
             }
+            // ⭐ SLOT-COMPATIBILITY FLAGS. The standard runner slot
+            // (keystone `protocol-generator/<peer>/run-s4.sh`) invokes the instrument as
+            //   "$ORACLE" -addr HOST:PORT $REFPEER_FLAG "$@"
+            // so `-reference-peer <addr>` arrives WHETHER OR NOT this suite wants it. Rejecting it
+            // made this suite unrunnable through the only path that drives the cohort: measured
+            // 2026-10-01, all five peers produced NO REPORT, and because run-s4.sh ends in
+            // `|| true` the refusal surfaced as rc=0 — indistinguishable from a run that scored
+            // nothing. Suite 1 already accepts the slot's flags for exactly this reason.
+            //
+            // Accepted and NOTED, never silently: this suite drives no cross-peer requirement, so a
+            // caller who passed a reference peer must be told it decided nothing, or the absence of
+            // origination coverage reads as a measured result.
+            "reference-peer" | "reference_peer" => {
+                let v = next(&mut i)?;
+                eprintln!(
+                    "rs-conformance: -reference-peer {} accepted for runner-slot compatibility and \
+                     NOT USED — no requirement this suite implements is cross-peer. No origination \
+                     surface was measured; this is not a pass on one.",
+                    v
+                );
+            }
+            // Valueless slot flags: accepted, and they change nothing about what is scored. The
+            // verdict document is always written in full; -failures-only is a presentation request
+            // this suite has no text output to apply it to.
+            "failures-only" | "failures_only" => {}
             "h" | "help" => {
                 print_help();
                 std::process::exit(0);

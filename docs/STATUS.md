@@ -34,7 +34,7 @@ own coverage, not a finished one.
 | Measured by **both** suites | **3** | where the joint coverage is genuinely two instruments deep |
 | Checks re-read against the obligation they measure | **6 of 31** | the other 25 are not claimed wrong — nothing has established which version of the rule they implement |
 | Spec snapshot pinned | `v0.8.2.26` | upstream is ahead; 47 of 50 requirements are authored against the older `v0.8.2.21` |
-| Peers driven | **40 declared** | ⚠ **three lineages, not forty** — see below |
+| Peers driven | **40 declared · 6 measured** | ⚠ **three lineages, not forty** — see below. The six are five peers of one generated cohort plus one independent implementation |
 
 **Four down-only ratchets are printed on every run** and each names something *not* established:
 requirements no suite has executed · requirements whose obligation and probe are still fused ·
@@ -63,6 +63,45 @@ by doing the work, never by editing the number.**
   blocked — sequenced behind the core floor.
 
 ## Recent movement
+
+**Both suites now run against real peers through the same launcher, and the second one had never
+done so.** It reaches three obligations and was measured on five peers of a generated cohort plus one
+independent implementation. The reason it had not run was three defects in how it is built and
+invoked, none of which was visible from reading it: a build guard that refused the only environment
+capable of producing the binary, because it tested for two spellings of *health* rather than for the
+defect — four lines below a comment correctly forbidding exactly that; a preflight check whose body
+was empty, so the condition it existed to catch could never fail it; and an unrecognised flag that
+the standard launcher always passes, which made the suite exit without scoring anything on every peer
+while the launcher recorded a clean exit code. **A rule stated correctly beside code that violates it
+reads as compliance**, and an instrument that refuses to start is indistinguishable from one that ran
+and found nothing unless something insists on the difference.
+
+**The first measurement produced by all this is a disagreement, which is the product.** Two
+obligations fail one implementation — duplicate map keys accepted where the encoding rules make them
+an error that must be rejected, and the self-describing CBOR tag accepted wrapping a frame payload
+where the same document says that tag must not appear in wire messages at all. Both held their
+negative controls. **The reference instrument has no check for either**, searched over its whole
+executed set and stated as a bounded negative: its encoding category is six checks and none of them
+concerns tags or duplicate keys. The five cohort peers pass both. One of the two is a clean
+implementation defect; the other turns on which error code the specification pins at the envelope
+level rather than inside a data field, and that is a question to ask rather than a verdict to record —
+resolving it by re-scoring our own check is the failure mode the three-way triage exists to prevent.
+
+**And the next batch is now measured instead of estimated.** Joining the two instruments by
+requirement id across the four categories where they overlap: the reference instrument executed 51
+checks, 16 join to an obligation one of our suites ran, and **35 have no obligation here at all.**
+Seventeen of those 35 are one surface — the handshake and authenticate exchange — which is both the
+largest gap and the cheapest to close, because it is coherent rather than scattered. Separately, more
+than half of a core-profile run is a single table-driven type floor against which we hold nothing, so
+the genuinely interpretive surface is far smaller than a raw check count suggests.
+
+⚠ **Two of the six peer measurements are not citable and are excluded from every number above.**
+Their source trees held uncommitted changes at the time they were measured, so the verdicts are
+against work in progress rather than against committed bytes. **Nothing in the tooling could say
+so** — it reports that peer's identity as unknown, which is honest, while the question is answerable
+directly from the peer's own tree in one call that nothing makes. A verdict whose subject cannot be
+named is not evidence, and recording it beside verdicts that can is how a cohort number becomes
+wrong. Closing that is the open piece.
 
 **A second suite exists, and the agreement was the least interesting thing it produced.**
 `rs-conformance` — Rust, `std` only, zero dependencies, with SHA-256 and canonical CBOR written
@@ -122,11 +161,13 @@ chooses the next number.
 
 ## Open, in priority order
 
-⭐ **The next concrete batch is item 7**, and it is the one that moves the headline figure: twelve
-requirements are authored, unblocked and never run. *"Twelve"* is measured rather than asserted — of
-the twenty-two no suite has executed, four await a split that is upstream's to make, four are blocked
-on a question parked with another project, and two are recorded as disputed. **The remaining twelve
-have nothing in front of them.**
+⭐ **The next concrete batch is item 9, and it displaced the one that stood here before.** The gap
+between the two instruments is now joined by requirement id and counted rather than guessed, and it
+names one coherent surface — the handshake and authenticate exchange — as the largest and cheapest
+thing missing. **Item 7's twelve authored-but-never-run obligations remain real and are now second**,
+because authoring against a measured gap list costs less per obligation than authoring from a blank
+page, and because two of the twelve turned out to be blocked on the harness rather than on the
+specification (item 10).
 
 1. **Rewrite the moved-out guidance for an outside reader.** It is a straight move today, so it
    still speaks in this project's internal shorthand and is deliberately not published; a file that
@@ -148,6 +189,21 @@ have nothing in front of them.**
    earlier figure was a sentence in a working note. The search bound is now stated in the output on
    every run, which makes the drop *visible*; **it does not make it refusable**, and a floor that
    does is the open piece.
+9. ⭐ **Thirty-five checks the reference instrument executes have no obligation here**, across the
+   four categories where the two overlap — and seventeen of them are the single handshake and
+   authenticate surface. **This is the next authoring batch**, it is measured rather than estimated,
+   and it is re-derivable on demand rather than being a list that goes stale. Separately and larger:
+   the type floor is more than half of a core-profile run, is table-driven, and has nothing against
+   it — one obligation plus one data table.
+10. **A verdict can be recorded against a peer whose source was uncommitted at the time**, and
+   nothing refuses it or marks it. The peer's identity is reported as unknown for most of the cohort,
+   which is honest, while the question is directly answerable from that peer's own tree. Two of this
+   cycle's six measurements are void for exactly this reason and were excluded by hand. **Excluded by
+   hand is not a control.**
+11. **Two obligations report "did not run" where the reference instrument scores a result**, because
+   the launcher does not pass the peer's own configured payload bound through to the suite, which
+   correctly refuses to assume one. The obligation is right and the harness starves it; a
+   did-not-run counts as a failure, so this is a live defect rather than a gap.
 
 ## How to check any of this
 

@@ -10,11 +10,27 @@ below has moved since it. The number is not chosen here — it follows from the 
 release is actually cut.
 
 **Breaking:** no — nothing in the public surface was removed, renamed or re-signatured. No requirement
-id changed, no requirement-file or verdict field changed meaning, no suite flag or exit code moved, and
-no format read as declared data changed shape. The changes below add a rule to a published document,
-correct a tool's document parsing, and add a check.
+id changed, no requirement-file or verdict field changed meaning, and no format read as declared data
+changed shape. **A suite flag was ADDED and none moved**, which is additive on the one surface this
+release touches. The changes below add a rule to a published document, correct a tool's document
+parsing, fix a suite's build and invocation, and add a check.
 
 ### Fixed
+
+- **The Rust suite could not be built inside a container, which is the only place the host contract
+  allows it to be built at all.** Its build refused the binary on a static-linkage check that tested
+  for two spellings of *health* instead of for the defect — so it passed on a host with a system Rust
+  toolchain and rejected a correct static binary in the musl image that is the only kind able to
+  produce one. The check now refuses on an actual shared-object dependency, which is
+  spelling-independent. A second check in the same script, written to catch a missing build target,
+  **had an empty body and could not fail**; it now tests whether that target's standard library is
+  actually installed and says what it found. Neither was reachable by reading: the first reports
+  success on the wrong machine and the second reports nothing anywhere.
+- **The Rust suite rejected a flag the standard launcher always passes**, so it exited without
+  scoring on every peer — and because the launcher ignores the exit code, that refusal was recorded
+  as a clean run that produced no results. The flag is now accepted for launcher compatibility and
+  **its irrelevance is stated on stderr** rather than passed over, because a surface that was never
+  measured must not be readable as a surface that passed.
 
 - **The inbox scanner dropped recipients from an addressee field that wrapped onto a second line.**
   A `To:` field is prose written by many hands, and one long enough to need two lines had every name

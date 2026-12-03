@@ -33,9 +33,25 @@ if ! command -v cargo >/dev/null 2>&1; then
     exit 2
 fi
 
-if ! rustc --print target-list 2>/dev/null | grep -qx "$TARGET" \
-   || ! rustc --target "$TARGET" --print sysroot >/dev/null 2>&1; then
-    :
+# ⛔ THIS PREFLIGHT HAD AN EMPTY BODY (`:`) and therefore refused nothing — the check written to
+# catch a missing musl target could not fail. Found 2026-10-01 by building in a container, where the
+# real failure arrived instead as `error[E0463]: can't find crate for std` from the compiler.
+#
+# And `--print sysroot` is NOT the condition: keystone's cargo image answers it successfully for the
+# musl target while shipping no musl `std`, so the check that looked right passed the one image that
+# cannot build. What decides it is whether the target's std is actually installed, which is a
+# directory under the sysroot.
+if ! rustc --print target-list 2>/dev/null | grep -qx "$TARGET"; then
+    echo "REFUSING — this rustc does not know the target $TARGET." >&2
+    exit 2
+fi
+if ! test -d "$(rustc --print sysroot)/lib/rustlib/$TARGET"; then
+    echo "REFUSING — rustc knows $TARGET but its standard library is NOT installed, so the build" >&2
+    echo "would fail with 'can't find crate for std' after appearing to start correctly." >&2
+    echo "  sysroot: $(rustc --print sysroot)" >&2
+    echo "  present: $(ls "$(rustc --print sysroot)/lib/rustlib/" 2>/dev/null | tr '\n' ' ')" >&2
+    echo "Build in a musl-native image (see suites/$NAME/README.md), or add the target." >&2
+    exit 2
 fi
 
 echo "building $NAME for $TARGET (zero dependencies, offline)"
@@ -61,8 +77,19 @@ if command -v file >/dev/null 2>&1; then
             ;;
     esac
 fi
+# The ldd guard is DEFECT-SHAPED for the same reason the `file` guard above it is, and it was not:
+# it matched two spellings of HEALTH ("statically linked", "not a dynamic executable") and refused
+# anything else. That passes on a glibc host, where `ldd` on a static-pie binary prints "statically
+# linked" — and REFUSES THE ONE CORRECT BUILD ENVIRONMENT, a musl image, where `ldd` on the same
+# static-pie binary prints the loader line `/lib/ld-musl-x86_64.so.1 (0x…)` and nothing else.
+# Measured 2026-10-01: the binary `file` calls "static-pie linked" and which runs unchanged in an
+# unrelated container was refused here, so the suite could not be built inside a container at all
+# and the host contract (make + podman + python3, no language runtime) had no path to produce it.
+#
+# A real shared-object dependency appears as a `soname => path` mapping. The bare loader line is not
+# one. So: refuse on `=>`, which is the defect and is spelling-independent.
 if command -v ldd >/dev/null 2>&1; then
-    if ldd "$BIN" 2>&1 | grep -qv "statically linked\|not a dynamic executable"; then
+    if ldd "$BIN" 2>&1 | grep -q '=>'; then
         echo "REFUSING — ldd reports shared-object dependencies:" >&2
         ldd "$BIN" >&2
         exit 2

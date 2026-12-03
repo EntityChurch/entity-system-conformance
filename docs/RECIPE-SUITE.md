@@ -45,6 +45,7 @@ costs.
 | **any other suite's source** (`suites/*` other than your own) | you become a second copy of it, and the two agree for reasons that are not the protocol |
 | **any peer's source**, and the reference oracle's (`validate-peer`, in `entity-core-go`) | an expected value read from an implementation is that implementation's opinion. The item and the specification are the only sources |
 | **any recorded result**: run outputs under `output/` (other than your own suite's and `output/peers/*/UP.diag`), differentials, status logs, routing documents, handoffs, the changelog, and this project's internal directories if your checkout has them (`docs/status/`, `docs/outbox/`, `docs/agents/memory/`) | a recorded result is an answer key. A suite that agrees for that reason is worse than no suite |
+| **the specification's proposals**, and its other repositories' documents, unless an item names a proposal section as its source | proposals often record how particular implementations behave today. An item that reads a draft quotes what it needs; the rest of the proposal is an answer key |
 | `requirements/` and the documents about it | a superseded format whose files carry an earlier suite's probe designs |
 | the rest of `tools/` | it holds this project's own codec, which your suite must not share |
 

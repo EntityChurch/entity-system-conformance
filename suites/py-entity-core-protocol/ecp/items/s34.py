@@ -134,9 +134,28 @@ def _replay_sequence(ctx, c, path, once, expiry_ms=None, wait_s=0):
     ev = c.s.next(S.T_RESPONSE, nR)
     r3 = ev[1] if ev[0] == "response" else ev
     r4 = c.s.call(get_env(c.s, path, mode="hash"))
-    h = r4.result.get("data", {}).get("hash") if S.answered_ok(r4) and isinstance(r4.result.get("data"), dict) else None
+    h, witness = bound_by_hash_read(c.s, path, r4)
     return {"r1": r1, "r2": r2, "r3": r3, "r4": r4, "bound": h, "E1": E1["content_hash"], "E2": E2["content_hash"],
-            "nR": nR}
+            "nR": nR, "witness": witness}
+
+
+def bound_by_hash_read(s, path, r4):
+    """④'s witness: the hash bound at the path. §6.3 says a `mode: "hash"` get "returns only the content hash
+    (`system/hash`)", and `system/hash := bytes` (§1.2), so the literal form is a result of type system/hash whose
+    data IS the bytes. That shape is read when it is what came back. The text fixes no other shape, so any other
+    is recorded verbatim, not interpreted, and the binding is then read by an entity get, whose answer §6.3 does
+    define ("returns the entity bound at the path"): its content_hash. FINDINGS F-34-3."""
+    res = r4.result if isinstance(r4, S.Response) else {}
+    shape = {"answered_200": S.answered_ok(r4), "result_type": res.get("type"),
+             "data_kind": type(res.get("data")).__name__,
+             "data_keys": sorted(res["data"].keys()) if isinstance(res.get("data"), dict) else None}
+    if S.answered_ok(r4) and res.get("type") == "system/hash" and isinstance(res.get("data"), bytes):
+        return res["data"], {"read_by": "mode hash: a system/hash result whose data is the bytes (§6.3, §1.2)",
+                             "mode_hash_result": shape}
+    r5 = s.call(get_env(s, path))
+    h = r5.result.get("content_hash") if S.answered_ok(r5) else None
+    return h, {"read_by": "an entity get (§6.3), because the mode-hash result is not the literal system/hash form",
+               "mode_hash_result": shape, "entity_get": S.ev_summary(r5)}
 
 
 @item("CORE-CARRY-REPLAY-1", SEC, "session_layer/session_carried_request_replay_executes_again, "
@@ -154,14 +173,14 @@ def carry_replay(ctx):
                   and S.answered_ok(q["r3"]) and q["r3"].request == q["nR"] and q["bound"] == q["E1"])
             arms.append((name, "PASS" if ok else "FAIL", {
                 "first": S.ev_summary(q["r1"]), "own_put": S.ev_summary(q["r2"]), "again": S.ev_summary(q["r3"]),
-                "bound_is_E1": q["bound"] == q["E1"], "bound_is_E2": q["bound"] == q["E2"]}))
+                "bound_is_E1": q["bound"] == q["E1"], "bound_is_E2": q["bound"] == q["E2"], "witness": q["witness"]}))
         # control: R expires a few seconds after (1); (3) sent after expires_at + S + margin
         path, _ = known_target(c.s, "replay-ctl")
         t_exp = S.now_ms() + 3000
         wait = max(0.0, (t_exp - S.now_ms()) / 1000.0) + skew_s + 3.0
         q = _replay_sequence(ctx, c, path, False, expiry_ms=t_exp, wait_s=wait)
         cok = S.refused_as(q["r3"], 403, "request_expired") and q["bound"] == q["E2"]
-        cobs = {"again_after_expiry": S.ev_summary(q["r3"]), "bound_is_E2": q["bound"] == q["E2"],
+        cobs = {"again_after_expiry": S.ev_summary(q["r3"]), "bound_is_E2": q["bound"] == q["E2"], "witness": q["witness"],
                 "waited_s": round(wait, 1), "skew_s_used": skew_s,
                 "skew_source": "hello.skew_ms" if isinstance(skew, int) else "the 300 s protocol bound (no skew_ms)"}
     finally:

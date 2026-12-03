@@ -24,9 +24,18 @@ class Registry(unittest.TestCase):
         with open(paths.CHECK_SET, encoding="utf-8") as f:
             text = f.read()
         headings = set(re.findall(r"^#### `(CORE-[A-Z0-9-]+)`", text, re.M))
+        # the section each item is registered under is the `### 3.N` heading it sits beneath in the document
+        home, sec = {}, None
+        for ln in text.splitlines():
+            m = re.match(r"^### (3\.\d+) ", ln)
+            if m:
+                sec = m.group(1)
+            m = re.match(r"^#### `(CORE-[A-Z0-9-]+)`", ln)
+            if m:
+                home.setdefault(m.group(1), sec)
         for r in I.REGISTRY:
             self.assertIn(r["id"], headings)
-            self.assertIn(r["section"], ("3.1", "3.2", "3.3", "3.4"))
+            self.assertEqual(r["section"], home[r["id"]], r["id"])
 
     def test_oracle_check_is_copied_from_the_item(self):
         with open(paths.CHECK_SET, encoding="utf-8") as f:

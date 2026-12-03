@@ -16,9 +16,9 @@ contributor guide, and coverage figures move independently of it.
 The first is **a check-set document for the core protocol**: an implementation-agnostic statement of every
 check a core peer must pass, written in the specification corpus's own conformance-item format, with each
 item naming the rule it drives, its expected outcome and its negative control.
-`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.2, draft) holds **137 items for
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.3, draft) holds **142 items for
 the channel and the session**, read from `ENTITY-CORE-PROTOCOL.md` 0.8.3.41, and lists **37 places where the
-specification does not decide an item**, each sent to the specification's authors and not yet ruled. The
+specification did not decide an item**. Every one has now been answered by the specification's authors; the document records each answer's state, and marks the one it reads differently. The
 second is **a repeatable way to build an independent test suite from that document alone**, in any
 language (`docs/RECIPE-SUITE.md`). **One suite has been built that way**, by an author given only the
 recipe, and it has run beside the reference oracle on two peers of two independent lineages. Every
@@ -55,7 +55,7 @@ anything (see *What is deliberately not claimed*). The requirement format this r
 
 | | | |
 |---|---|---|
-| Check-set items written | **137** | group 1 of 5: the channel, the bindings and the session |
+| Check-set items written | **142** | group 1 of 5: the channel, the bindings and the session |
 | Items implemented by a suite built from the check set | **91** | one suite. Two independent suites per item is the bar, and no item has met it yet |
 | Peers that suite has run against | **2** | of two lineages: one generated, one ground-up. Widening to three lineages is next |
 | Core-profile categories to cover | **17** | as the architecture seat counts them. ⚠ The oracle's register flags **15**, and two of the 17 declare their checks only at run time. The discrepancy is raised upstream, not resolved here |

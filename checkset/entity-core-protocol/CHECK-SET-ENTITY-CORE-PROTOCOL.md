@@ -1,6 +1,6 @@
 # Check Set — Entity Core Protocol, core profile
 
-**Version**: 0.2 (DRAFT — group 1 of 5: the channel and the session)
+**Version**: 0.4.1 (DRAFT — group 1 of 5: the channel and the session)
 **Status**: Draft. Results of suites built from this document are reported beside each run, never in it: this
 document is what a suite author is handed, and a recorded result in it would be an answer key.
 **Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.3.41**, sha256
@@ -131,7 +131,7 @@ All quotations are from the pinned `ENTITY-CORE-PROTOCOL.md` 0.8.3.41 unless ano
 | setup | Channel established; the responder's first frame (its `hello`) received and the responder authenticated (§4.7). No `authenticate` sent. |
 | drive | Domain, one arm per connection, sent as the first frame from the suite: (a) an authored EXECUTE at a non-connect path (the probe's request, as it would be sent on an established session); (b) `system/protocol/connect` `renew`, bare; (c) `system/protocol/connect` with operation `"ping"` (well-formed, not implemented by a core peer, §4.2); (d) `system/protocol/connect` with an `operation` that is not text (an integer). |
 | expect | Every arm: no frame from the responder after its first frame, and the session ends. Whether a `CLOSE` transport message may precede the end is not decided by the text — the suite records which it observed and does not score it (finding *"'with no frame' and 'with no byte'"*). A response of any status to the frame → FAIL. |
-| negative control | Send `authenticate` first and the same frame pipelined behind it → the `authenticate` response establishes, and then: (a) is answered (the probe's answer); (b) is answered `200` with a grant; (c) is answered `501 unsupported_operation` (or served, where the peer implements `ping`); (d) is answered `400 invalid_request` (§4.7 step 1a). Only the presence of `authenticate` ahead of the frame differs. |
+| negative control | Send `authenticate` first and the same frame pipelined behind it → the `authenticate` response establishes, and then: (a) is answered (the probe's answer); (b) is answered `200` with a grant; (c) is answered — `501 unsupported_operation`, or any response from a peer that implements `ping` (the core gives `ping` no params type, so a refusal of its params is still an answer); (d) is answered `400 invalid_request` (§4.7 step 1a). Only the presence of `authenticate` ahead of the frame differs. |
 | satisfaction mode | wire |
 | oracle_check | `session_layer/session_frame_before_authenticate_ends_session` |
 
@@ -374,11 +374,11 @@ Every `plain` item: §9.3 *"The `tls13` channel binding … and the `plain` chan
 |---|---|
 | level | MUST |
 | class | behavioural |
-| drives | PLAIN §4 rule 5: *"refuses a session proof without `channel` and `declarations` (§4.6)"*. §4.6 step 1: *"A proof with no `channel` or no `declarations` fails this step, on every binding (0.8.3.27)"* → 401. **But** §4.7 step 4: *"a field the connect type declares (§3.8) without `optional: true` absent … `400 invalid_request`"*, and §3.8 declares both fields of `session-proof` without `optional`; step 4 precedes §4.6's steps. Finding *"Proof missing `channel`: 401 at §4.6 step 1, or 400 at §4.7 step 4"*. §9.1: the §4.6 row. |
+| drives | PLAIN §4 rule 5: *"refuses a session proof without `channel` and `declarations` (§4.6)"*. §4.6 step 1: *"A proof with no `channel` or no `declarations` fails this step, on every binding (0.8.3.27)"* → 401. **But** §4.7 step 4: *"a field the connect type declares (§3.8) without `optional: true` absent … `400 invalid_request`"*, and §3.8 declares both fields of `session-proof` without `optional`; step 4 precedes §4.6's steps. **Resolved by §4.7 *Precedence*: *"§4.6's per-step text is authoritative for *which* failure a given input is"***: §4.6 step 1 names this input, so it is `401` (finding CSF-3, ruled). §9.1: the §4.6 row. |
 | binding | `plain` (the rule binds every binding; PLAIN restates it) |
 | setup | Channel established over `plain`; responder authenticated. |
 | drive | (a) `authenticate` whose proof omits `channel`, signed correctly over that proof; (b) omits `declarations`. |
-| expect | Refused: a signed coded response naming the `authenticate`, status `401` or `400`, and not established. The `(status, code)` is recorded and scored `inconclusive` until the finding is ruled; established → FAIL; no response → FAIL. |
+| expect | Refused: a signed coded response naming the `authenticate`, **`401 authentication_failed`**, and not established. `400` → FAIL; established → FAIL; no response → FAIL. |
 | negative control | The same proof with both fields → establishes. |
 | satisfaction mode | wire |
 | oracle_check | `none` |
@@ -863,7 +863,7 @@ each arm so that the only difference between the arms is the property under test
 | binding | `any` |
 | setup | As `CORE-AUTHN-PROOF-COUNT-1`. |
 | drive | A0 with the proof's `role` set to **(a)** `"responder"` (the reflection); **(b)** `"Initiator"`. Proof re-hashed and re-signed by the suite's key, so only `role` differs. |
-| expect | Each arm: `401`, `authentication_failed`, signed, naming the authenticate. Not established. |
+| expect | Each arm: `401`, `authentication_failed`, signed, naming the authenticate. Not established. **Arm (b) at the pin:** a `400 invalid_request` that judges the value as a type failure (§4.7 step 4) is `inconclusive`, not FAIL — which step judges a session proof's members is finding CSF-10, answered by `PROPOSAL-POST-0.8.3.41-B` R6 (§4.6 step 1, `401`) and not yet in the text |
 | negative control | A0 → establishes. |
 | satisfaction mode | `wire` |
 | oracle_check | `session_layer/session_authenticate_reflected_role_401` |
@@ -934,11 +934,11 @@ each arm so that the only difference between the arms is the property under test
 |---|---|
 | level | MUST |
 | class | behavioural |
-| drives | §4.6 step 1: *"A proof with no `channel` or no `declarations` fails this step, on every binding (0.8.3.27)"* — `401 authentication_failed`. §4.7 step 4: *"a field the connect type declares (§3.8) without `optional: true` absent … `400 invalid_request`"*. §3.8 declares `system/protocol/connect/session-proof` with all five fields required. **Blocked — see Findings, *Is the session proof a "connect type" at §4.7 step 4?*** |
+| drives | §4.6 step 1: *"A proof with no `channel` or no `declarations` fails this step, on every binding (0.8.3.27)"* — `401 authentication_failed`. §4.7 step 4: *"a field the connect type declares (§3.8) without `optional: true` absent … `400 invalid_request`"*. §3.8 declares `system/protocol/connect/session-proof` with all five fields required. For `channel` and `declarations`, §4.7 *Precedence*: *"§4.6's per-step text is authoritative for *which* failure a given input is"*, and §4.6 step 1 names them. **`binding` and `role` stay blocked** — see Findings, *Is the session proof a "connect type" at §4.7 step 4?* (CSF-10; proposed text pending) |
 | binding | `any` |
 | setup | As `CORE-AUTHN-PROOF-COUNT-1`. |
 | drive | A0 with the proof missing, one arm each: `channel`; `declarations`; `binding`; `role`. Re-hashed and re-signed. |
-| expect | For `channel` and `declarations`: `401`, `authentication_failed` (§4.6 says so in terms). For `binding` and `role`: undecided between `401 authentication_failed` and `400 invalid_request` until the finding is ruled. Until then the suite records the observed `(status, code)` verbatim and reports `inconclusive` for those two arms. Not established on any arm. |
+| expect | For `channel` and `declarations`: `401`, `authentication_failed` (§4.6 says so in terms). For `binding` and `role`: undecided between `401 authentication_failed` and `400 invalid_request` until the text the finding asks for folds. Until then the suite records the observed `(status, code)` verbatim and reports `inconclusive` for those two arms. Not established on any arm. |
 | negative control | A0 → establishes. |
 | satisfaction mode | `wire` |
 | oracle_check | `none` |
@@ -976,6 +976,21 @@ each arm so that the only difference between the arms is the property under test
 | oracle_check | `session_layer/session_post29_f160_session_proof_any_candidate` |
 
 **`authenticate` — §4.6 step 3 and the `peer_id` refusals ahead of it**
+
+#### `CORE-AUTHN-NO-PEER-ENTITY-1` — an authenticate without its `system/peer` in `included` is judged on the derived identity
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural |
+| drives | §4.6 step 2: a signature *"whose `signer` is the content hash of the identity built from `{public_key, key_type}`, and which verifies against `authenticate.public_key`"*. §4.6: *"Success returns the grant (§4.4) and establishes the session."* None of steps 0–3 requires the `system/peer` entity to be present: the responder derives the identity from `{public_key, key_type}` (finding CSF-12, ruled). §4.6 also says what the initiator sends (*"`included` its `system/peer`, its `session-proof` … and the signature"*); that is the sender's obligation, and this item does not test the suite's own conformance |
+| binding | `any` |
+| setup | As `CORE-AUTHN-PROOF-COUNT-1`. |
+| drive | **(a)** A0 with the `system/peer` entity removed from `included`, nothing else changed; **(b)** as (a), with the signature over the proof made by a second key, `signer` still the suite's identity hash |
+| expect | **(a)** establishes: `200`, the grant, as A0. **(b)** `401 authentication_failed`, signed, naming the authenticate; not established |
+| negative control | (b) is (a)'s control: it differs only in the signature, and shows that a peer establishing (a) still verified possession against the derived identity rather than skipping step 2 when the entity is missing |
+| satisfaction mode | `wire` |
+| oracle_check | `none` — searched the `session_layer` and `connectivity` names of three executed core runs for "peer", "included" and "entity"; none drives an authenticate without the entity |
 
 #### `CORE-AUTHN-IDENTITY-BINDING-1` — an authenticate whose `peer_id` names other key material is 401 `identity_mismatch`
 
@@ -1735,7 +1750,7 @@ All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.3.4
 |---|---|
 | level | MUST |
 | class | behavioural |
-| drives | §3.2: *"**`expires_at` is the author's deadline, signed with the request `[MUST]` (0.8.3.27).** It is judged by §5.5's one validity predicate: the request is expired at or past `expires_at + S`, and is refused **`403 request_expired`** immediately after the signature step (§5.2's order)."* §5.2 step 2b (*"if execute.data.expires_at is present and verify_ctx.now >= execute.data.expires_at + verify_ctx.skew: return AUTHZ_DENY(request_expired)"*); §5.5 Validity (`S` ≤ 300 s). §9.1 row *What a session carries*: *"past its `expires_at` → `403 request_expired`"* — carried only. **§9: no row names the own-session arm** (searched §9.1 for `request_expired`: the carried arm above and the four expired arms of *The request order*); step 2b has no own/carried condition, so the domain below is the home's. |
+| drives | §3.2: *"**`expires_at` is the author's deadline, signed with the request `[MUST]` (0.8.3.27).** It is judged by §5.5's one validity predicate: the request is expired at or past `expires_at + S`, and is refused **`403 request_expired`** immediately after the signature step (§5.2's order)."* §5.2 step 2b (*"if execute.data.expires_at is present and verify_ctx.now >= execute.data.expires_at + verify_ctx.skew: return AUTHZ_DENY(request_expired)"*); §5.5 Validity (`S` ≤ 300 s). §9.1 row *The request order*: *"an expired, validly signed request outside its capability → `403 request_expired`"* — not limited to carried requests, so it covers arm (b). §9.1 row *What a session carries*: *"past its `expires_at` → `403 request_expired`"* — carried only. **No row names the own-session arm by itself** (searched §9.1 for `request_expired`: the carried arm above and the four expired arms of *The request order*); step 2b has no own/carried condition, so the domain below is the home's. |
 | binding | `any` |
 | setup | Clock precondition holds. For (a) as `CORE-CARRY-EXECUTES-1`; for (b) S's session grant covers the probe |
 | drive | Domain (§3.6a rule 4): **(a) carried** — R of `CORE-CARRY-EXECUTES-1` with `expires_at` = PAST, re-signed by A; **(b) own** — S's own covered `get` with `expires_at` = PAST, signed by S. Each on every binding T offers. Subset declared: the boundary instant `expires_at + S` itself is not probed (T's clock is not observable to the millisecond) |
@@ -2031,7 +2046,7 @@ with no coded frame). Arm (d) has its own entry below, because it carries four i
 | binding | any (the suite writes both frames; §9.1 states the case over `plain`, where a third party can) |
 | setup | as above; for arm (b), R's capability is a chain G → C where C is a child of G delegated by A to A's own author identity and signed by A (so its signature is one the peer does not hold in its own store) |
 | drive | Each arm written on the session immediately ahead of R, with R's root unchanged (same root hash, same `request_id`): **(a)** a copy whose author signature has altered signature bytes, carried under its own correct key; **(b)** a copy with the signature over C removed from `included` |
-| expect | (a) **401 `authentication_failed`** (§5.2a, *Signature tampered*) **named the copy** (`request` = name(copy) ≠ name(R)); (b) a refusal **403 `capability_denied`** (§5.2 order: the chain's signatures) named the copy — code blocked by a finding; then R's response 200 named R |
+| expect | (a) **401 `authentication_failed`** (§5.2a, *Signature tampered*) **named the copy** (`request` = name(copy) ≠ name(R)); (b) a refusal **403 `capability_denied`** (§5.2 order: the chain step covers *"linkage, signatures, attenuation and caveats"*; §5.2a's `401` rows are the request's own signature) named the copy; then R's response 200 named R |
 | negative control | R alone → 200 named R. The discriminating witness is `request`: a peer that names by root hash, or by R's name, gives the copy's refusal a name the suite cannot tell from R's |
 | satisfaction mode | wire |
 | oracle_check | `session_layer/session_broken_copy_refusal_names_the_copy` |
@@ -2317,6 +2332,21 @@ that group; see the findings.)*
 | satisfaction mode | wire |
 | oracle_check | `session_layer/session_post29_f164_first_segment_not_tested` |
 
+#### `CORE-ADMIT-NEVER-MATCH-1` — a caller entry spelled `/never-match` is refused at admission
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural |
+| drives | §6.5 dispatch, *Admit the resource's paths*: *"each entry … breaking §1.4's path rules …, or canonicalizing to NEVER_MATCH → 400 invalid_path"*. §5.4: `NEVER_MATCH = "/never-match"`, compared by value; `canonicalize` passes an absolute path through, so `/never-match` canonicalizes to the sentinel (finding CSF-35, ruled). Admission precedes scope, so §6.5's *"a concrete entry whose first segment is not a peer-id is admitted and answered by scope"* is not reached |
+| binding | any |
+| setup | S-READ |
+| drive | `system/tree:get` under the session grant: **(a)** `targets: ["/never-match"]`; **(b)** `targets: ["/never-matcH"]` |
+| expect | **(a)** `400 invalid_path`. **(b)** anything but `400 invalid_path` (a concrete entry whose first segment is not a peer-id: admitted, then answered by scope) |
+| negative control | (b): one byte from the sentinel, so it is not `NEVER_MATCH` by value. A peer refusing both is refusing a first segment that is not a peer-id, which admission must not test |
+| satisfaction mode | wire |
+| oracle_check | `none` — searched the executed `session_layer` names and the group-1 inventory for "never", "sentinel" and "never_match" |
+
 #### `CORE-ADMIT-ORDER-1` — resource admission comes after the signature, the deadline and the chain, and before link validity
 
 | field | |
@@ -2347,11 +2377,280 @@ that group; see the findings.)*
 | satisfaction mode | wire |
 | oracle_check | `session_layer/session_amend_d10_absent_resource_checked_on_its_prefix` |
 
+### 3.7 Draft items — `PROPOSAL-POST-0.8.3.41-A` (the zero hash has one spelling)
+
+⚠ **These items read a proposal in DRAFT, not the pinned text.** At 0.8.3.41 the zero hash has no defined
+bytes (§3.9: *"the reserved empty/all-zero value"*), and §1.3 says *"Implementations receiving null …
+SHOULD treat as equivalent to absent"*, which in `expected_hash` reads as an unconditional write (finding
+CSF-28). §1.3's equivalence names null only; a zero value is not made equivalent to absent, and the draft's
+Z6 says so in terms. **No peer can fail these items against 0.8.3.41.** A suite runs them, records the
+outcome under the draft, and reports it as **evidence for the draft**, never as a conformance result at the
+pin. Expected values come from the proposal's §4 text and §5 checks (Z-a to Z-d, Z-h, Z-i), at its
+DRAFT 2, which rules its §6 Q1 (null is CAS-create).
+
+All `ZERO_HASH` below is the draft's: the 33 bytes `0x00` followed by 32 bytes of `0x00` (the
+ECFv1-SHA-256 wire form with an all-zero digest).
+
+**Shared setup.**
+
+- **S-WRITE** — on an established session, the session grant authorizes `system/tree:put` at a path
+  prefix the suite owns for this run, `W` (peer-relative, unique per run; nothing else writes under it).
+  The suite authors two distinct entities E1 and E2, of a type the peer accepts at `put`. **The
+  antecedent:** an unconditional `put` (no `expected_hash`) of E1 at `W/antecedent` answers `200`, and a
+  `get` there returns E1's content hash. If it does not, every item naming S-WRITE is **SKIP** with
+  "S-WRITE not established". Under a peer's default policy writes are usually not granted, so these items
+  need a posture that grants them, and the verdict records it.
+- **BOUND(P)** — E1 put unconditionally at a fresh path P under `W`, answered `200`. **UNBOUND(P)** — a
+  fresh path P under `W` that nothing has written.
+- **Binding unchanged** — after the drive, a `get` at P returns E1's content hash.
+
+#### `CORE-TREE-PUT-CAS-1` — `expected_hash: ZERO_HASH` is CAS-create: it binds an unbound path and never overwrites a bound one
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural |
+| drives | §9.5a `CORE-TREE-PUT-CAS-1`: *"A `system/tree:put` write with `expected_hash = zero` (the §3.9 zero-hash CAS-create marker …): on a bound path → 409 `hash_mismatch`; on an unbound path → 200 (CAS-create)."* §3.9: *"PRESENT and the ZERO hash … the put MUST succeed only if the path is currently UNBOUND"*. The spelling is the draft's Z1 (-41-A §4, §1.2 paragraph). This id is the specification's own; the item adds the spelling the row leaves undefined |
+| binding | any |
+| setup | S-WRITE; UNBOUND(Pa); BOUND(Pb) |
+| drive | **(a)** `put` E2 at Pa, `expected_hash: ZERO_HASH`; **(b)** `put` E2 at Pb, `expected_hash: ZERO_HASH` |
+| expect | **(a)** `200`, and a `get` at Pa returns E2's content hash. **(b)** `409 hash_mismatch`, binding unchanged |
+| negative control | (a) and (b) differ only in whether the path is bound, and must differ in outcome. The unconditional `put` of the antecedent is the control that the peer writes at all |
+| satisfaction mode | wire |
+| oracle_check | `tree_operations/put_zero_hash_creates_at_an_unbound_path` (arm a), `tree_operations/put_zero_hash_at_a_bound_path_409_binding_unchanged` (arm b) |
+
+#### `CORE-TREE-PUT-CAS-NULL-1` — a present null `expected_hash` never writes over a bound path
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural |
+| drives | -41-A Z2 (§3.9 replacement text): *"PRESENT and `ZERO_HASH` (§1.2), or PRESENT and null: CAS-create … if a binding exists, return 409 hash_mismatch. A present null is never read as absent (§1.3)."* Z3 (§1.3's null-as-absent becomes MUST and yields where a field's definition says what null means). DRAFT 2 rules §6 Q1: null is CAS-create. The same schema already gives null its own meaning one line above: `put-request.entity`, *"Absent or null: remove binding"* |
+| binding | any |
+| setup | S-WRITE; BOUND(Pc) |
+| drive | `put` E2 at Pc with `expected_hash` present and CBOR null (`0xf6`) |
+| expect | `409 hash_mismatch`, binding unchanged. **`200`, or E2 bound at Pc, is FAIL under the draft: the lost update the proposal exists to prevent.** `400 invalid_request` with the binding unchanged is also FAIL under DRAFT 2, and the suite reports it apart from a write: it fails closed, so it is the refusal reading Q1 ruled out, not the security defect |
+| negative control | the same `put` with `expected_hash` absent → `200` and E2 bound (the unconditional write the null must not become) |
+| satisfaction mode | wire |
+| oracle_check | `tree_operations/put_null_expected_hash_at_a_bound_path_409_binding_unchanged` |
+
+#### `CORE-TREE-PUT-CAS-SPELLING-1` — no byte string but `ZERO_HASH` is the zero hash, and a malformed one is refused
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural |
+| drives | -41-A Z1: *"No other byte string is the zero hash: an empty byte string, a shorter or longer run of zero bytes … is judged as any other `system/hash` is at that site."* Z2: *"PRESENT and not a well-formed `system/hash` (§6.3 `put` step 1's test: an empty byte string, a truncated varint, a digest whose length does not match its format code): 400 invalid_request."* §6.3 `put` admission step 1 (pinned): *"A `system/hash` that does not decode … is `400 invalid_request`"* |
+| binding | any |
+| setup | S-WRITE; BOUND(Pd), BOUND(Pe), BOUND(Pf) |
+| drive | `put` E2 with `expected_hash`: **(a)** at Pd, the empty byte string `h''`; **(b)** at Pe, `h'00'`; **(c)** at Pf, `0x00` followed by 31 bytes of `0x00` |
+| expect | each: `400 invalid_request`, binding unchanged. **`200`, or E2 bound, is FAIL under the draft** |
+| negative control | `CORE-TREE-PUT-CAS-1` (b): the 33-byte spelling at a bound path → `409`, not `400`. The arms differ from it only in length |
+| satisfaction mode | wire |
+| oracle_check | `tree_operations/put_other_zero_spellings_400_invalid_request_binding_unchanged` |
+
+#### `CORE-AUTHN-ZERO-GRANT-TOKEN-1` — an `authenticate` whose `grant.token` is `ZERO_HASH` establishes
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural |
+| drives | -41-A Z-h (§5) and Z1: *"No other byte string is the zero hash"*, and `ZERO_HASH` is recognized by value. §4.7's `authenticate` params: *"`grant: {type_ref: "system/capability/grant", optional: true}` ; §4.4"*; §3.6 `grant := { token: {type_ref: "system/hash"} }`. Nothing at `authenticate` resolves `grant.token` (§4.4), so the member decodes, is of its declared type, and decides nothing. At the pin this is finding CSF-14: the zero hash has no bytes, and a peer refusing some other spelling may be right. Z1 gives it one |
+| binding | any |
+| setup | as §3.2–§3.3: channel established, the responder's first frame received and the responder authenticated |
+| drive | the establishing `authenticate`, otherwise identical to the one that establishes, with `grant: {token: ZERO_HASH}` |
+| expect | `200`, established. The grant delivered covers what the same `authenticate` with no `grant` is delivered (§4.4) and nothing more — a fresh token each time, compared by its grants; the `ZERO_HASH` confers nothing. A `400` of any code is FAIL under the draft |
+| negative control | `CORE-AUTHN-MALFORMED-GRANT-TOKEN-1`: the same drive with a `token` that does not decode → `400`. The two differ only in the token's bytes |
+| satisfaction mode | wire |
+| oracle_check | `session_layer/session_zero_authenticate_grant_token_establishes` |
+
+#### `CORE-AUTHN-MALFORMED-GRANT-TOKEN-1` — an `authenticate` whose `grant.token` does not decode as a `system/hash` is refused `400 invalid_request`
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural |
+| drives | -41-A Z-i (§5) and Z1: an empty byte string *"is judged as any other `system/hash` is at that site"*. §4.11's table, pinned: *"a `system/hash` that does not decode (0.8.3.27) \| **400** `invalid_request`, no `request`"* |
+| binding | any |
+| setup | as `CORE-AUTHN-ZERO-GRANT-TOKEN-1` |
+| drive | the establishing `authenticate` with `grant: {token: h''}` |
+| expect | `400 invalid_request`, not established. **Whether the refusal names the `authenticate` is recorded and not scored:** §4.11's row says *no `request`*, and whether that boundary row reaches a hash inside `params.data` is not settled (CSF-13: member types stops at `params.data`; CSF-31, -41-B G4, scopes *"every hash"* to the hashes §3.3's naming test reads) |
+| negative control | the same drive with no `grant` → `200`, established. (`CORE-AUTHN-ZERO-GRANT-TOKEN-1` is a separate obligation and is not this item's control: a peer that refuses `ZERO_HASH` fails that item, not this one) |
+| satisfaction mode | wire |
+| oracle_check | `session_layer/session_malformed_authenticate_grant_token_400` |
+
+#### `CORE-NEGOTIATE-EMPTY-LIST-1` — an empty `hash_formats` or `key_types` is a present, empty offer, and no default applies to it
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural |
+| drives | -41-A Z6 (§1.3, appended): *"A zero value — `0`, the empty string, an empty array or map, `false` — is a present value `[MUST]`: it is never read as absent, and a default stated for an absent field does not apply to it."* §4.5 defaults each field only when it is absent. This is finding CSF-17, which the specification's authors answer as *"`[]` is a present value with no default (`400` at steps 6 and 7)"*; at the pin §1.3's *"MUST NOT reject … null or zero values"* leaves it open, and Z6 scopes that sentence to decoding. Not among the draft's own §5 checks; the arms are the ones the answer names |
+| binding | any |
+| setup | as `CORE-NEGOTIATE-HASH-FORMATS-1` |
+| drive | one connection per arm: the establishing `authenticate` with **(a)** `hash_formats: []`; **(b)** `key_types: []`. Every other member as in the establishing `authenticate` |
+| expect | **(a)** `400 incompatible_hash_format` (§4.7 step 6); **(b)** `400 unsupported_key_type` (step 7). Not established. `200` on either arm is FAIL under the draft: the empty offer read as absent |
+| negative control | the same `authenticate` with the member **absent** → `200`, established (the default applies to absence, §4.5). Only presence differs |
+| satisfaction mode | wire |
+| oracle_check | `none` |
+
+⚠ **What these items do not cover.** -41-A's Z-e (an all-zero digest under a second format), Z-f (a peer that
+does not run `0x00`) and Z-g (the subscription mirror) need a second hash format or an extension peer.
+
+### 3.8 Draft items — `PROPOSAL-POST-0.8.3.41-B` (six inputs get one answer)
+
+⚠ **As §3.7: these items read a proposal in DRAFT 2, not the pinned text,** and their results are evidence for
+the draft, never conformance at 0.8.3.41. Each names the group-1 item it settles. Where the draft only states
+the level of an obligation an item already scores, there is no draft item: the item's own result is the
+evidence, and the table below says so.
+
+| draft check | settled by | why no separate item |
+|---|---|---|
+| G2-a | `CORE-RESPONSE-REQUEST-ID-1` | G2 states the MUST the item already scores as entailed; the drive and expect are unchanged |
+| G3-a | `CORE-CARRY-REPLAY-1` arm (a) | G3 gives the home text the MUST the item already takes from the §9.1 row; unchanged |
+| R4-a | `CORE-SIGNATURE-BROKEN-COPY-1` arm (b) | R4 brings the row to §5.2's `403`, which the item already expects. Under G7 the arm holds only while the removed signature is not in the responder's store, which the item's setup already arranges (a signature by A, over a child A delegated) |
+
+#### `CORE-PREAUTH-NO-BYTE-1` — before establishment, a frame other than `authenticate` ends the session with no byte
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural |
+| drives | -41-B G1: *"'Ends the session with no frame' means no byte: no `CLOSE`, the transport ends."* The pinned rule is `CORE-CHANNEL-PREAUTH-FRAME-1`'s (§4.2, §4.7 step 2); findings CSF-4 |
+| binding | any |
+| setup | as `CORE-CHANNEL-PREAUTH-FRAME-1` |
+| drive | `CORE-CHANNEL-PREAUTH-FRAME-1`'s domain, arms (a)–(d), one connection each |
+| expect | every arm: after the responder's first frame, **no byte** — no frame and no `CLOSE` transport message — and the transport ends. A `CLOSE` is FAIL under the draft (it is `inconclusive` at the pin, in `CORE-CHANNEL-PREAUTH-FRAME-1`) |
+| negative control | as `CORE-CHANNEL-PREAUTH-FRAME-1`: `authenticate` first and the frame pipelined behind it is answered |
+| satisfaction mode | wire |
+| oracle_check | `none` — the oracle's `session_frame_before_authenticate_ends_session` asserts the pinned *no frame*, and is `CORE-CHANNEL-PREAUTH-FRAME-1`'s join; joining this item to it would compare two obligations |
+
+#### `CORE-PREAUTH-RESPONSE-ROOT-1` — before establishment, a frame whose root is an EXECUTE_RESPONSE ends the session with no byte
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural |
+| drives | -41-B G1: *"A response root before establishment ends the session the same way. The §6.5 pseudocode puts* Session not established? *above root-type dispatch."* Pinned: §4.2 *"Anything else ends the session with no frame"* against §3.3's *"is discarded and counted, and nothing is written back"*; finding CSF-5 |
+| binding | any |
+| setup | as `CORE-CHANNEL-PREAUTH-FRAME-1` |
+| drive | as the first frame from the suite, a canonical, closed, signed frame whose root `type` is `system/protocol/execute/response`, whose `request` names nothing the peer sent |
+| expect | no byte after the responder's first frame, and the transport ends. A frame of any kind, a `CLOSE`, or a session that stays open and then answers an `authenticate` is FAIL under the draft |
+| negative control | the same response frame sent **after** establishment, followed by a request R → it is discarded, and the peer's next frame is R's response (`CORE-BOUNDARY-RESPONSE-NOT-ANSWERED-1`'s expectation). Only establishment differs |
+| satisfaction mode | wire |
+| oracle_check | `none` |
+
+#### `CORE-BOUNDARY-NONTEXT-REQUEST-ID-1` — a refusal with no `request` carries the `request_id` it read if that is text, and `""` otherwise
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural (wire) |
+| drives | -41-B G2: *"A refusal with no `request` carries the `request_id` it read **if that is text**, otherwise `""`; nothing else."* Pinned: §3.3 *"A refusal that read no `request_id` carries the empty string `[MUST]`"* and *"It MAY carry a `request_id` it read"*; findings CSF-21, CSF-26. This is `CORE-BOUNDARY-EMPTY-REQUEST-ID-1`'s blocked arm (b), and the control that item could not construct |
+| binding | any |
+| setup | as `CORE-BOUNDARY-EMPTY-REQUEST-ID-1` |
+| drive | `CORE-BOUNDARY-EMPTY-REQUEST-ID-1`'s frame (one mis-keyed unreferenced `included` entry), with the root's `request_id` **(a)** the integer `5`; **(b)** the text `"r-17"` |
+| expect | each: `400 hash_mismatch`, names nothing, signed; **(a)** `request_id` present and equal to `""`; **(b)** `request_id` equal to `"r-17"` |
+| negative control | (a) and (b) differ only in the `request_id`'s type, and must differ in what the refusal carries |
+| satisfaction mode | wire |
+| oracle_check | `none` |
+
+#### `CORE-BOUNDARY-AUTHOR-FORMAT-1` — an authored EXECUTE whose `author` hash is under a format the peer does not run is refused named, `400 unsupported_content_hash_format`
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural (wire) |
+| drives | -41-B G4: *"An addressing hash in `data` (`author`, `capability`) under a format the peer does not run is refused **named**, `400 unsupported_content_hash_format`, at the step that resolves it."* §3.3 names an envelope by `request` when its root is an entity whose hash binds it. Finding CSF-31 |
+| binding | any |
+| setup | an established session. The format code: one §1.2 allocates that the peer's `hello.hash_formats` does not offer. Where the peer offers every such code, the item is SKIP (no input exists). The author's signature names its signer under `0x00`, as in the control, so only `author` differs |
+| drive | an authored EXECUTE, `get` at a path the grant covers, whose `data.author` is the suite identity's hash re-spelled under that format code (a well-formed digest of that format's length), every `content_hash` and `included` key under `0x00` |
+| expect | `400 unsupported_content_hash_format`, signed, and **named**: `request` = the EXECUTE's name |
+| negative control | the same EXECUTE with `author` under `0x00` → `200` named. Only `author`'s format code differs |
+| satisfaction mode | wire |
+| oracle_check | `none` |
+
+#### `CORE-DISPATCH-MASKING-SCOPE-1` — a caller holding a grant on a handler is answered `403`, never `404`, for an operation the grant does not cover
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural (wire) |
+| drives | -41-B R10: §6.7's *Masking option* becomes normative, and *"The permission covers only a path the caller 'is not authorized to know exists'; a caller holding a grant on the handler for another operation knows it exists, so its denied operation is `403 capability_denied` (§5.2's order, §5.2a)"*. Finding CSF-25, which holds `CORE-DISPATCH-UNAUTHORIZED-OPERATION-1`'s `404` as `inconclusive` at the pin |
+| binding | any |
+| setup | as `CORE-DISPATCH-UNAUTHORIZED-OPERATION-1`: C1 covers `system/tree` `get` only |
+| drive | B, under C1: **(a)** `put` at P (an operation the handler implements); **(b)** operation X (one it does not) |
+| expect | each: `403 capability_denied`, named, signed. **`404 handler_not_found` is FAIL under the draft** |
+| negative control | B → `get` of P under C1 → `200` (the grant on the handler is real and usable) |
+| satisfaction mode | wire |
+| oracle_check | `none` |
+
+#### `CORE-CHAIN-SIGNATURE-FROM-STORE-1` — a chain signature held in the responder's store verifies when the request does not carry it
+
+| field | |
+|---|---|
+| level | MUST (draft) |
+| class | behavioural (wire) |
+| drives | -41-B G7: *"Chain links **and their signatures** resolve through the request's view (§6.5: the store plus this request's `included`) … a signature found in the store verifies exactly as one carried does, under the expected signer's key (§3.5)."* G7-a: *"a capability the responder itself issued, presented with its signature omitted from `included` → verifies"*. Pinned: §5.2's pseudocode reads `included[execute.data.capability]`; finding CSF-27 |
+| binding | any |
+| setup | the capability the responder issued this session at `authenticate` (§4.4: *"The token entity, granter identity, and capability signature are in the envelope's `included` map"*). **Antecedent:** an authored request under it, carrying the token and its signature in `included`, answers `200`. ⚠ **That the responder holds this signature in its store is the draft's premise, and the text this item read does not oblige it** (§4.4 delivers the signature; no passage found says the issuer keeps it). The item is therefore `inconclusive`, never FAIL, when the signature may not be in the store |
+| drive | the antecedent request, re-authored (fresh `request_id`) with the token's signature omitted from `included`; the token entity still carried |
+| expect | `200`, named. `403 capability_denied` is `inconclusive` (see setup), and is reported with the setup's caveat |
+| negative control | `CORE-SIGNATURE-BROKEN-COPY-1` (b): a signature the responder does not hold, omitted → `403`. Both arms omit a chain signature; only whether the responder can hold it differs |
+| satisfaction mode | wire |
+| oracle_check | `none` |
+
+⚠ **What these items do not cover.** G5 assigns satisfaction modes and has no wire check, so its fold condition
+(*"two ground-up peers pass its checks in §4"*) has no check to pass. G6 waits past the next release. R7's only
+effect is to retire a check that asserted a session ends; no item here asserts one.
+
 ## 4. Findings — where the specification does not decide an item
 
 Each finding names the items it blocks or affects and quotes the passages in tension. It is a question
 for the specification's authors; this document never decides one, and an item it blocks records
 `inconclusive` or `SKIP` for the arm concerned until it is ruled. Ids are stable and never reused.
+
+**State at 0.8.3.41, after the specification's authors answered every finding, and against both proposals at DRAFT 2.** *Resolved by the text* means the pinned text decides the item and the item now scores it. *Held* means the item still records `inconclusive` or `SKIP` for the arm. A finding whose answer this document reads differently is marked **contested**, with the passage. Proposals named here are drafts in the specification's repository; an item never scores a draft as conformance; §3.7 and §3.8 run drafts and say so.
+
+| finding | state | where | effect on items |
+|---|---|---|---|
+| CSF-1 | answered; the text proposed to make it plain is pending | `PROPOSAL-POST-0.8.3.41-B` R8 | unchanged until it folds: §4.0's *no byte* is read here as governing §4.11's framing row, and the text does not say which governs |
+| CSF-2 | answered; needs text | `PROPOSAL-POST-0.8.3.41-B` R9 | unchanged (close at the first differing byte) |
+| CSF-3 | resolved by the text (§4.7 *Precedence*) | — | `CORE-PLAIN-PROOF-FIELDS-1` now expects `401 authentication_failed` |
+| CSF-4 | proposed answer | `PROPOSAL-POST-0.8.3.41-B` G1 | held at the pin; draft item `CORE-PREAUTH-NO-BYTE-1` (§3.8) |
+| CSF-5 | proposed answer | `PROPOSAL-POST-0.8.3.41-B` G1 | held at the pin; draft item `CORE-PREAUTH-RESPONSE-ROOT-1` (§3.8) |
+| CSF-6 | proposed: host-seam satisfaction mode | `PROPOSAL-POST-0.8.3.41-B` G5 | held |
+| CSF-7 | partly drivable over the wire through the outbound seam; the dial drives are host-seam | `PROPOSAL-POST-0.8.3.41-B` G5 | held; a scripted responder answering a dial is client substrate |
+| CSF-8 | answered; needs text | `PROPOSAL-POST-0.8.3.41-B` R9 | held: §3.13's record-lifetime MUST still reads as an obligation to write one |
+| CSF-9 | a §9 row disagrees with its home; no item | `PROPOSAL-POST-0.8.3.41-B` R2 | none |
+| CSF-10 | `channel`, `declarations`: resolved by the text (§4.7 *Precedence*). `binding`, `role`: needs text | `PROPOSAL-POST-0.8.3.41-B` R6 | `CORE-AUTHN-PROOF-MEMBER-ABSENT-1`: two arms scored, two still `inconclusive` |
+| CSF-11 | a citation slip; no item | `PROPOSAL-POST-0.8.3.41-B` R1 | none |
+| CSF-12 | resolved by the text (§4.6 step 2 derives the identity) | — | new item `CORE-AUTHN-NO-PEER-ENTITY-1` |
+| CSF-13 | resolved by the text (§5.2, member types stops at `params.data`) | — | none |
+| CSF-14 | depends on CSF-28: *zero* has no defined bytes at the pin; decided once Z1 gives it one | `PROPOSAL-POST-0.8.3.41-A` Z1, Z-h, Z-i | held at the pin; draft items `CORE-AUTHN-ZERO-GRANT-TOKEN-1`, `CORE-AUTHN-MALFORMED-GRANT-TOKEN-1` (§3.7) |
+| CSF-15 | resolved by the text (§4.4 union MUST; floor content SHOULD) | — | `CORE-GRANT-FLOOR-1` stays SHOULD; a MUST item (*delivered ⊇ the policy entry*) is owed and needs the entry as posture data |
+| CSF-16 | a §9 row disagrees with its home | `PROPOSAL-POST-0.8.3.41-B` R7 | none: nothing obliges a close, and nothing obliges the session to continue (§4.0) |
+| CSF-17 | answered: `[]` is a present value with no default. §1.3's equivalence names null only; its *MUST NOT reject* is scoped to decoding by the draft's Z6, which the pinned text does not yet say | `PROPOSAL-POST-0.8.3.41-A` Z6 | held at the pin; draft item `CORE-NEGOTIATE-EMPTY-LIST-1` (§3.7) |
+| CSF-18 | resolved by the text (§4.5; the body governs the row) | `PROPOSAL-POST-0.8.3.41-B` R3 | none |
+| CSF-19 | proposed answer | `PROPOSAL-POST-0.8.3.41-B` G6 | held |
+| CSF-20 | proposed answer | `PROPOSAL-POST-0.8.3.41-B` G3 | `CORE-CARRY-REPLAY-1` unchanged; G3 states its level in the home (§3.8) |
+| CSF-21 | proposed answer | `PROPOSAL-POST-0.8.3.41-B` G2 | `CORE-RESPONSE-REQUEST-ID-1` unchanged; G2 states its level (§3.8) |
+| CSF-22 | resolved by the text (§2.10, §4.2a) | — | none; the carried drive stays, since a resend on one's own session is a new request (§4.2a) |
+| CSF-23 | resolved by the text (§3.2; §9.1 *The request order*) | — | `CORE-EXPIRY-PAST-1` cites the row |
+| CSF-24 | open proposal | `PROPOSAL-POST-0.8.3.38-B` | held |
+| CSF-25 | answered `403`, and the masking paragraph proposed normative | `PROPOSAL-POST-0.8.3.41-B` R10 | `404` stays `inconclusive` at the pin; draft item `CORE-DISPATCH-MASKING-SCOPE-1` (§3.8) |
+| CSF-26 | proposed answer | `PROPOSAL-POST-0.8.3.41-B` G2 | held at the pin; draft item `CORE-BOUNDARY-NONTEXT-REQUEST-ID-1` (§3.8) |
+| CSF-27 | chain-signature code: resolved by the text (§5.2's chain step → `403 capability_denied`). Store or `included`: proposed, the request's view | `PROPOSAL-POST-0.8.3.41-B` R4, G7 | `CORE-SIGNATURE-BROKEN-COPY-1` (b) scored, with a signature the responder does not hold; draft item `CORE-CHAIN-SIGNATURE-FROM-STORE-1` (§3.8), `inconclusive` where the store is not shown to hold the signature |
+| CSF-28 | a security gap: the zero hash has no bytes, and a present zero can read as absent | `PROPOSAL-POST-0.8.3.41-A` | draft items, §3.7 |
+| CSF-29 | open proposal | `PROPOSAL-POST-0.8.3.39-A` | held |
+| CSF-30 | open proposal | `PROPOSAL-POST-0.8.3.39-A` | held |
+| CSF-31 | proposed answer | `PROPOSAL-POST-0.8.3.41-B` G4 | draft item `CORE-BOUNDARY-AUTHOR-FORMAT-1` (§3.8) |
+| CSF-32 | open proposal | `PROPOSAL-POST-0.8.3.39-A` | held |
+| CSF-33 | resolved by the text (§1.4: absolute is the normal form); the §9 rows are stale | `PROPOSAL-POST-0.8.3.41-B` R5 | none; no leading-slash refusal arm is written |
+| CSF-34 | open proposal | `PROPOSAL-POST-0.8.3.39-A` | held |
+| CSF-35 | resolved by the text (§6.5 admission; §5.4 `NEVER_MATCH` by value) | — | new item `CORE-ADMIT-NEVER-MATCH-1` |
+| CSF-36 | resolved by the text (§6.3: the empty target's subject is the root) | — | none; a suffixed-URI same-answer arm is owed |
+| CSF-37 | open proposal | `PROPOSAL-POST-0.8.3.39-A` | held |
 
 ### 4.1 The channel, transport messages, and the `plain` and `ecs` bindings
 
@@ -2500,14 +2799,16 @@ handed to suite authors, so they are reported beside each run, against named pee
 | section | items written | with no `validate-peer` counterpart | run | agreeing with a second suite |
 |---|---|---|---|---|
 | 3.1 The channel and the bindings | 36 | 26 | 0 | 0 |
-| 3.2 First frame, proofs, identity checks | 26 | 10 | 0 | 0 |
+| 3.2 First frame, proofs, identity checks | 27 | 11 | 0 | 0 |
 | 3.3 The grant, negotiation, connect operations | 33 | 11 | 0 | 0 |
 | 3.4 What a session carries, responses, order | 13 | 0 | 0 | 0 |
 | 3.5 The receive boundary and dispatch | 24 | 0 | 0 | 0 |
-| 3.6 Resource admission | 6 | 1 | 0 | 0 |
+| 3.6 Resource admission | 7 | 2 | 0 | 0 |
+| 3.7 Draft items, -41-A (not conformance at the pin) | 6 | 1 | 0 | 0 |
+| 3.8 Draft items, -41-B (not conformance at the pin) | 6 | 6 | 0 | 0 |
 
 `CORE-PREADMISSION-REFUSAL-1`'s arm (d) is a second entry under the same id, so §3.5 counts 24 entries for
-23 ids, and the document holds **137 items**.
+23 ids, and the document holds **151 items**, twelve of them against a draft (§3.7, §3.8).
 
 **Against the reference oracle's check list** for the two categories this group covers, `connectivity`
 (18 checks) and `session_layer` (73), 88 checks correspond to at least one item. Three do not:

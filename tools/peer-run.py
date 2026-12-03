@@ -27,7 +27,9 @@ What is RECORDED, because a verdict names a peer's identity and not just its nam
 notation (RFC 8949 §8), the corpus format; the one JSON file written is the seed policy a peer reads.
 
 ⛔ A dirty source tree is refused unless --allow-dirty, and then the dirty paths are recorded in the
-identity: a peer built from uncommitted edits is not a pinned identity, and the record says so.
+identity: a peer built from uncommitted edits is not a pinned identity, and the record says so. A
+ground-up peer is built from `git archive HEAD`, so its checkout's uncommitted paths never reach the
+artifact: `tree_clean` stays true, and the paths are recorded as `checkout_paths_excluded`.
 
 Host python3, stdlib only. Read-only on every sibling tree. Exit: 0 ok · 1 failed · 2 could not look.
 """
@@ -146,7 +148,9 @@ def build(name: str, allow_dirty: bool):
     # A keystone host is built from the LIVE tree (its build reads untracked artifacts), so there dirt is identity.
     if p["kind"] == "ground-up" and dirty:
         print(f"   {p['repo']}: {len(dirty)} uncommitted path(s) in the checkout, EXCLUDED by git archive")
-        dirty = []
+        excluded, dirty = dirty, []
+    else:
+        excluded = []
     if dirty and not allow_dirty:
         die(f"{p['repo']} has {len(dirty)} uncommitted path(s) — a peer built from them is not a pinned identity.\n"
             f"  first: {dirty[:5]}\n  Re-run with --allow-dirty to build anyway; the dirty paths are then recorded.")
@@ -156,6 +160,8 @@ def build(name: str, allow_dirty: bool):
              "tree_clean": not dirty, "built_at": int(time.time())}
     if dirty:
         ident["dirty_paths"] = dirty
+    if excluded:  # the artifact is HEAD, so tree_clean holds; the checkout's state is still recorded, never hidden
+        ident["checkout_paths_excluded"] = excluded
     if p["kind"] == "keystone":
         (d / "build").mkdir(exist_ok=True)
         bin_ = d / "bin"

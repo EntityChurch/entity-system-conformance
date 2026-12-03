@@ -8,10 +8,10 @@ import traceback
 from . import cbor, diag, paths
 from .context import Ctx
 from . import items as I
-from .items import s31, s32, s33, s34  # noqa: F401  (registration)
+from .items import s31, s32, s33, s34, s35, s37, s38  # noqa: F401  (registration)
 
 SUITE_NAME = "py-entity-core-protocol"
-SUITE_VERSION = "0.1.0"
+SUITE_VERSION = "0.2.0"
 FLAGS_WITH_VALUE = {"addr", "channel", "profile", "posture", "out", "items", "section", "peer"}
 FLAGS_BOOL = {"list-items", "h", "help"}
 

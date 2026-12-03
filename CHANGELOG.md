@@ -25,9 +25,9 @@ requirement id changed meaning in this cycle.
 
 ### Added
 
-- **The core check set** — `checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md`, version 0.2
-  DRAFT: 137 conformance items over the core profile's first group (the channel, the bindings and the
-  session), each with its expected outcome, a negative control, and the section of the specification it
+- **The core check set** — `checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md`, version 0.4.1
+  DRAFT: 151 conformance items over the core profile's first group (the channel, the bindings and the
+  session), twelve of them against two proposals in draft and labelled as such, each with its expected outcome, a negative control, and the section of the specification it
   is read from. It is the definition a suite implements and the authority over every suite built from it.
   Item ids take the specification's `CORE-*` form. It reads `ENTITY-CORE-PROTOCOL` 0.8.3.41, pinned by
   digest; a findings section lists where the specification does not decide an item.

@@ -1,7 +1,7 @@
 {
   "header": [
     "FINDINGS of suite py-entity-core-protocol (recipe docs/RECIPE-SUITE.md §7), round 1, stage A + §3.4.",
-    "Check set CHECK-SET-ENTITY-CORE-PROTOCOL.md 0.1, reading ENTITY-CORE-PROTOCOL.md 0.8.3.40.",
+    "Check set CHECK-SET-ENTITY-CORE-PROTOCOL.md 0.1, reading ENTITY-CORE-PROTOCOL.md 0.8.3.40 (round 1); round 2 (F-35-*, F-37-*, F-38-*) reads check set 0.4 and 0.8.3.41.",
     "Each entry: the item, the text that is unclear (check set and specification), the readings, and what the suite does meanwhile.",
     "Observations cited as evidence are the suite's own runs; they are evidence about an item, not a verdict on a peer."
   ],
@@ -193,6 +193,165 @@
         "The .diag source is not strict diagnostic notation; a strict parser cannot read it. It is declared non-normative (Appendix E.2); the .cbor is the artifact."
       ],
       "suite_does": "Loads the .cbor; its test records that a strict parse of the .diag fails. envelope-name-vectors.diag is strict and is checked against its .cbor."
+    },
+    {
+      "id": "F-35-1",
+      "items": [
+        "CORE-BOUNDARY-EMPTY-REQUEST-ID-1"
+      ],
+      "check_set": [
+        "negative control: \"... Arm (b) is blocked by a finding\"",
+        "drive (b): \"the root's request_id is an integer\"; expect: \"both arms: ... request_id present and equal to \\\"\\\"\""
+      ],
+      "spec": [
+        "§3.3: \"A refusal that read no request_id carries the empty string [MUST]\" and \"It MAY carry a request_id it read\""
+      ],
+      "readings": [
+        "Arm (b) is scored as the expect row says (both arms \"\").",
+        "Arm (b) is recorded and not scored, because the item says it is blocked (an integer may or may not be a request_id 'read')."
+      ],
+      "suite_does": "Scores arm (a) only; records arm (b)'s observation under observed.b_integer_request_id as 'recorded, not scored'. The item should say how a blocked arm is scored. CORE-BOUNDARY-NONTEXT-REQUEST-ID-1 (draft -41-B G2) is the arm's draft resolution."
+    },
+    {
+      "id": "F-35-2",
+      "items": [
+        "CORE-SIGNATURE-BROKEN-COPY-1"
+      ],
+      "check_set": [
+        "setup: \"for arm (b), R's capability is a chain G -> C where C is a child of G delegated by A to A's own author identity and signed by A\""
+      ],
+      "spec": [],
+      "readings": [
+        "Arm (a) runs on the honest R under G.",
+        "Both arms run on one R, the chain R (R's root must be unchanged between the copy and R, so one R per arm)."
+      ],
+      "suite_does": "Uses the chain R for both arms (the negative control R alone is then the chain R, which also establishes that the chain is honoured). C is narrowed from G's grant entry covering every operation: handlers system/tree, operations get, resources as G's."
+    },
+    {
+      "id": "F-37-1",
+      "items": [
+        "CORE-TREE-PUT-CAS-SPELLING-1"
+      ],
+      "check_set": [
+        "drives: \"§6.3 put admission step 1 (pinned): 'A system/hash that does not decode ... is 400 invalid_request'\"",
+        "expect: \"each: 400 invalid_request, binding unchanged\""
+      ],
+      "spec": [
+        "§6.3 put admission step 1 is the admission of put-request.entity (the submitted entity's content_hash), not of expected_hash",
+        "§5.2: member types \"stops at params.data, whose type is the operation's input_type and is the handler's to judge (400 invalid_params)\"; expected_hash is a member of params.data"
+      ],
+      "readings": [
+        "400 invalid_request, as the draft's Z2 states (the item).",
+        "400 invalid_params, the code the pinned text gives a mistyped member of params.data; the pinned §6.3 passage the item cites does not reach expected_hash."
+      ],
+      "suite_does": "Implements the item (400 invalid_request) and records the code observed; a peer answering 400 invalid_params with the binding unchanged is FAIL under the draft and the observation says so. The item should cite the draft's text only, or say why invalid_params is not the answer."
+    },
+    {
+      "id": "F-37-2",
+      "items": [
+        "CORE-AUTHN-ZERO-GRANT-TOKEN-1",
+        "CORE-AUTHN-MALFORMED-GRANT-TOKEN-1"
+      ],
+      "check_set": [
+        "ZERO negative control: \"CORE-AUTHN-MALFORMED-GRANT-TOKEN-1: the same drive with a token that does not decode -> 400\"",
+        "MALFORMED negative control: \"CORE-AUTHN-ZERO-GRANT-TOKEN-1 (the 33-byte spelling -> 200), and the same drive with no grant -> 200\""
+      ],
+      "spec": [],
+      "readings": [
+        "Both controls of MALFORMED must hold: a peer that refuses ZERO_HASH makes MALFORMED inconclusive although its own drive came out as required and the no-grant arm differed.",
+        "The no-grant arm alone is the control (only presence differs), and the ZERO_HASH arm is ZERO-GRANT-TOKEN-1's own result, already scored there."
+      ],
+      "suite_does": "Requires both (the item says 'and'), so MALFORMED is inconclusive wherever ZERO-GRANT-TOKEN-1 fails, and the result counts one peer behaviour twice. The item should say whether the no-grant arm suffices."
+    },
+    {
+      "id": "F-37-3",
+      "items": [
+        "CORE-AUTHN-ZERO-GRANT-TOKEN-1"
+      ],
+      "check_set": [
+        "expect: \"The grant delivered is the one the same authenticate with no grant is delivered (§4.4)\""
+      ],
+      "spec": [
+        "§4.2: a freshly minted handshake token revokes every other live handshake token for that remote identity (0.8.3.41)"
+      ],
+      "readings": [
+        "The same token (it cannot be: each authenticate is its own session and may mint).",
+        "The same grant: the delivered token's grants (scope) equal those delivered to the no-grant authenticate."
+      ],
+      "suite_does": "Compares the delivered token's grants with those of a no-grant authenticate run beside it, and records the comparison."
+    },
+    {
+      "id": "F-38-1",
+      "items": [
+        "CORE-BOUNDARY-AUTHOR-FORMAT-1"
+      ],
+      "check_set": [
+        "drive: \"whose data.author is the suite identity's hash re-spelled under that format code ..., every content_hash and included key under 0x00\"",
+        "setup: \"otherwise a code §1.2 does not allocate. Never a Reserved code\""
+      ],
+      "spec": [
+        "§1.2: an address includes \"a signature's target and signer\"; §1.2's table: every code it does not allocate is Reserved, Never allocated (refused as Reserved), or Experimental"
+      ],
+      "readings": [
+        "The author's signature names its signer by the identity's floor hash (only author differs from the control).",
+        "The signature's signer is re-spelled with author, so the signature still names the author."
+      ],
+      "suite_does": "Leaves the signer as the floor hash, so only author differs from the control, as the control row requires. The fallback code names no code: §1.2 leaves nothing that is unallocated and not Reserved/Never allocated except the Experimental range, which a peer MAY use. The suite picks 0x01 (ecfv1-sha384) or else 0x03 and would SKIP naming this if a peer offered both."
+    },
+    {
+      "id": "F-38-2",
+      "items": [
+        "CORE-PREAUTH-NO-BYTE-1",
+        "CORE-PREAUTH-RESPONSE-ROOT-1"
+      ],
+      "check_set": [
+        "NO-BYTE expect: \"no byte ... and the transport ends\"",
+        "RESPONSE-ROOT drive: \"a canonical, closed, signed frame whose root type is system/protocol/execute/response\""
+      ],
+      "spec": [],
+      "readings": [
+        "'The transport ends' is observed within the suite's declared window W; what is sent if it has not ended is not stated for NO-BYTE (RESPONSE-ROOT names 'answers an authenticate')."
+      ],
+      "suite_does": "Waits W for the end; if the connection is still open it sends the honest authenticate and scores an answer FAIL, silence inconclusive, as RESPONSE-ROOT states. RESPONSE-ROOT's frame is signed by the suite's identity (the item does not say by whom)."
+    },
+    {
+      "id": "F-34-3",
+      "items": [
+        "CORE-CARRY-REPLAY-1"
+      ],
+      "check_set": [
+        "drive ④: \"S's own get P with mode: \\\"hash\\\"\"",
+        "expect: \"The witness is ④ (§2.4c): the hash bound at P is E1's\""
+      ],
+      "spec": [
+        "§6.3: \"When mode is \\\"hash\\\", returns only the content hash (system/hash).\"",
+        "§1.2: \"system/hash := bytes\"; §3.3: result is a core/entity",
+        "§3.9 get-request.mode: \"entity\" (default) | \"hash\""
+      ],
+      "readings": [
+        "The result is an entity of type system/hash whose data is the hash bytes (the literal reading).",
+        "The result is some entity carrying the hash in a member of data (the text names no member).",
+        "mode may be ignored and the entity returned (the text does not say a peer must honour mode)."
+      ],
+      "suite_does": "Round 1 read result.data.hash only, an unstated shape, and could read nothing else: a suite defect, corrected in round 2. Now ④ is sent as written and its result shape recorded verbatim; the literal form is read as the witness; any other shape is not interpreted and the binding is read by an entity get (§6.3 defines that answer). The witness (E1 bound at P) is unchanged. The item should use an entity get, or the text should fix the mode-hash result's shape."
+    },
+    {
+      "id": "F-31-5",
+      "items": [
+        "CORE-CHANNEL-PREAUTH-FRAME-1",
+        "CORE-PREAUTH-NO-BYTE-1"
+      ],
+      "check_set": [
+        "negative control (c): \"is answered 501 unsupported_operation (or served, where the peer implements ping)\""
+      ],
+      "spec": [
+        "§4.2: ping is not a core operation; EXTENSION-NETWORK is its owner and its only definition; \"A peer that implements the operation and validates its params is not the outlier it looks like\""
+      ],
+      "readings": [
+        "A peer that implements ping and refuses the suite's empty params 400 invalid_params has answered the frame, which is all the control needs to show (establishment changed the outcome).",
+        "Only 501 or a served ping count, as the row says; a params refusal is outside it."
+      ],
+      "suite_does": "Scores the row as written: a 400 invalid_params from a ping-implementing peer is not as expected, so the control comes out 'same' and a PASS of the item becomes inconclusive. The core gives ping no params type, so the suite cannot send well-formed params; the row should range over 'answered with any coded response'."
     }
   ]
 }

@@ -1,8 +1,9 @@
 # py-entity-core-protocol
 
 An independent conformance suite for `checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md`
-(version 0.1, the core profile), which reads `ENTITY-CORE-PROTOCOL.md` 0.8.3.40 pinned under
-`spec-data/entity-core-protocol/v0.8.3.40/`. Built from the check-set document, the pinned specification
+(version 0.4, the core profile), which reads `ENTITY-CORE-PROTOCOL.md` 0.8.3.41 pinned under
+`spec-data/entity-core-protocol/v0.8.3.41/`. (Round 1 read check set 0.1 at 0.8.3.40; round 2 re-pinned and
+added the items below.) Built from the check-set document, the pinned specification
 and the documents `docs/RECIPE-SUITE.md` §1 lists, and nothing else. Python 3.12, standard library only.
 
 The suite is a client: it dials a peer over the `plain` binding, judges the responder's first frame, opens
@@ -80,8 +81,11 @@ connection is judged against the peer-id learnt there; the verdict says so (`pee
 
 ## Scope this round, and what is deliberately not implemented
 
-`IMPLEMENTS` lists the 91 items run: check-set §3.1 (the `plain` and binding-independent items), §3.2, §3.3
-and §3.4. Not implemented, with the reason:
+`IMPLEMENTS` lists the 107 items run: check-set §3.1 (the `plain` and binding-independent items), §3.2, §3.3
+and §3.4 (round 1); from §3.5, the four items the §3.8 drafts lean on — `CORE-SIGNATURE-BROKEN-COPY-1`,
+`CORE-DISPATCH-UNAUTHORIZED-OPERATION-1`, `CORE-BOUNDARY-EMPTY-REQUEST-ID-1`, `CORE-BOUNDARY-RESPONSE-NOT-ANSWERED-1`;
+and every draft item of §3.7 (`PROPOSAL-POST-0.8.3.41-A`) and §3.8 (`PROPOSAL-POST-0.8.3.41-B`). The rest of §3.5
+and §3.6 is not implemented this round. Not implemented, with the reason:
 
 | items | reason |
 |---|---|
@@ -93,6 +97,19 @@ Items implemented as a **declared exclusion** (reported `SKIP` with the reason, 
 `CORE-CLOSE-PROVES-1` (the peer must originate a request; its `ecs` arm is out of scope). Items whose
 precondition the `open` posture cannot meet are `SKIP` with it named: `CORE-CARRY-OWN-CAPABILITY-1`,
 `CORE-ORDER-DEADLINE-BEFORE-CHAIN-1` arms (a) and (c), `CORE-NEGOTIATE-KEY-TYPES-2` (the suite holds only Ed25519).
+
+## Draft items (§3.7, §3.8) — evidence for a draft, never conformance at the pin
+
+The §3.7 and §3.8 items read a proposal at DRAFT 2, not the pinned text, and the check set says their results
+are evidence for the draft, never a conformance result at 0.8.3.41. Every such result says so twice, without
+changing the contract's field names: its `message` opens `[evidence for draft PROPOSAL-POST-0.8.3.41-A DRAFT 2,
+not conformance at 0.8.3.41]` (or `-B`), and its `observed.draft` names the proposal, its draft, and how the
+result is to be reported. A SKIP of a draft item is marked the same way. The §3.8 table's three rows with no
+item of their own (G2-a, G3-a, R4-a) are read from `CORE-RESPONSE-REQUEST-ID-1`, `CORE-CARRY-REPLAY-1` (a) and
+`CORE-SIGNATURE-BROKEN-COPY-1` (b), whose results are conformance results at the pin and are not marked.
+
+The §3.7 items write: they need a posture that grants `system/tree:put` (S-WRITE), and SKIP with
+"S-WRITE not established" otherwise. They write only under a fresh `local/py-entity-core-protocol/cas-<random>`.
 
 ## How results are scored
 
@@ -116,6 +133,10 @@ specification sections the items cite (`ENTITY-CORE-PROTOCOL.md` §1.1–§1.6, 
 the ECF corpus `CHANGELOG.md`); `GUIDE-CONFORMANCE` §2.4a–c, §3.6a, §5.2b.1, §5.2d, §7.0 and
 `SPECIFICATION-FORMAT` §7, §8.5, §8.5a (in `entity-system-architecture`); `docs/DESIGN-THE-SUITE-CONTRACT.md`;
 `fixtures/`; `postures/`; `tools/peer-run.py --help` and its docstring; `output/peers/*/UP.diag`.
+Round 2 added: the check-set document 0.4's §1, §2, §3.7, §3.8 and the §3.1/§3.3/§3.5 items they name; the
+0.8.3.41 text's §1.2, §1.3, §3.3, §3.6 (opening), §3.8, §3.9, §4.2, §4.5, §4.6, §4.7, §4.11, §5.2 (opening and
+`verify_request`), §6.3 (`get`, `put`), §6.7, §8.2; `GUIDE-CONFORMANCE` §2.4a–c and §3.6a again. No proposal was
+opened: the draft items quote what they need.
 
 ## What was not read
 
@@ -124,4 +145,6 @@ No peer's source, no reference-oracle source, no recorded result (other than thi
 else in `tools/`. Two exposures are declared: the harness injected this repository's `AGENTS.md`,
 `AGENTS-STANDARD.md` and `CLAUDE.md` before the first instruction; and while checking the expected shape of an
 `IMPLEMENTS` file the author listed `suites/py-prototype/` and saw the first five comment lines of its
-`IMPLEMENTS` (a format note; no item, probe or expected value). Nothing from either was used in an expectation.
+`IMPLEMENTS` (a format note; no item, probe or expected value). Nothing from either was used in an expectation. Round 2 declares one more: printing each peer repository's
+last commit (`git log --oneline -1`, to see its tip) showed core-go's commit subject, which names a routing packet
+and says -41-A was "built and measured at three seats"; it carries no per-item result, and nothing in it was used.

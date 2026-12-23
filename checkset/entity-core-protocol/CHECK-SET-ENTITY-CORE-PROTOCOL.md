@@ -1,12 +1,14 @@
 # Check Set — Entity Core Protocol, core profile
 
-**Version**: 0.9 (DRAFT — §3.1–§3.21: the channel and the session; authorization, signatures, chains, revocation, the capability handler and multi-granter roots; type publication, handlers, the tree handler, declarations, bounds and namespaces, the frames' algorithm agility, and many requests on one session)
+**Version**: 0.10 (DRAFT — §3.1–§3.21: the channel and the session; authorization, signatures, chains, revocation, the capability handler and multi-granter roots; type publication, handlers, the tree handler, declarations, bounds and namespaces, the frames' algorithm agility, and many requests on one session)
 **Status**: Draft. Results of suites built from this document are reported beside each run, never in it: this
 document is what a suite author is handed, and a recorded result in it would be an answer key.
-**Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.4**, sha256
-`79f84bb1b76d3e05dfbba9690b745bda845f9965eab1fa6cb2d9e35157548668`, with the channel-binding documents
-and test-vector corpora it makes normative at that version. All are pinned byte-for-byte under
-`spec-data/entity-core-protocol/v0.8.4/` (see its `MANIFEST.md`).
+**Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.4.14**, sha256
+`c4ca2977b8661bdb33fc08b1205eeead217010a4c8d174c8b2b9a82d5b5926c1`, with `ENTITY-CORE-CONFORMANCE-SUITE.md` **1.4**
+(sha256 `002d6fe1e14eebc144bc75251fadc4e063fa5d1f85a153f7de4b970dcba544ef`), the channel-binding documents and the
+test-vector corpora the core makes normative at that version. All are pinned byte-for-byte under
+`spec-data/entity-core-protocol/v0.8.4.14/` (see its `MANIFEST.md`). Item rules are `GUIDE-CONFORMANCE` **1.0**'s
+(sha256 `04d6a79999efa7c3601f72ffa0db7eb2c200993575f93d91d4e79285867a7092`), which is not vendored here.
 **Profile**: `core` (`ENTITY-CORE-PROTOCOL.md` §9.0).
 
 ---
@@ -31,7 +33,7 @@ specification's `CORE-<SUBJECT>-<CONDITION>-<n>` form; where the specification a
 |---|---|
 | **level** | `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT` or `MAY` — the strength of the obligation the item drives |
 | **class** | the `GUIDE-CONFORMANCE` §7.0 class. Almost every item here is **behavioural**: driven over the wire against a running peer |
-| **drives** | the section that is the rule's home, quoted, **and** the `ENTITY-CORE-PROTOCOL.md` §9 row that lists it, quoted. Where the two say different things, the item says so |
+| **drives** | the section that is the rule's home, with the sentence that states the rule, quoted; **and**, where `ENTITY-CORE-CONFORMANCE-SUITE.md` §8 states the drive for that requirement, that entry, quoted. The home governs: where the two say different things, the item says so |
 | **binding** | which channel bindings the item runs over (`any`, or a named binding). An item that needs a binding the peer does not offer is `not-applicable` only where the specification permits the absence (`plain` and `tls13` are optional; `ecs` is not) |
 | **setup** | what must hold before the drive. A deny-only item establishes its own antecedent (`GUIDE-CONFORMANCE` §2.4b) |
 | **drive** | what is sent, described by its content |

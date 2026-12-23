@@ -19,7 +19,7 @@
 .DEFAULT_GOAL := help
 
 # ── containers ────────────────────────────────────────────────────────────────────────────────
-PYTHON_IMAGE ?= docker.io/library/python:3.12-slim
+PYTHON_IMAGE ?= docker.io/library/python:3.12-slim@sha256:4a68d3169325c47e1bafbb86425220f03fbdff6f079a419e8d39407183288217
 CAP_MEM      ?= 2g
 CAP_PIDS     ?= 1024
 PODMAN_CAPS  := --memory=$(CAP_MEM) --memory-swap=$(CAP_MEM) --pids-limit=$(CAP_PIDS)

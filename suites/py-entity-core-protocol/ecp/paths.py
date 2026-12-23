@@ -5,12 +5,12 @@ import os
 
 SUITE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(SUITE))
-SPEC_VERSION = "0.8.4"
+SPEC_VERSION = "0.8.4.14"
 SPEC_DIR = os.path.join(REPO, "spec-data", "entity-core-protocol", "v" + SPEC_VERSION)
 CORE_SPEC = os.path.join(SPEC_DIR, "ENTITY-CORE-PROTOCOL.md")
-CORE_SPEC_SHA256 = "79f84bb1b76d3e05dfbba9690b745bda845f9965eab1fa6cb2d9e35157548668"  # the check-set header's pin
+CORE_SPEC_SHA256 = "c4ca2977b8661bdb33fc08b1205eeead217010a4c8d174c8b2b9a82d5b5926c1"  # the check-set header's pin
 CHECK_SET = os.path.join(REPO, "checkset", "entity-core-protocol", "CHECK-SET-ENTITY-CORE-PROTOCOL.md")
-CHECK_SET_VERSION = "0.9"
+CHECK_SET_VERSION = "0.10"
 ECF_VECTORS = os.path.join(SPEC_DIR, "test-vectors", "ecf-conformance", "conformance-vectors.cbor")
 ECF_VECTORS_DIAG = os.path.join(SPEC_DIR, "test-vectors", "ecf-conformance", "conformance-vectors.diag")
 NAME_VECTORS = os.path.join(SPEC_DIR, "test-vectors", "ecf-conformance", "envelope-name-vectors.cbor")

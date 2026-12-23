@@ -280,6 +280,9 @@ def main(argv):
         print("error: could not open a channel and read a first frame at %s: %r" % (opts["addr"], ev[0]),
               file=sys.stderr)
         return 2
+    if ctx.declared_peer_id is None:
+        ctx.notes.append("the run declares no identity for the peer: clauses judging 'the peer dialed' are SKIP "
+                         "(check set §3.2)")
     if not s.judge_first():
         pid = s.first.get("root", {}).get("data", {}).get("peer_id") if isinstance(s.first, dict) else None
         ctx.peer_id = pid if isinstance(pid, str) else None
@@ -322,8 +325,12 @@ def main(argv):
         "profile": "core",
         "channel": opts["channel"],
         "posture": _clean(up),
-        "peers": [{"label": "subject", "addr": opts["addr"], "peer_id": ctx.peer_id,
-                   "peer_id_source": "trust on first use: the run's discovery dial (ENTITY-CORE-PROTOCOL §4.7)"}],
+        "peers": [{"label": "subject", "addr": opts["addr"], "peer_id": ctx.declared_peer_id or ctx.peer_id,
+                   "peer_id_source": ("declared: derived (§7.4) from the identity key the posture record says the peer "
+                                      "was launched with" if ctx.declared_peer_id else
+                                      "trust on first use: the run's discovery dial (ENTITY-CORE-PROTOCOL §4.7); the "
+                                      "run declares no identity, so no item compares with 'the peer dialed'"),
+                   "discovery_dial_peer_id": ctx.peer_id}],
         "started_at": started,
         "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "timeouts_s": {"connect": S.T_CONNECT, "first_frame": S.T_FIRST, "response": S.T_RESPONSE,

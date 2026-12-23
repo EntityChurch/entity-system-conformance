@@ -2,8 +2,8 @@
 
 **Suite version 0.4.1.** An independent conformance suite for
 `checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` **version 0.8.1** (the core profile), which reads
-`ENTITY-CORE-PROTOCOL.md` **0.8.4** (sha256 `79f84bb1b76d3e05dfbba9690b745bda845f9965eab1fa6cb2d9e35157548668`) pinned
-under `spec-data/entity-core-protocol/v0.8.4/`. The runner refuses to run (exit 2) unless the pinned text has that
+`ENTITY-CORE-PROTOCOL.md` **0.8.4.14** (sha256 `c4ca2977b8661bdb33fc08b1205eeead217010a4c8d174c8b2b9a82d5b5926c1`) pinned
+under `spec-data/entity-core-protocol/v0.8.4.14/`. The runner refuses to run (exit 2) unless the pinned text has that
 digest and the check-set document's own header names version 0.8.1 and that digest; every verdict names both.
 (Round 1 read check set 0.1 at 0.8.3.40; round 2, 0.4 at 0.8.3.41; round 3, 0.7 at 0.8.4, added §3.9 and the rest of
 §3.5 and §3.6; round 4, this one, re-pinned to 0.8, brought every implemented item to its 0.8 text, and added

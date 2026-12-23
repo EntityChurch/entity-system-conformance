@@ -330,7 +330,9 @@ class Session:
         return ("frame", env)
 
     def judge_first(self):
-        dialed = self.ctx.peer_id
+        # A dial names the declared peer when the run declares one (check set §3.2 *The peer dialed*); otherwise the
+        # discovery dial's peer_id, which shows only that the peer says the same thing twice.
+        dialed = getattr(self.ctx, "declared_peer_id", None) or self.ctx.peer_id
         self.judgement = judge_first_frame(self.first, self.ch.binding, self.channel, dialed)
         ok = all(v[0] for v in self.judgement.values())
         if ok:

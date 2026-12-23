@@ -1078,29 +1078,29 @@ def cap_revoke_zero_token(ctx):
     c = Cap(ctx, need=[("system/capability", "request", None),
                        ("system/capability", "revoke", "system/capability/revocations/x")])
     st = c.st
+    near = b"\x00" * 32 + b"\x01"     # format 0x00, a digest that is not all zero: not the zero hash (§1.2)
     try:
         st.antecedent()
         mz_before = marker(st, ZERO_HASH)
         rz = st.call(st.authored(st.G, st.G_inc, uri="system/capability", operation="revoke",
                                  params=model.entity("system/capability/revoke-request", {"token": ZERO_HASH})))
         mz = marker(st, ZERO_HASH)
-        # the control: the same revoke with `token` absent is refused (CORE-CAP-REVOKE-PARAMS-1 (a))
-        ra = st.call(st.authored(st.G, st.G_inc, uri="system/capability", operation="revoke",
-                                 params=model.entity("system/capability/revoke-request", {})))
+        # the controls: a hash one byte from ZERO_HASH is revoked as any well-formed hash is; so is a fresh T
+        rn = revoke(st, near)
         T, _ = st.T([c.E_get])
         rc = revoke(st, T["content_hash"])
         mc = marker(st, T["content_hash"])
     finally:
         c.close()
-    # 0.8.4.14: revoke names no ZERO_HASH case, so it writes the marker and answers 200 (CSF-100, decided)
-    o = {"answer": _s(rz), "code_recorded": code(rz), "zero_marker_before": mz_before, "zero_marker_after": mz}
-    out = "PASS" if S.answered_ok(rz) and mz == "bound" else "FAIL"
-    if isinstance(rz, S.Response) and 400 <= rz.status < 500:
-        o["note"] = "a refusal: no rule refuses ZERO_HASH at revoke"
-    ok = S.refused_as(ra, 400, "invalid_params") and S.answered_ok(rc) and mc == "bound"
+    # 0.8.5 §3.6: "a `token` that is `ZERO_HASH` (§1.2) names no token and is refused 400 invalid_params"
+    o = {"answer": _s(rz), "zero_marker_before": mz_before, "zero_marker_after": mz}
+    out = "PASS" if S.refused_as(rz, 400, "invalid_params") and mz == mz_before else "FAIL"
+    if S.refused_as(rz, 400, "invalid_params") and mz != mz_before:
+        o["note"] = "refused, and the zero hash's marker path changed across the refusal"
+    ok = S.answered_ok(rn) and S.answered_ok(rc) and mc == "bound"
     return arms_result([("zero", out, o)],
-                       ctl(True, ok, {"token_absent": _s(ra), "revoke_fresh_T": _s(rc), "marker": mc}),
-                       "a revoke of ZERO_HASH writes its marker and answers 200")
+                       ctl(True, ok, {"near_zero": _s(rn), "revoke_fresh_T": _s(rc), "marker": mc}),
+                       "a revoke of ZERO_HASH is refused 400 invalid_params and writes nothing")
 
 
 # ================================================================ paths the handler writes

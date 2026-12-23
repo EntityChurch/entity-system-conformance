@@ -39,12 +39,12 @@ gated here before a single one was executed; **the first run found a defect in a
 minutes that three review passes had not.** A requirement nobody has run has not been shown to
 measure anything, so *"executed by a suite"* is a tracked number, not an assumption.
 
-**Comparison is joined on requirement ids, never on check names.** *"Instrument A passes and
-instrument B fails"* is unanswerable. *"We disagree about `ECP-R3`"* is a well-posed question with an
-owner.
+**Comparison is joined on check-set item ids, never on check names.** *"Instrument A passes and
+instrument B fails"* is unanswerable. *"We disagree about `CORE-PREADMISSION-REFUSAL-1`"* is a well-posed
+question with an owner.
 
 **And agreement is not coverage.** Every comparison also lists the checks another instrument ran for
-which we have no requirement at all. That list — not the agreement — is the next batch's worklist.
+which we have no item at all. That list — not the agreement — is the next batch's worklist.
 
 ## 3. What a disagreement is for
 
@@ -103,9 +103,10 @@ Three of the worst measurement failures in this ecosystem were not bugs in any c
 - **The peer set.** Membership is a rule (a roster minus declared exclusions), expanded and recorded
   every run, and a verdict records each peer's **identity**, not its name. A pin says *which bytes*;
   a certification says *they were checked*; those are different claims and are reported separately.
-- **The obligation.** Every verdict carries the sha256 of the requirement text it was scored
-  against. A requirement's text can move twice in one day — ours did — and verdicts recorded either
-  side of that are not comparable, however similar they look.
+- **The obligation.** Every verdict carries the sha256 of the check-set document it was scored
+  against, and that document names the sha256 of the specification text it reads. Either can move twice
+  in one day — ours did — and verdicts recorded either side of that are not comparable, however similar
+  they look.
 
 ## 7. Ratchets — the numbers that may only go down
 
@@ -115,6 +116,8 @@ file · material we rely on without having read · checks never re-read against 
 measure.
 
 **They are lowered by doing the work, never by editing the number**, and a build fails if one rises.
+Three of the four count the earlier requirement corpus, which the check-set document superseded; they
+retire with it. What replaces them is the per-category coverage table in `docs/STATUS.md`.
 They exist because the alternative is a repository whose debts are only visible to whoever last
 touched them.
 
@@ -128,16 +131,18 @@ know than a coverage percentage.
 **This is published early, deliberately.** The instrument is the piece the rest of the architecture
 leans on, and getting it examined matters more than getting it finished quietly.
 
-- **The requirement corpus is real and partial** — 50 obligations authored, 15 of the protocol's 98
-  core obligations covered. The rest is work, not a blocker.
-- **Two suites exist; the second reaches three requirements.** So almost everything is still measured
-  one instrument deep, and *one instrument's errors are invisible by construction.*
-- **Parts of the process are proven and parts are improvised, and the workflow document grades each
-  stage by whether it has ever caught a real defect** — not by how much effort went into it. Two
-  stages are graded MISSING in that document right now, and they are named rather than smoothed over.
+- **The definition is a draft, and it is measured.** The check-set document for the core protocol
+  states 365 items. Run beside the reference oracle on three independent implementations, it has an
+  item for every core check the oracle runs that the pinned text can decide, with no disagreement.
+  `docs/STATUS.md` has the table, and what it does not claim.
+- **One suite has been built from it.** So everything is still measured one suite lineage deep, and
+  *one instrument's errors are invisible by construction.* The second suite, from the recipe alone, is
+  the next piece of work.
+- **The earlier requirement corpus is superseded**, and so is the workflow document written for it.
+  Both are kept, with their ids retired in place, until they are archived.
 - **One thing we cannot yet enforce:** independence between suite *authors*. Language, dependency
   and codec independence are gated and have fired. Context independence is not, and the agent tooling
-  used to build the second suite breached it in a measurable way, which is written up rather than
+  used to build a second suite for the earlier requirement format breached it in a measurable way, which is written up rather than
   waved off.
 
 > **The finish line is measurable and we have not reached it: a new suite, built independently,

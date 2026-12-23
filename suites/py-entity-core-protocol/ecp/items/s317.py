@@ -429,6 +429,55 @@ def tree_remove(ctx):
         t.close()
 
 
+def _hash_result(r):
+    """§6.3 `put`'s result: the `data` of a `system/hash` entity, a byte string; else None, with what was there."""
+    res = _res(r)
+    if S.answered_ok(r) and res.get("type") == "system/hash" and isinstance(res.get("data"), bytes):
+        return res["data"]
+    return None
+
+
+@item("CORE-TREE-PUT-RESULT-1", SEC, "tree_operations/put_answers_the_bound_hash_as_a_system_hash")
+def tree_put_result(ctx):
+    t = Tree(ctx)
+    try:
+        p = t.fresh()
+        rw = t.put(p, t.E1)
+        h = _hash_result(rw)
+        rn = t.put(p, t.E2, h) if h is not None else None      # the value names the binding, as expected_hash
+        h2 = _hash_result(rn) if rn is not None else None
+        E3 = t.entity("E3")
+        rs = t.put(p, E3, h) if h is not None else None        # the control: that value, now stale
+        kept = t.bound(p)
+    finally:
+        t.close()
+    arms = [_arm("write", h == t.E1["content_hash"], answer=_s(rw), result=_res(rw)),
+            _arm("conditional", rn is not None and h2 == t.E2["content_hash"],
+                 answer=_s(rn) if rn is not None else None, result=_res(rn) if rn is not None else None)]
+    return arms_result(arms, ctl(rs is not None, rs is not None and _code(rs, 409, "hash_mismatch")
+                                 and kept == t.E2["content_hash"],
+                                 {"stale_expected_hash": _s(rs) if rs is not None else None,
+                                  "bound_after": kept.hex() if isinstance(kept, bytes) else kept}),
+                       "a put answers a system/hash whose data is the hash bound after it")
+
+
+@item("CORE-TREE-PUT-RESULT-2", SEC, "tree_operations/put_removal_answers_zero_hash")
+def tree_put_result_removal(ctx):
+    t = Tree(ctx)
+    try:
+        P = t.BOUND()
+        rr = t.put(P)
+        rc = t.put(P, t.E2, ZERO_HASH)                         # CAS-create with the answer: the path is unbound
+        U = t.fresh()
+        ru = t.put(U)                                          # the control: no binding to remove
+    finally:
+        t.close()
+    arms = [_arm("removal", _hash_result(rr) == ZERO_HASH, answer=_s(rr), result=_res(rr)),
+            _arm("cas_create_after", S.answered_ok(rc), answer=_s(rc))]
+    return arms_result(arms, ctl(True, _code(ru, 404, "not_found"), {"unbound_removal": _s(ru)}),
+                       "a removal answers a system/hash whose data is ZERO_HASH")
+
+
 @item("CORE-TREE-GET-REQUEST-1", SEC, "tree_operations/get_empty_mode_400_invalid_params, "
       "get_listing_limit_zero_returns_no_entries, get_hash_mode_result_is_system_hash_byte_string")
 def tree_get_request(ctx):

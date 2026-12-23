@@ -1,15 +1,15 @@
 # py-entity-core-protocol
 
-**Suite version 0.7.0.** An independent conformance suite for
-`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` **version 0.11** (the core profile), which reads
-`ENTITY-CORE-PROTOCOL.md` **0.8.4.18** (sha256 `968d25c567ac1678facc657031c5e717407d0a5534a27803a2c4d727b3c96cb2`) pinned
-under `spec-data/entity-core-protocol/v0.8.4.18/`. The runner refuses to run (exit 2) unless the pinned text has that
-digest and the check-set document's own header names version 0.11 and that digest; every verdict names both.
+**Suite version 0.8.0.** An independent conformance suite for
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` **version 0.12** (the core profile), which reads
+`ENTITY-CORE-PROTOCOL.md` **0.8.5** (sha256 `f911496a78353d2ee9efa97b37ddbf361c045704706eedafbdb6181a73cf0cfc`) pinned
+under `spec-data/entity-core-protocol/v0.8.5/`. The runner refuses to run (exit 2) unless the pinned text has that
+digest and the check-set document's own header names version 0.12 and that digest; every verdict names both.
 (Round 1 read check set 0.1 at 0.8.3.40; round 2, 0.4 at 0.8.3.41; round 3, 0.7 at 0.8.4, added §3.9 and the rest of
 §3.5 and §3.6; round 4 re-pinned to 0.8, brought every implemented item to its 0.8 text, and added §3.10–§3.14;
 0.4.1 followed check set 0.8.1, which split two items so each asserts what its `validate-peer` check asserts; 0.5.0
 follows check set 0.10, at 0.8.4.14 and then 0.8.4.15; 0.6.0 follows check set 0.11, at 0.8.4.18, with the eleven
-`CORE-MINT-CAVEAT-*` items; 0.7.0 adds the held drive to `CORE-PREADMISSION-REFUSAL-1` (f).) Built from the
+`CORE-MINT-CAVEAT-*` items; 0.7.0 adds the held drive to `CORE-PREADMISSION-REFUSAL-1` (f); 0.8.0 follows check set 0.12, at 0.8.5.) Built from the
 check-set document, the pinned specification and the documents `docs/RECIPE-SUITE.md` §1 lists, and nothing else.
 Python 3.12, standard library only.
 
@@ -99,7 +99,7 @@ connection is judged against the peer-id learnt there; the verdict says so (`pee
 
 ## Scope this round, and what is deliberately not implemented
 
-`IMPLEMENTS` lists the 355 items run, of the 366 item ids check set 0.11 defines (eight more are retired and never
+`IMPLEMENTS` lists the 365 items run, of the 376 item ids check set 0.12 defines (eight more are retired and never
 reissued), in the document's order. Not implemented, with the reason:
 
 | items | reason |

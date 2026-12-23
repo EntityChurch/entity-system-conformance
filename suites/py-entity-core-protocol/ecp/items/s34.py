@@ -150,6 +150,90 @@ def carry_executes(ctx):
                   S.ev_summary(r), ctl(True, S.refused_as(rc, 401, "authentication_failed"), S.ev_summary(rc)))
 
 
+def carries_identity(r, audience, drop=None):
+    """§3.3 *The responder's identity*: `included` holds a `system/peer` whose content hash is the signer of a
+    signature over the response's root that verifies under it, and whose derived peer_id (§7.4) is `audience`. Any
+    candidate that satisfies the three suffices. `drop` removes one entity first (the instrument control)."""
+    if not isinstance(r, S.Response) or not r.is_response:
+        return False, {"why": "no response"}
+    inc = {k: v for k, v in r.included.items() if k != drop}
+    root_h = r.env["root"].get("content_hash")
+    seen = []
+    for h, e in inc.items():
+        if not (isinstance(e, dict) and e.get("type") == "system/peer" and model.hash_binds(e)):
+            continue
+        pid = model.peer_id_of(e.get("data"))
+        ver = model.signature_verifies(root_h, e["content_hash"], e, inc)
+        seen.append({"peer_id": pid, "is_audience": pid == audience, "signs_the_root": ver})
+        if pid == audience and ver:
+            return True, {"identity": h.hex() if isinstance(h, bytes) else h, "candidates": seen}
+    return False, {"candidates": seen}
+
+
+def _identity_hash(r, audience):
+    for h, e in (r.included.items() if isinstance(r, S.Response) else ()):
+        if isinstance(e, dict) and e.get("type") == "system/peer" and model.peer_id_of(e.get("data")) == audience:
+            return h
+    return None
+
+
+def _identity_arms(rs, audience):
+    """Per response: the arm, and the instrument control (the same judgement with that identity removed)."""
+    arms, mut = [], {}
+    for k, (r, want) in rs.items():
+        ok, o = carries_identity(r, audience)
+        o = dict(o, answer=S.ev_summary(r))
+        if want is not None and not want(r):
+            arms.append((k, "inconclusive", dict(o, why="the request was not answered as the arm's setup needs")))
+        else:
+            arms.append((k, "PASS" if ok else "FAIL", o))
+        h = _identity_hash(r, audience)
+        mut[k] = (h is not None) and not carries_identity(r, audience, drop=h)[0]
+    return arms, mut
+
+
+@item("CORE-RESPONSE-IDENTITY-1", SEC, "security/response_to_another_author_carries_the_responders_identity")
+def response_identity(ctx):
+    c = Carrier(ctx)
+    try:
+        path, e = known_target(c.s, "resp-ident")
+        c.require(path, "get")
+        r = c.s.call(c.carried(path))
+        own = c.s.call(get_env(c.s, path))                 # authored by the session's peer: the rule does not bind
+    finally:
+        c.close()
+    aud = c.s.responder_peer_id
+    arms, mut = _identity_arms({"carried_200": (r, lambda x: got_entity(x, e))}, aud)
+    return arms_result(arms, ctl(True, all(mut.values()) and bool(mut),
+                                 {"instrument_identity_removed_fails": mut,
+                                  "own_request_recorded": dict(S.ev_summary(own),
+                                                               carries_identity=carries_identity(own, aud)[0])}),
+                       "the response to A's request carries T's identity entity, and verifies under it")
+
+
+@item("CORE-RESPONSE-IDENTITY-2", SEC, "security/refusal_to_another_author_carries_the_responders_identity")
+def response_identity_refusal(ctx):
+    c = Carrier(ctx)
+    try:
+        path, e = known_target(c.s, "resp-ident-2")
+        c.require(path, "get")
+        A = ctx.ident3
+        link, _ = c.a_child(c.a_token["data"]["grants"])      # A's own link, its signature's bytes replaced
+        bad = [link, A.signature_entity(link["content_hash"], sig=bad_sig())]
+        rk = c.s.call(c.carried(path, capability=link["content_hash"], extra_inc=bad))
+        rm = c.s.call(c.carried(path, data_over={"uri": 5}))
+        rg = c.s.call(c.carried(path, sig_bytes=bad_sig()))
+    finally:
+        c.close()
+    aud = c.s.responder_peer_id
+    rs = {"k_chain_403": (rk, lambda x: S.refused_as(x, 403, "capability_denied")),
+          "m_member_types_400": (rm, lambda x: S.refused_as(x, 400, "invalid_request")),
+          "g_signature_401": (rg, lambda x: S.refused_as(x, 401, "authentication_failed"))}
+    arms, mut = _identity_arms(rs, aud)
+    return arms_result(arms, ctl(True, bool(mut) and all(mut.values()), {"instrument_identity_removed_fails": mut}),
+                       "each refusal to A's request carries T's identity entity, and verifies under it")
+
+
 @item("CORE-CARRY-OWN-CAPABILITY-1", SEC, "session_layer/session_carried_request_never_lent_the_carriers_authority")
 def carry_own_capability(ctx):
     c = Carrier(ctx)

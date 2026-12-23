@@ -14,12 +14,12 @@ corpus, the suites and the tooling — not this directory.
 
 | Snapshot | Covers | State |
 |---|---|---|
-| `entity-core-protocol/v0.8.4.18` | the whole `specs/` tree at core 0.8.4.18: the three core documents, `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4, the three channel-binding documents the core makes normative, and three vector corpora | **current.** The check set reads it, pinned by digest. Taken 2026-12-21; it replaced `v0.8.4.15` (one file different, the core), which nothing read any longer and was removed in the same change |
+| `entity-core-protocol/v0.8.5` | the whole `specs/` tree at core 0.8.5, the protocol's release text: the three core documents, `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4, the three channel-binding documents the core makes normative, and three vector corpora | **current.** The check set reads it, pinned by digest. Taken 2026-12-22; it replaced `v0.8.4.18` (two files different, the core and the type system), which nothing read any longer and was removed in the same change |
 | `entity-core-protocol/v0.8.3.19` | the three core normative documents + the encoding-vector corpus | **retained because something reads it:** three files of the superseded requirement corpus cite it, and the prototype suite's tests load its corpus. It goes with that corpus |
 | `entity-core-protocol/v0.8.2.26` | the same documents, previous pin | **retained because something reads it:** three requirement files cite it and both older suites declare it. It goes with the requirement corpus |
 | `entity-core-protocol/v0.8.2.21` | the same six files at `0.8.2.21` / `1.6` / `4.2.1` | **retained because something reads it:** 44 of the 50 requirement files cite it, the id index is computed from it, and the prototype suite's tests load its corpus. It goes with the requirement corpus |
 | `extension-compute/v3.39` | `EXTENSION-COMPUTE.md` from `entity-system-architecture` | **current:** a handler with a runnable body names a compute expression (core §6.1); items that register one cite it |
-| *(extension corpus)* | the 26 extension specifications | **not taken.** The sweep that would allocate their requirement ids (2 of 26 declare a prefix) gates **id allocation**, not authoring: an extension obligation with no id is exactly the `unallocated` shape, which is ruled shippable. The extension half is **startable**; it is unstarted because the core floor sits at 15 of 98, which is a sequencing choice rather than a block |
+| *(extension corpus)* | the 26 extension specifications | **not taken.** The check set covers the core profile only, and extension check sets come after it. `extension-compute` above is carried because a core item borrows its form to set up a handler body, never for an expectation |
 
 ⚠ **The distance is the honest state rather than a backlog nobody noticed.** A requirement whose section
 has moved is **unverified** — not wrong, not right — and re-reading it is tracked work. The upstream
@@ -34,7 +34,7 @@ by editing one field, and one citing a rewritten section needs its reading argue
 pointed at the second kind, and on 2026-10-01 re-authoring `ECP-R66` found §4.10(a)'s emission shape had
 changed from a SHOULD to a MUST — a check had been scoring the superseded rule on six peers.
 
-⇒ **`make lint-snapshot-impact` is now the worklist**, and it answers per requirement: cited text
+⇒ **For that requirement corpus, `make lint-snapshot-impact` is the worklist**, and it answers per requirement: cited text
 unchanged · MOVED · dangling · resolving in neither pin · no parseable citation at all. At the
 `0.8.2.26`→`0.8.3.19` boundary: **6 of 50 unchanged, 44 MOVED, and 26 of the 29 a suite EXECUTES cite
 text that moved.** The executed ones are the hazard — a stale file is inert, a stale *check* returns a
@@ -60,10 +60,10 @@ and it means a 27th extension adds one directory rather than one per version.
 > name.** The mirror between `requirements/<spec>/` and `spec-data/<spec>/` is now enforced by
 > `tools/requirement-gate.py`, which is the only part of this a reader does not have to remember.
 
-`entity-core-protocol/v0.8.4.18` pins the core normative documents in one directory because
+`entity-core-protocol/v0.8.5` pins the core normative documents in one directory because
 they version together and a core requirement cites across all three; `MANIFEST.md` stays
 authoritative for the per-document versions, which the directory name deliberately does not carry.
-An extension pins separately (`extension-content/v3.7/`, `extension-tree/v4.11/`) because it versions
+An extension pins separately (`extension-compute/v3.39/`) because it versions
 on its own cadence and a peer implements an arbitrary subset.
 
 > ⛔ **A run therefore has a snapshot SET, never a snapshot.** A peer under test implements core at one

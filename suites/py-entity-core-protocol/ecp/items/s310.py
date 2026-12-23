@@ -1299,9 +1299,9 @@ class Dialer:
     R, and Q delegates R's handshake grant to p. Where R is reached is a `tcp` transport profile for R in p's tree, at
     the path §3.13 names, `system/peer/transport/{peer_id_hex}/{profile-id}`, naming the tap's address over `plain`."""
 
-    def __init__(self, ctx, st):
+    def __init__(self, ctx, st, seat=False):
         from ..context import Ctx
-        from ..tap import Tap
+        from ..tap import SeatTap, Tap
         pt = getattr(ctx, "partner", None)
         if not isinstance(pt, dict) or not pt.get("addr"):
             raise Skip("the run declares no partner (UP.diag `partner`, tools/peer-run.py partner): R, the peer p "
@@ -1339,7 +1339,7 @@ class Dialer:
             "nonce": secrets.token_bytes(16)})
         self.cred = {"reentry_capability": child, "reentry_ancestors": [T_R], "reentry_granters": [Q.peer, self.R],
                      "reentry_cap_signatures": [Q.signature_entity(child["content_hash"]), r_sig[0]]}
-        self.tap = Tap(pt["addr"])
+        self.tap = SeatTap(pt["addr"]) if seat else Tap(pt["addr"])
         self.path = "system/peer/transport/%s/cnf" % self.R["content_hash"].hex()
         prof = model.entity("system/peer/transport/tcp", {
             "peer_id": self.R_pid, "transport_type": "tcp", "endpoint": {"url": "tcp://" + self.tap.addr},
@@ -1456,6 +1456,159 @@ def handshake_dialer_grant(ctx):
                        ctl(reply is not None, bool(cj) and not (cj["granter"] or cj["grantee"]),
                            {"judgement_on_R_grant": cj}),
                        "p, dialing R, sent `grant`: a token it signed for R, covering its entry for R")
+
+
+def _carries_what_verifies(env, th, signer):
+    """§4.4: `included` holds the token `th`, `signer`'s `system/peer`, and a signature by it over the token that
+    verifies under the carried entity. `env` is the frame as received; `signer` is the entity the session showed."""
+    inc = env.get("included", {}) if isinstance(env, dict) else {}
+    tok = inc.get(th) if isinstance(th, bytes) else None
+    peer = inc.get(signer["content_hash"])
+    peer_ok = isinstance(peer, dict) and peer.get("type") == "system/peer" and model.hash_binds(peer)
+    return {"token_carried": isinstance(tok, dict) and tok.get("type") == TOKEN_T and model.hash_binds(tok),
+            "initiator_identity_carried": peer_ok,
+            "signature_verifies_under_it": peer_ok and model.signature_verifies(th, signer["content_hash"], peer, inc)}
+
+
+def _without(env, h):
+    return dict(env, included={k: v for k, v in env.get("included", {}).items() if k != h})
+
+
+@item("CORE-HANDSHAKE-DIALER-GRANT-CARRIED-1", SEC, "security/authenticate_grant_carries_what_verifies_it")
+def handshake_dialer_grant_carried(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    dl = None
+    try:
+        dl = Dialer(ctx, st)
+        auth, conn, answers = dl.dial()
+        if auth is None:
+            raise Inconclusive("p did not dial R: no authenticate reached the tap (dispatch answers %r)" % (answers,))
+    finally:
+        if dl:
+            dl.close()
+        st.close()
+    th, _ = _delivered(auth)
+    if not isinstance(th, bytes):
+        return arms_result([("carried", "not-applicable", {"note": "p's authenticate carries no `grant`: the rule binds "
+                                                                   "an authenticate that carries one", "dispatch": answers})],
+                           ctl(False, None, None, "not run: no grant"), "")
+    got = _carries_what_verifies(auth, th, st.p_entity)
+    out = "PASS" if all(got.values()) else "FAIL"
+    sigs = [k for k, e in auth.get("included", {}).items() if isinstance(e, dict) and e.get("type") == "system/signature"
+            and e.get("data", {}).get("target") == th]
+    # instrument control (§5.2b.1): the same judgement fails with the token's signature, or p's identity, removed
+    m_sig = not all(_carries_what_verifies(_without(auth, sigs[0]) if sigs else auth, th, st.p_entity).values())
+    m_id = not all(_carries_what_verifies(_without(auth, st.p_entity["content_hash"]), th, st.p_entity).values())
+    return arms_result([("carried", out, dict(got, token=th.hex(), dispatch=answers))],
+                       ctl(True, m_sig and m_id, {"instrument_signature_removed_fails": m_sig,
+                                                  "instrument_identity_removed_fails": m_id}),
+                       "p's authenticate carried its grant's token, its own identity, and a signature that verifies")
+
+
+def _bare_renew(**over):
+    d = {"request_id": S.new_request_id(), "uri": "system/protocol/connect", "operation": "renew",
+         "params": S.empty_params()}
+    d.update(over)
+    return model.make_envelope(model.entity(S.EXECUTE, d))
+
+
+def _renew_at_dialer(dl, conn, st, **over):
+    """A bare `connect:renew` sent to p by the tap's seat on the connection p dialed to R; p's answer, judged as a
+    response p signs and that names the renew (§3.3), or None."""
+    env = _bare_renew(**over)
+    f = dl.tap.send(conn, S.encode_env(env), env["root"]["data"]["request_id"], S.T_RESPONSE + 5)
+    if f is None:
+        return None, env
+    e, viol, err = S.decode_frame(f)
+    return S.Response(f, e, viol, err, st.p_entity, model.name_of(env)), env
+
+
+def _renewed_grant(r, granter, grantee_hash):
+    res = r.result if isinstance(r, S.Response) else {}
+    rd = res.get("data") if isinstance(res.get("data"), dict) else {}
+    th = rd.get("token")
+    inc = r.included if isinstance(r, S.Response) else {}
+    tok = inc.get(th) if isinstance(th, bytes) else None
+    td = tok["data"] if isinstance(tok, dict) and tok.get("type") == TOKEN_T and model.hash_binds(tok) else {}
+    return {"answered_200": S.answered_ok(r), "result_is_grant": res.get("type") == "system/capability/grant",
+            "token_carried": bool(td), "granter": td.get("granter") == granter["content_hash"],
+            "grantee": td.get("grantee") == grantee_hash,
+            "signature_verifies": bool(td) and model.signature_verifies(th, granter["content_hash"], granter, inc)}, td, \
+        {"granter_identity_carried": isinstance(inc.get(granter["content_hash"]), dict)}
+
+
+@item("CORE-RENEW-DIALER-1", SEC, "security/renew_served_by_the_dialing_end")
+def renew_dialer(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    dl = None
+    try:
+        dl = Dialer(ctx, st, seat=True)
+        auth, conn, answers = dl.dial()
+        if auth is None:
+            raise Inconclusive("p did not dial R: no authenticate reached the tap (dispatch answers %r)" % (answers,))
+        r, _ = _renew_at_dialer(dl, conn, st)
+        rc, _ = _renew_at_dialer(dl, conn, st, author=dl.R["content_hash"]) if r is not None else (None, None)
+    finally:
+        if dl:
+            dl.close()
+        st.close()
+    if r is None:
+        return arms_result([("renew", "inconclusive", {"why": "no answer to the renew on the connection p dialed: p may "
+                                                              "have closed it after the dispatch", "dispatch": answers})],
+                           ctl(False, None, None, "not run"), "")
+    got, td, rec = _renewed_grant(r, st.p_entity, dl.R["content_hash"])
+    out = "PASS" if all(got.values()) and r.signed and r.names_sent else "FAIL"
+    obs = dict(got, answer=_s(r), recorded_not_scored=rec, grants=td.get("grants"))
+    return arms_result([("renew", out, obs)],
+                       ctl(True, S.refused_as(rc, 400, "invalid_request"), {"renew_with_author": _s(rc) if rc else None}),
+                       "the dialing end served renew: 200, a grant it signed for R, carried")
+
+
+@item("CORE-RENEW-EMPTY-1", SEC, "security/renew_of_an_empty_assembly_is_an_empty_grant")
+def renew_empty(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    dl = None
+    arms = []
+    try:
+        own = st.s.token["data"].get("grants") if isinstance(st.s.token, dict) else None
+        if own:
+            arms.append(("r_responder", "not-applicable", {"note": "the state is not constructible here: p's floor and "
+                         "policy give the suite %d grant entr(ies) at authenticate" % len(own)}))
+        else:
+            r = st.s.call(_bare_renew())
+            got, td, _ = _renewed_grant(r, st.p_entity, st.s.ident.hash)
+            ok = got["answered_200"] and got["result_is_grant"] and got["token_carried"] and td.get("grants") == []
+            arms.append(("r_responder", "PASS" if ok else "FAIL", dict(got, answer=_s(r))))
+        dl = Dialer(ctx, st, seat=True)
+        auth, conn, answers = dl.dial()
+        if auth is None:
+            arms.append(("d_dialer", "inconclusive", {"why": "p did not dial R", "dispatch": answers}))
+        else:
+            _, T = _delivered(auth)
+            g = T["data"].get("grants") if T else None
+            if g:
+                arms.append(("d_dialer", "not-applicable", {"note": "the state is not constructible here: p's floor "
+                             "and policy give R %d grant entr(ies) at authenticate" % len(g)}))
+            else:
+                r, _ = _renew_at_dialer(dl, conn, st)
+                if r is None:
+                    arms.append(("d_dialer", "inconclusive", {"why": "no answer to the renew on the connection p "
+                                                                     "dialed"}))
+                else:
+                    got, td, _ = _renewed_grant(r, st.p_entity, dl.R["content_hash"])
+                    ok = got["answered_200"] and got["result_is_grant"] and got["token_carried"] \
+                        and td.get("grants") == []
+                    arms.append(("d_dialer", "PASS" if ok else "FAIL", dict(got, answer=_s(r))))
+        ran = [a for a in arms if a[1] in ("PASS", "FAIL")]
+        rc = st.s.call(_bare_renew(author=st.s.ident.hash)) if ran else None
+    finally:
+        if dl:
+            dl.close()
+        st.close()
+    if not ran:
+        return arms_result(arms, ctl(False, None, None, "not run: no arm's state was constructible"), "")
+    return arms_result(arms, ctl(True, S.refused_as(rc, 400, "invalid_request"), {"renew_with_author": _s(rc)}),
+                       "a renew where floor and policy give nothing: 200, a grant covering nothing")
 
 
 @item("CORE-HANDSHAKE-DIALER-REVOKES-NOTHING-1", SEC, "")

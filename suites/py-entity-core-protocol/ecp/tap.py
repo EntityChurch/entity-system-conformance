@@ -93,6 +93,141 @@ class Tap:
             pass
 
 
+
+class SeatTap(Tap):
+    """A Tap that also uses the seat it has (ENTITY-CHANNEL-PLAIN §3): on a relayed connection it can send p a frame of
+    its own, between two of the partner's frames, and keep p's answer to it from the partner. It relays frame by frame
+    (each half re-framed whole, so an inserted frame never splits one of the partner's) and records, as the Tap does,
+    every byte each half sent. It still holds no key and signs nothing: what it sends is a connect operation, which has
+    no author (core §4.2a), and the partner remains an existing peer the run declares."""
+
+    def _accept(self):
+        while not self.closed:
+            try:
+                c, _ = self.ls.accept()
+            except OSError:
+                return
+            try:
+                u = socket.create_connection(self.upstream, timeout=5)
+            except OSError:
+                c.close()
+                continue
+            rec = {"i2r": bytearray(), "r2i": bytearray(), "socks": (c, u), "at": time.monotonic(),
+                   "inject": [], "held": {}, "watch": set(), "cv": threading.Condition()}
+            with self.lock:
+                self.conns.append(rec)
+            threading.Thread(target=self._relay, args=(c, u, rec), daemon=True).start()
+
+    @staticmethod
+    def _half(head_len):
+        return {"buf": bytearray(), "head": head_len, "frames": bytearray(), "open": True}
+
+    def _relay(self, c, u, rec):
+        import select
+        halves = {c: (u, self._half(len(plain.OPENING) + 32), rec["i2r"]),
+                  u: (c, self._half(33), rec["r2i"])}
+        for x in (c, u):
+            x.setblocking(False)
+
+        def out(sock, b):
+            sock.setblocking(True)
+            try:
+                sock.sendall(b)
+            finally:
+                sock.setblocking(False)
+        try:
+            while any(h["open"] for _, h, _ in halves.values()):
+                rd, _, _ = select.select([x for x, (_, h, _) in halves.items() if h["open"]], [], [], 0.05)
+                for x in rd:
+                    dst, h, log = halves[x]
+                    try:
+                        d = x.recv(65536)
+                    except BlockingIOError:
+                        continue
+                    if not d:
+                        h["open"] = False
+                        try:
+                            dst.shutdown(socket.SHUT_WR)
+                        except OSError:
+                            pass
+                        continue
+                    log += d
+                    h["buf"] += d
+                    self._pump_framed(h, dst, out, rec, from_p=(x is c))
+                ph = halves[u][1]                           # the partner's half, toward p
+                if rec["inject"] and not ph["frames"] and ph["head"] == 0:
+                    with rec["cv"]:
+                        pending, rec["inject"] = rec["inject"], []
+                    for f in pending:
+                        out(c, plain.data_messages(plain.frame(f)))
+        except OSError:
+            pass
+        for x in (c, u):
+            try:
+                x.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _pump_framed(self, h, dst, out, rec, from_p):
+        if h["head"]:
+            n = min(h["head"], len(h["buf"]))
+            out(dst, bytes(h["buf"][:n]))
+            del h["buf"][:n]
+            h["head"] -= n
+        while len(h["buf"]) >= 2:
+            n = int.from_bytes(h["buf"][:2], "big")
+            if n == 0 or len(h["buf"]) < 2 + n:
+                break
+            m = bytes(h["buf"][2:2 + n])
+            del h["buf"][:2 + n]
+            if m[0] != plain.DATA:
+                if h["frames"]:                             # never reached on a well-formed stream
+                    out(dst, plain.data_messages(bytes(h["frames"])))
+                    h["frames"].clear()
+                out(dst, n.to_bytes(2, "big") + m)
+                continue
+            h["frames"] += m[1:]
+            while len(h["frames"]) >= 4:
+                k = int.from_bytes(h["frames"][:4], "big")
+                if len(h["frames"]) < 4 + k:
+                    break
+                f = bytes(h["frames"][4:4 + k])
+                del h["frames"][:4 + k]
+                rid = _response_request_id(f) if from_p and rec["watch"] else None
+                if rid is not None and rid in rec["watch"]:
+                    with rec["cv"]:
+                        rec["held"][rid] = f
+                        rec["cv"].notify_all()
+                    continue                                 # p's answer to the tap's own frame: not the partner's
+                out(dst, plain.data_messages(plain.frame(f)))
+
+    def send(self, rec, frame_bytes, request_id, timeout):
+        """Send p, on relayed connection `rec`, one frame of the tap's own; return p's answer to it (the frame whose
+        response carries `request_id`), kept from the partner, or None at the timeout."""
+        with rec["cv"]:
+            rec["watch"].add(request_id)
+            rec["inject"].append(frame_bytes)
+            end = time.monotonic() + timeout
+            while request_id not in rec["held"]:
+                left = end - time.monotonic()
+                if left <= 0:
+                    return None
+                rec["cv"].wait(left)
+            return rec["held"].pop(request_id)
+
+
+def _response_request_id(f):
+    """The `request_id` of a frame that is an EXECUTE_RESPONSE, else None. Decoding is the suite's codec."""
+    from . import session as S
+    try:
+        e, _, _ = S.decode_frame(f)
+    except Exception:
+        return None
+    root = e.get("root") if isinstance(e, dict) else None
+    if not (isinstance(root, dict) and root.get("type") == S.RESPONSE and isinstance(root.get("data"), dict)):
+        return None
+    return root["data"].get("request_id")
+
 def frames(stream):
     """The frames one half of a `plain` connection carried (ENTITY-CHANNEL-PLAIN §2): after the 36-byte opening (the
     initiator's) or the 33-byte answer (the responder's), transport messages `len16 ‖ type ‖ body`; the DATA bodies are

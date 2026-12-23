@@ -98,9 +98,8 @@ check it instead of taking our word for it.**
 
 **This is not a finished instrument and nothing here pretends otherwise.** It is published now
 because it is the piece the rest of the architecture leans on, and being examined is worth more than
-being finished quietly. The workflow document grades each stage of its own process by whether that
-stage has ever caught a real defect — two are graded MISSING today, and they are named rather than
-smoothed over. **Where a claim here is unverified, it says so.**
+being finished quietly. One suite lineage is not independent confirmation of anything, and
+`docs/STATUS.md` says, beside every number, what that number does not claim. **Where a claim here is unverified, it says so.**
 
 ## What this repo never does
 
@@ -138,7 +137,8 @@ make build      # the prototype suite -> output/bin/py-prototype (pinned interpr
 make test       # the codec against the specification's own vector corpus; Ed25519 against RFC 8032
 ```
 
-`make check` on a fresh clone takes about ten seconds and needs no other repository present.
+`make check` on a fresh clone takes about fifteen seconds once the first build has cached its downloads, and
+needs no other repository present.
 
 ⚠ **The first `make build` reaches the network once** — it fetches a pinned standalone CPython and
 a pinned base image, and caches both under `output/cache/`; every later build is offline. The

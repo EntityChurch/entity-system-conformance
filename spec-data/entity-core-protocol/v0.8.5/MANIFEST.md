@@ -1,20 +1,22 @@
-# SNAPSHOT `entity-core-protocol/v0.8.4.18`
+# SNAPSHOT `entity-core-protocol/v0.8.5`
 
-**Taken:** 2026-12-21 · **Source:** `entity-core-protocol` `specs/`, the whole tree, copied unchanged (exported from
-the commit, not from a worktree). `ENTITY-CORE-PROTOCOL.md` at this text is **0.8.4.18**, and the conformance-suite
-document it makes binding, `ENTITY-CORE-CONFORMANCE-SUITE.md`, is **1.4**.
+**Taken:** 2026-12-22 · **Source:** `entity-core-protocol` `specs/`, the whole tree, copied unchanged (exported from
+the commit, not from a worktree). `ENTITY-CORE-PROTOCOL.md` at this text is **0.8.5**, the protocol's release text, and
+the conformance-suite document it makes binding, `ENTITY-CORE-CONFORMANCE-SUITE.md`, is **1.4**.
 
 **This is a pin, not a track.** Nothing here is edited, and nothing is re-synced in place. When upstream moves, a new
 version directory is taken and the pin moves to it; an older copy stays only while something in this repository still
 reads it (`spec-data/README.md`, rule 2).
 
-**Why this one:** it is the text the reference implementations build to as of this date. Against `v0.8.4.15`, one file
-moved: `ENTITY-CORE-PROTOCOL.md` folds three proposals. At 0.8.4.16 a grant grants what each of its entries grants: the
-entry that authorizes an access is the first that admits it, and a handler reads an entry's terms so that delegation
-cannot widen them (§3.6, §5.2). At 0.8.4.17, wording only: a key pair's form is its key type's (§1.2a, §1.4, §1.5,
-§8.1). At 0.8.4.18 a mint at a caller's request is judged as a delegation from the presented capability, and what is
-minted carries the delegation restrictions that remain (§4.4, §5.7 `mint_caveats`, §6.2 rule 4). Every other file is
-byte-identical.
+**Why this one:** it is the core's 0.8.5 release text. Against `v0.8.4.18`, two files moved. `ENTITY-CORE-PROTOCOL.md`
+folds two proposals. At 0.8.4.19 what a reader verifies with travels to it: an `authenticate`'s `grant` carries its
+token and signature, either end serves `renew`, a response to a request another peer authored carries the responder's
+identity, `validate` descends into named types, and a `put` answers a `system/hash` (§3.3, §3.10, §4.4, §6.3). At
+0.8.4.20 fourteen places where a copy disagreed with its home follow the home, among them a `revoke` of `ZERO_HASH`
+(§3.6), an unrepresentable temporal field (§5.2, §5.6), an identity that names no `key_type` (§1.5, §5.2, §5.5), and
+the reach of the peer's own act (§6.2, §6.8). 0.8.5 changes only the version line. `ENTITY-NATIVE-TYPE-SYSTEM.md` goes
+from 4.15 to 4.17: validation descends into a named type to every depth, bounded at 64 levels (§5, §15.3), and its copy
+of `core/envelope` follows the core's block. Every other file is byte-identical.
 
 | File | Version header | sha256 |
 |---|---|---|
@@ -23,8 +25,8 @@ byte-identical.
 | `channels/ENTITY-CHANNEL-TLS13.md` | 1.3 | `3b2cf07b5215aa664338ce8249a1b71d6f2197e263244a863e4c6075286c1e7f` |
 | `ENTITY-CBOR-ENCODING.md` | 1.18 | `16107fd79dd7c21f47f81e729f38cd18a9add171d2ebe83a9001983f99c05f0b` |
 | `ENTITY-CORE-CONFORMANCE-SUITE.md` | 1.4 | `002d6fe1e14eebc144bc75251fadc4e063fa5d1f85a153f7de4b970dcba544ef` |
-| `ENTITY-CORE-PROTOCOL.md` | 0.8.4.18 | `968d25c567ac1678facc657031c5e717407d0a5534a27803a2c4d727b3c96cb2` |
-| `ENTITY-NATIVE-TYPE-SYSTEM.md` | 4.15 | `e91e96a0cc8f3f0355f935c86b7ab7424c158abb053f21308e4da8467a476acc` |
+| `ENTITY-CORE-PROTOCOL.md` | 0.8.5 | `f911496a78353d2ee9efa97b37ddbf361c045704706eedafbdb6181a73cf0cfc` |
+| `ENTITY-NATIVE-TYPE-SYSTEM.md` | 4.17 | `1cdb6b36adf2285cae7febf5f20aba9b5abbed2f51dbbe1e8e442d8f3f65317b` |
 | `test-vectors/channel-bindings/CHANGELOG.md` | — | `5725e6caf64cbda4582727ae9d4781980db5b4cd41540d7458a9c2f3c227a10d` |
 | `test-vectors/channel-bindings/ecs-session-vectors.json` | — | `9039a18e24a9e549966259c2d77cefcb524b0782b0427bb8c3f8a20d028bf3a6` |
 | `test-vectors/channel-bindings/plain-binding-vectors.json` | — | `7dc8943c23e942eb35e7eba1e9281e4ca428125c50722de2012212be0e1dea1e` |

@@ -1,4 +1,4 @@
-"""Check-set §3.12, the rule-4 group (check set 0.11, reading ENTITY-CORE-PROTOCOL.md 0.8.4.18) — what the presented
+"""Check-set §3.12, the rule-4 group (check set 0.12, reading ENTITY-CORE-PROTOCOL.md 0.8.5) — what the presented
 chain's delegation caveats bind when p mints because a caller asked: `request`, `configure`, `register`, and the
 handshake under an entry a caller configured (§6.2 *Mints at a caller's request* rule 4, §5.7 `mint_caveats`, §4.4).
 

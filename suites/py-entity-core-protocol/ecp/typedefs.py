@@ -1,4 +1,4 @@
-"""Check-set §3.15 terms (check set 0.11, reading ENTITY-CORE-PROTOCOL.md 0.8.4.18), read from the pinned text: FLOOR
+"""Check-set §3.15 terms (check set 0.12, reading ENTITY-CORE-PROTOCOL.md 0.8.5), read from the pinned text: FLOOR
 (§9.5's 54 unconditional names), HOME(N) (the document §9.5's class line cites for N) and REF(N), N's definition there.
 
 §9.5: "each type has one definition, in the section its class cites". REF(N) is `{type: "system/type", data: D}`,

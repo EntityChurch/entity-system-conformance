@@ -514,6 +514,55 @@ def chain_pass_order(ctx):
                        "the earlier pass decides in each pair", arm_controls=own)
 
 
+@item("CORE-CHAIN-TIME-PASS-1", SEC, "capability/chain_unrepresentable_time_is_pass_1_after_collection")
+def chain_time_pass(ctx):
+    """§5.2's chain step, §5.6 ingest: a temporal field that is not a primitive/uint is refused in pass 1, after the
+    chain is collected and before pass 2; it is never validity, which follows scope and handler resolution. Two faults
+    per arm, each arm with its own control (one fault removed)."""
+    st = Seat(ctx, need=[NEED_PROBE])
+    res, ctl_res = {}, {}
+    try:
+        st.antecedent()
+        e0 = st.C0()
+
+        def under(cap, inc, **kw):
+            return st.call(st.probe_env(cap, inc, **kw))
+        # (c) collection first: the negative link's own `parent` is under a format the peer does not run
+        Xc, ic = st.child(st.G, [e0], check=False, expires_at=-1, parent_field=F2())
+        Xc0, ic0 = st.child(st.G, [e0], check=False, expires_at=-1)
+        res["c"], ctl_res["c"] = under(Xc, st.G_inc + ic), under(Xc0, st.G_inc + ic0)
+
+        # (p) pass 1 before pass 2: the negative link is interior; the leaf's granter is under an unrun format
+        def p_chain(**c1):
+            C1, i1 = st.child(st.G, [e0], check=False, **c1)
+            L, iL = st.child(C1, [e0], check=False, granter_field=F2())
+            return L, st.G_inc + i1 + iL
+        res["p"], ctl_res["p"] = under(*p_chain(expires_at=-1)), under(*p_chain())
+
+        # (v) not validity: at a handler nothing registers, a negative field is the chain's; an expired one is not
+        uri = "system/cnf-unregistered-%s" % secrets.token_hex(4)
+        Xv, iv = st.child(st.G, [e0], check=False, expires_at=-1)
+        Xe, ie = st.child(st.G, [e0], check=False, created_at=st.t0() - 20 * MIN, expires_at=st.t0() - 10 * MIN)
+        res["v"], ctl_res["v"] = under(Xv, st.G_inc + iv, uri=uri), under(Xe, st.G_inc + ie, uri=uri)
+    finally:
+        st.close()
+    want = {"c": (400, "unsupported_content_hash_format"), "p": (403, "capability_denied"),
+            "v": (403, "capability_denied")}
+    wctl = {"c": (403, "capability_denied"), "p": (400, "unsupported_content_hash_format"),
+            "v": (404, "handler_not_found")}
+    arms, own = [], {}
+    for k in ("c", "p", "v"):
+        out, o = _exp(res[k], *want[k])
+        if k == "v" and S.refused_as(res[k], 404, "handler_not_found"):
+            o = dict(o, note="404: the field was read where validity is, after handler resolution (§5.2)")
+        arms.append((k, out, o))
+        own[k] = "differed" if S.refused_as(ctl_res[k], *wctl[k]) else "same"
+    return arms_result(arms, ctl(True, all(v == "differed" for v in own.values()),
+                                 {k: _s(v) for k, v in ctl_res.items()}),
+                       "the unrepresentable time is pass 1's: after collection, before pass 2, never validity",
+                       arm_controls=own)
+
+
 # ================================================================ a key type the peer does not verify (§1.5)
 
 # §1.5's table, (string, code, public-key bytes): allocated or Reserved codes no floor peer is required to verify, and
@@ -610,6 +659,75 @@ def keytype_granter(ctx):
     return Result(out, "a delegating granter whose key_type the peer does not verify: 400 unsupported_key_type"
                   if out == "PASS" else "not 400 unsupported_key_type", dict(o, key_type=U.key_type),
                   ctl(True, S.refused_as(rc, 403, "capability_denied"), {"ed25519_granter_bad_signature": _s(rc)}))
+
+
+class NoKeyType(Unverifiable):
+    """An identity entity that names no `key_type` string (§1.5): the member absent, or present and not text. Its
+    signatures are random bytes; it verifies nothing."""
+
+    def __init__(self, arm):
+        d = {"public_key": secrets.token_bytes(32)}
+        if arm == "n":
+            d["key_type"] = 0                    # present, an unsigned integer: not a string
+        self.key_type, self.sig_len = d.get("key_type"), 64
+        self.peer = model.entity("system/peer", d)
+        self.hash = self.peer["content_hash"]
+        self.peer_id = None
+
+
+@item("CORE-KEYTYPE-ABSENT-AUTHOR-1", SEC, "security/keytype_author_names_no_key_type_401")
+def keytype_absent_author(ctx):
+    """§1.5, §5.2 step 2: an author whose identity entity names no key_type string verifies nothing: 401."""
+    st = Seat(ctx, need=[NEED_PROBE])
+    res, ctl_res = {}, {}
+    try:
+        st.antecedent()
+        for k in ("a", "n"):
+            res[k] = st.call(st.probe_env(st.G, st.G_inc, author=NoKeyType(k)))
+            # the control: the same request, the author's key_type a string §1.5 does not list
+            ctl_res[k] = st.call(st.probe_env(st.G, st.G_inc, author=Unverifiable(*UNLISTED_KEY_TYPE)))
+    finally:
+        st.close()
+    arms, own = [], {}
+    for k in ("a", "n"):
+        out, o = _exp(res[k], 401, "authentication_failed")
+        if S.refused_as(res[k], 400, "unsupported_key_type"):
+            o = dict(o, note="refused for its key type: §1.5 refuses none for naming no key_type string")
+        arms.append((k, out, o))
+        own[k] = "differed" if S.refused_as(ctl_res[k], 400, "unsupported_key_type") else "same"
+    return arms_result(arms, ctl(True, all(v == "differed" for v in own.values()),
+                                 {k: _s(v) for k, v in ctl_res.items()}),
+                       "an author naming no key_type string: 401 authentication_failed", arm_controls=own)
+
+
+@item("CORE-KEYTYPE-ABSENT-GRANTER-1", SEC, "security/keytype_granter_names_no_key_type_403_capability_denied")
+def keytype_absent_granter(ctx):
+    """§1.5, §5.5: a delegating link whose single-sig granter's identity entity names no key_type string: 403."""
+    st = Seat(ctx, need=[NEED_PROBE])
+    res, ctl_res = {}, {}
+    try:
+        st.antecedent()
+        e0 = st.C0()
+
+        def chain_by(X):
+            C1, i1 = st.child(st.G, [e0], grantee=X.hash, check=False)
+            L, iL = st.child(C1, [e0], granter=X, grantee=st.S.hash, check=False)
+            return L, st.G_inc + i1 + iL
+        for k in ("a", "n"):
+            res[k] = st.call(st.probe_env(*chain_by(NoKeyType(k))))
+            ctl_res[k] = st.call(st.probe_env(*chain_by(Unverifiable(*UNLISTED_KEY_TYPE))))
+    finally:
+        st.close()
+    arms, own = [], {}
+    for k in ("a", "n"):
+        out, o = _exp(res[k], 403, "capability_denied")
+        if S.refused_as(res[k], 400, "unsupported_key_type"):
+            o = dict(o, note="refused for its key type: §1.5 refuses none for naming no key_type string")
+        arms.append((k, out, o))
+        own[k] = "differed" if S.refused_as(ctl_res[k], 400, "unsupported_key_type") else "same"
+    return arms_result(arms, ctl(True, all(v == "differed" for v in own.values()),
+                                 {k: _s(v) for k, v in ctl_res.items()}),
+                       "a delegating granter naming no key_type string: 403 capability_denied", arm_controls=own)
 
 
 @item("CORE-CHAIN-LINK-TYPE-1", SEC, "security/chain_presented_entity_of_another_type_403_capability_denied (arm l), "

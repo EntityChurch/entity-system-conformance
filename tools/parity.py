@@ -94,34 +94,9 @@ HELD = {
     # which validate-peer scores it at any peer makes it ours.
     # Every 12-07 entry was ruled by arch `-08-q` and the checks rewritten to the rulings (go e34e032c); run n
     # (0.8.4.14) bears out none of them, so they are gone. History: this file at 06a75ed.
-    "capability/revoke_rejects_zero_token": ("disagree",
-        "CSF-100, held for the fold: the pinned text refuses no `revoke` of `ZERO_HASH`, and our item scores it so; "
-        "validate-peer scores core `-C` Am. 5 row 59 (`400 invalid_params`), which arch ruled stands (`-09-p` §1, "
-        "withdrawing `-08-q`'s `200`) and which folds at the next core cut. Not a peer defect. Clears at that re-pin"),
-    "capability/revoke_token_zero_hash_400_invalid_params": ("disagree",
-        "as `revoke_rejects_zero_token`: the same drive, from the same row 59"),
-    # validate-peer's rows from unfolded proposals (core `-M`, `-C` Am. 5 row 60), as each check's run citation names
-    # them; protocol 449a886 has both under docs/proposals/active/.
-    "security/authenticate_grant_carries_what_verifies_it": ("draft", "core `-M` DRAFT 1 M1, row AUTH-GRANT-1"),
-    "security/response_to_another_author_carries_the_responders_identity": ("draft",
-        "core `-M` DRAFT 1 M2, row RESP-IDENT-1"),
-    "tree_operations/put_answers_the_bound_hash_as_a_system_hash": ("draft", "core `-M` DRAFT 1 M4, row PUT-RESULT-1"),
-    "tree_operations/put_removal_answers_zero_hash": ("draft", "core `-M` DRAFT 1 M4, row PUT-RESULT-2"),
-    "capability/chain_unrepresentable_time_is_pass_1_after_collection": ("draft", "core `-C` DRAFT 1 Am. 5 row 60"),
-    # added to validate-peer after run o (oracle e76822a4, run p): core `-M` Am. 1 rows, ruled and not folded.
-    "security/refusal_to_another_author_carries_the_responders_identity": ("draft",
-        "core `-M` DRAFT 1 M2 as amended (Am. 1), row RESP-IDENT-2"),
-    "security/renew_served_by_the_dialing_end": ("draft", "core `-M` DRAFT 1 M1 as amended (Am. 1), row RENEW-DIALER-1"),
-    "security/renew_of_an_empty_assembly_is_an_empty_grant": ("draft",
-        "core `-M` DRAFT 1 M1 as amended (Am. 1), row RENEW-EMPTY-1"),
-    # added to validate-peer after run u: core `-C` Am. 9 row 69, unfolded. 0.8.4.18 §1.5 refuses a `key_type` STRING the
-    # peer does not verify; an identity naming no `key_type` is not addressed, and -C Am. 9 calls rows 65-69 places
-    # a text-only build could not derive.
-    "security/keytype_author_names_no_key_type_401": ("draft", "core `-C` DRAFT 1 Am. 9 §15 row 69 (author)"),
-    "security/keytype_granter_names_no_key_type_403_capability_denied": ("draft",
-        "core `-C` DRAFT 1 Am. 9 §15 row 69 (single-sig granter)"),
-    # core `-N` folded at 0.8.4.18 (protocol 13c85e0): its six CAVEAT-MINT draft holds are cleared; the
-    # CORE-MINT-CAVEAT-* items name them and the five rows validate-peer added since.
+    # Cleared at the 0.8.5 re-pin (check set 0.12): core `-M` folded at 0.8.4.19 and `-C` rows 57-70 at 0.8.4.20, so
+    # the seven `-M` draft holds, `-C` row 60, row 69 (x2) and CSF-100's two (row 59) are items now. History: this
+    # file at 1ec0519.
     # core -F (folded): validate-peer INCONCLUSIVE at every peer, "the target exposes no naming of an identity's roots
     # that this harness can call" (run u). For arch: define a naming surface, or rule the obligation not wire-testable.
     "security/withdrawal_naming_counts_an_entry_its_readers_refuse": ("oracle-inconclusive",

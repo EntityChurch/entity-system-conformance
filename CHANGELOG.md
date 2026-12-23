@@ -5,8 +5,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+**The number.** `0.8.5`. This repository's version follows the Entity Core Protocol's release line, as `0.8.4` set
+out: the number is the protocol release the check set reads. The check set reads `ENTITY-CORE-PROTOCOL.md` 0.8.5, the
+protocol's release text, so this release takes its number. It is not a coverage claim, and it is not a statement about
+whether this release breaks anything, which the next paragraph answers on its own.
+
+**Is it breaking?** Asked as three questions against the public surface stated in `AGENTS.md`. Part of that surface
+was removed: yes, eight check-set item ids are retired. A behaviour an existing caller can notice: yes, some items
+now expect a different outcome, and some arms that passed now report `inconclusive`. A format something else pins: no,
+since the verdict document only gained optional fields. The specification snapshot the check set reads moved, and two
+superseded snapshots are no longer carried.
+
+### Changed in ways that can break an existing caller
+
+- **Eight check-set item ids are retired**, never reissued: `CORE-GRANT-REPLACED-1` to `-5` and
+  `CORE-HANDSHAKE-DIALER-REPLACED-1` (the text no longer has a fresh mint revoke the token it replaces), plus
+  `CORE-CHAIN-ROOT-SIGNATURE-1` and `CORE-CAP-REVOKE-REASON-1` (each folded into the arms of another item). *A result
+  keyed to one of them is not produced again. It still means what it meant against the text it read. A consumer that
+  joins on item id must stop expecting these.*
+- **Some items expect a different outcome**, because the text they read moved, or because an item had been narrowed and
+  its reading was restored. The largest change is that a mint revokes nothing: `CORE-GRANT-EARLIER-LIVE-1` to `-3`
+  expect the earlier token to stay live. The rest are listed per check-set version under *Check set* below. *A consumer
+  that compared a peer's outcome on an item across releases must compare within one check-set version.*
+- **Rule 4 applies to every arm.** An arm whose negative control came out `same` reports `inconclusive`, not `PASS`.
+  *A consumer that counted arm passes will count fewer of them.*
+- **The check set reads `ENTITY-CORE-PROTOCOL.md` 0.8.5** (pinned under `spec-data/entity-core-protocol/v0.8.5/`).
+  The `v0.8.4` and `v0.8.3.41` snapshots are no longer carried; `.release-removals` says where to find them.
+
 ### Check set
 
+- **0.12**: the document reads `ENTITY-CORE-PROTOCOL.md` 0.8.5, the protocol's release text, named by version and
+  sha256; the conformance-suite document is still 1.4. Two of the pinned documents moved since 0.8.4.18: the core, and
+  `ENTITY-NATIVE-TYPE-SYSTEM.md` (4.15 to 4.17). The core folds what a reader verifies with travels to it (an
+  `authenticate`'s `grant` carries its token and signature, either end serves `renew`, a response to a request another
+  peer authored carries the responder's identity, `validate` descends into named types, a `put` answers a
+  `system/hash`), and fourteen places where a copy disagreed with its home now follow the home.
+  - `CORE-CAP-REVOKE-ZERO-TOKEN-1` **expects a different outcome**: a `revoke` whose `token` is `ZERO_HASH` is
+    `400 invalid_params` and writes no marker (§3.6 now names the case). It expected `200` and the marker, which
+    finding CSF-100 had decided from the earlier text. Its control is a hash one byte from `ZERO_HASH`, answered `200`.
+  - Fifteen quotations in fourteen items no longer matched the text, and each is restated. No other expectation moves.
+  - New, ten items: an `authenticate` that carries `grant` carries the token, the signature over it and the
+    initiator's identity (`CORE-HANDSHAKE-DIALER-GRANT-CARRIED-1`); the dialing end serves `renew`
+    (`CORE-RENEW-DIALER-1`), and a `renew` where floor and policy give nothing is `200` with a grant covering nothing
+    (`CORE-RENEW-EMPTY-1`); a response, and a refusal from member types on, to a request whose `author` is not the
+    session's peer carries the responder's identity entity (`CORE-RESPONSE-IDENTITY-1`, `-2`); a `put` answers a
+    `system/hash` of what it bound, and `ZERO_HASH` after a removal (`CORE-TREE-PUT-RESULT-1`, `-2`); an unrepresentable
+    temporal field is refused in the chain step's first pass, after collection and never as validity
+    (`CORE-CHAIN-TIME-PASS-1`); an identity entity that names no `key_type` string is `401` as an author and
+    `403 capability_denied` as a granter, never `400 unsupported_key_type` (`CORE-KEYTYPE-ABSENT-AUTHOR-1`,
+    `-GRANTER-1`).
+  - The items whose subject is the peer as the one that dials can send it a `connect:renew` on the connection it
+    opened, by the seat a party on a `plain` path has (`ENTITY-CHANNEL-PLAIN` §3). That party still holds no key and
+    signs nothing.
+- **Breaking?** Yes for 0.12 on its own: one item's expectation moves (`CORE-CAP-REVOKE-ZERO-TOKEN-1`). No item id is
+  retired.
 - **0.11**: the document reads `ENTITY-CORE-PROTOCOL.md` 0.8.4.18, named by version and sha256; the conformance-suite
   document is still 1.4. Of everything the check set pins, only the core moved. It folds three changes: a grant grants
   what each of its entries grants, and a handler reads an entry's terms so that delegation cannot widen them (§3.6,

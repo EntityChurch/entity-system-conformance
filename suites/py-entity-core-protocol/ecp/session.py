@@ -545,6 +545,12 @@ def refused_as(r, status, code):
     return isinstance(r, Response) and r.status == status and r.code == code and r.signed and r.names_sent
 
 
+def refused_coded(r):
+    """A signed, coded 4xx naming the request: a negative control's refusal (GUIDE-CONFORMANCE §2.4a asks the negative
+    half to be refused, not refused with a particular code; where the code is an obligation, another arm scores it)."""
+    return isinstance(r, Response) and 400 <= r.status < 500 and bool(r.code) and r.signed and r.names_sent
+
+
 def ev_summary(x):
     if isinstance(x, Response):
         return x.summary()

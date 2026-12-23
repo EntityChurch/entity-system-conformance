@@ -74,6 +74,7 @@ only thing two instruments share and so the only thing a comparison can join on.
       "observed":     { },                        / what was seen: status, code, the deciding field /
       "control":      { "ran": true, "outcome": "differed", "observed": { } },
       "arms":         { "a": "PASS", "b": "FAIL" },   / optional: each named arm's outcome /
+      "arm_controls": { "a": "differed" },        / optional: an arm's own control, rule 7 /
       "peer_attributable": true,
       "message":      "..."
   } ]
@@ -86,7 +87,7 @@ only thing two instruments share and so the only thing a comparison can join on.
 **A consumer that reads only JSON** gets a JSON rendering derived from the `.diag` by a converter
 outside the suite. The rendering is never the verdict: the `.diag` and `.cbor` are.
 
-**Six rules on it:**
+**Seven rules on it:**
 
 1. **`item_id` is the join key.** A result without one cannot be compared with another instrument's.
    `oracle_check` is copied from the item, never computed by the suite, and it is never authority.
@@ -103,6 +104,10 @@ outside the suite. The rendering is never the verdict: the `.diag` and `.cbor` a
    join an instrument whose check drives one arm to that arm, rather than to the whole item.
 6. **`peer_attributable` is per result.** An item run against the suite's own computation (a
    known-answer vector) does not score the peer.
+7. **`arm_controls` is optional: each arm's own negative control**, where the item gives its arms different
+   controls. Each key is an arm name, each value a `control.outcome` from rule 4. Rule 4 then applies arm by arm: an
+   arm's `PASS` stands only if its own control discriminated. Where it is absent, every arm is judged by `control`,
+   so an arm `PASS` under a control that came out `same` is `inconclusive`, whatever the item's outcome.
 
 ---
 

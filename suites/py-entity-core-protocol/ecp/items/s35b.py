@@ -817,6 +817,11 @@ def member_extension_not_core(ctx):
 
 # ---------------------------------------------------------------- signatures: any candidate
 
+class _Unplaceable(Skip):
+    """The genuine signature's key sits so near one end of the key order that no random extra one lands beyond it.
+    A property of that one key, not of the peer: the caller rebuilds the genuine signature and tries again."""
+
+
 def _place(make, key_of, genuine_key, before):
     """Call make() until the entity it returns has a canonical included-key position before/after genuine_key."""
     for _ in range(4000):
@@ -824,7 +829,7 @@ def _place(make, key_of, genuine_key, before):
         k = key_of(e)
         if (cbor.key_order([cbor.encode(k), cbor.encode(genuine_key)])[0] == cbor.encode(k)) == before:
             return e
-    raise Skip("suite: could not place an extra signature %s the genuine one" % ("before" if before else "after"))
+    raise _Unplaceable("suite: could not place an extra signature %s the genuine one" % ("before" if before else "after"))
 
 
 @item("CORE-SIGNATURE-ANY-AUTHOR-1", SEC, "session_layer/session_amend_d5_any_author_signature_suffices")
@@ -832,31 +837,42 @@ def signature_any_author(ctx):
     b = Bench(ctx, "anyauthor")
     A = ctx.ident
     arms = []
+
+    def extra_for(kind, root_h, gk, before, extra_peer):
+        if kind == "i_signer_A_invalid":
+            return _place(lambda: A.signature_entity(root_h, sig=secrets.token_bytes(64)),
+                          lambda x: x["content_hash"], gk, before)
+        if kind == "ii_signer_B_invalid":
+            Bi = ctx.ident2
+            extra_peer.append(Bi.peer)
+            return _place(lambda: Bi.signature_entity(root_h, sig=secrets.token_bytes(64)),
+                          lambda x: x["content_hash"], gk, before)
+        holder = {}
+
+        def mk():
+            Bi = model.Identity(secrets.token_bytes(32))
+            holder["B"] = Bi
+            return Bi.signature_entity(root_h)
+        e = _place(mk, lambda x: x["content_hash"], gk, before)
+        extra_peer.append(holder["B"].peer)
+        return e
+
     try:
         for kind in ("i_signer_A_invalid", "ii_signer_B_invalid", "iii_signer_B_valid"):
             for before in (True, False):
-                R = b.R()
-                n_before = model.name_of(R)
-                root_h = R["root"]["content_hash"]
-                gk = sig_key(R, root_h, A.hash)
-                extra_peer = []
-                if kind == "i_signer_A_invalid":
-                    e = _place(lambda: A.signature_entity(root_h, sig=secrets.token_bytes(64)),
-                               lambda x: x["content_hash"], gk, before)
-                elif kind == "ii_signer_B_invalid":
-                    Bi = ctx.ident2
-                    e = _place(lambda: Bi.signature_entity(root_h, sig=secrets.token_bytes(64)),
-                               lambda x: x["content_hash"], gk, before)
-                    extra_peer = [Bi.peer]
-                else:
-                    holder = {}
-
-                    def mk():
-                        Bi = model.Identity(secrets.token_bytes(32))
-                        holder["B"] = Bi
-                        return Bi.signature_entity(root_h)
-                    e = _place(mk, lambda x: x["content_hash"], gk, before)
-                    extra_peer = [holder["B"].peer]
+                for attempt in range(5):
+                    R = b.R()
+                    n_before = model.name_of(R)
+                    root_h = R["root"]["content_hash"]
+                    gk = sig_key(R, root_h, A.hash)
+                    extra_peer = []
+                    try:
+                        e = extra_for(kind, root_h, gk, before, extra_peer)
+                        break
+                    except _Unplaceable:
+                        if attempt == 4:
+                            raise
+                        # a fresh R carries a fresh genuine signature, and with it a fresh key position
                 R["included"][e["content_hash"]] = e
                 for pe in extra_peer:
                     R["included"][pe["content_hash"]] = pe
@@ -905,6 +921,17 @@ class LinkBench(Bench):
 
 @item("CORE-SIGNATURE-ANY-LINK-1", SEC, "session_layer/session_amend_f159_any_link_signature_suffices")
 def signature_any_link(ctx):
+    # The genuine signatures are fixed by the setup (the peer's over its token, A's over C). One that sits at an end of
+    # the key order leaves an arm unplaceable; a fresh setup gives fresh ones.
+    for attempt in range(3):
+        try:
+            return _signature_any_link_once(ctx)
+        except _Unplaceable:
+            if attempt == 2:
+                raise
+
+
+def _signature_any_link_once(ctx):
     b = LinkBench(ctx, "anylink")
     A, D = ctx.ident, ctx.ident4
     arms = []
@@ -949,8 +976,13 @@ def signature_any_link(ctx):
         rc = b.s.call(Rc)
     finally:
         b.close()
-    return arms_result(arms, ctl(True, S.refused_as(rc, 403, "capability_denied"), S.ev_summary(rc)),
-                       "any verifying signature by a link's granter suffices")
+    # The control shows the arms' 200 rests on a verifying signature: a refusal does that. The same input is arm (n),
+    # scored on the code the chain step gives a link no signature by whose granter verifies (§5.2)
+    arms.append(("n", "PASS" if S.refused_as(rc, 403, "capability_denied") else "FAIL", S.ev_summary(rc)))
+    return arms_result(arms, ctl(True, S.refused_coded(rc), S.ev_summary(rc)),
+                       "any verifying signature by a link's granter suffices, and none is 403 capability_denied",
+                       arm_controls={"C": "differed" if S.refused_coded(rc) else "same",
+                                     "G": "differed" if S.refused_coded(rc) else "same", "n": "differed"})  # (n) against R0, 200 by setup
 
 
 @item("CORE-DISPATCH-ZERO-GRANTEE-1", SEC, "session_layer/session_amend_f135_zero_grantee_401")

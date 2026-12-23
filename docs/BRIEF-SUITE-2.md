@@ -1,5 +1,9 @@
 # BRIEF — building suite 2
 
+> **Superseded.** This document describes suites built against the earlier requirement format
+> (`requirements/`), which the check-set document replaced. To build a suite from the check set, read
+> [`docs/RECIPE-SUITE.md`](RECIPE-SUITE.md). This file is kept until the requirement format is archived.
+
 **For the session that builds it.** Prepared 2026-09-16 by the session that had just worked on
 suite 1, which is exactly why that session did not build this.
 

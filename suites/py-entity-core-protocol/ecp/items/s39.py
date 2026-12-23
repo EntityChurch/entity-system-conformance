@@ -524,9 +524,7 @@ def authz_no_catchall(ctx):
     finally:
         st.close()
     a_r = _exp(rr, 403, "capability_denied")
-    a_i = _exp(ri, 403, "capability_denied")
-    if a_i[0] != "PASS" and S.refused_as(ri, 401, "unresolvable_grantee"):
-        a_i = ("inconclusive", dict(a_i[1], note="401 unresolvable_grantee on (i): inconclusive (finding CSF-80)"))
+    a_i = _exp(ri, 403, "capability_denied")      # CSF-80, ruled: capability_denied only; 401 is FAIL
     arms = [("r_root_granter_omitted", ) + a_r, ("i_interior_granter_omitted",) + a_i]
     differed = st.probe_ok(rr_c) and st.probe_ok(ri_c)
     return arms_result(arms, ctl(True, differed, {"r_identity_carried": _s(rr_c), "i_identity_carried": _s(ri_c)}),
@@ -602,15 +600,9 @@ def authz_expired(ctx):
         rr = st.call(st.probe_env(Te, ite))
     finally:
         st.close()
-    # (i): C1's empty interval also starts in the future. §5.5's prose gives both codes; its per-level loop tests the
-    # empty interval first (capability_expired), while §5.2 step 4, which emits these codes on the request path, tests
-    # not_yet_valid first (capability_not_yet_valid). Either code is inconclusive until the text decides (CSF-86).
-    oi = _s(ri)
-    if S.refused_as(ri, 403, "capability_expired") or S.refused_as(ri, 403, "capability_not_yet_valid"):
-        out_i = "inconclusive"
-        oi["note"] = "a future empty interval: capability_expired and capability_not_yet_valid both have text (CSF-86)"
-    else:
-        out_i = "FAIL"
+    # (i): C1's empty interval also starts in the future. CSF-86, ruled: an empty interval is valid at no instant, so
+    # it is expired whatever its start (§5.5's prose and its per-level loop); capability_not_yet_valid is FAIL.
+    out_i, oi = _exp(ri, 403, "capability_expired")
     if rie is None:
         arm_ie = ("ie_interior_empty_interval_in_window", "inconclusive",
                   {"not_constructible": "the hello declares no skew_ms of at least 10 s (%r), so no instant is inside "
@@ -781,13 +773,8 @@ def authz_order(ctx):
             ("a2_scope_before_expired_granter_frame",) + _exp(drive["a2"], 403, "capability_denied"),
             ("b_scope_before_not_yet_valid",) + _exp(drive["b"], 403, "capability_denied")]
     rc = drive["c"]
-    if S.refused_as(rc, 403, "capability_denied"):
-        arms.append(("c_scope_before_revoked", "PASS", _s(rc)))
-    elif S.refused_as(rc, 403, "capability_revoked"):
-        arms.append(("c_scope_before_revoked", "inconclusive", dict(_s(rc), note="capability_revoked: inconclusive "
-                                                                    "(finding CSF-78)")))
-    else:
-        arms.append(("c_scope_before_revoked", "FAIL", _s(rc)))
+    # CSF-78, ruled: scope precedes revocation (§5.2's order), so capability_denied only; capability_revoked is FAIL
+    arms.append(("c_scope_before_revoked",) + _exp(rc, 403, "capability_denied"))
     arms.append(("d_expired_before_revoked",) + _exp(drive["d"], 403, "capability_expired"))
     want = {"a1": (403, "capability_expired"), "a2": (403, "capability_expired"), "b": (403, "capability_not_yet_valid"),
             "c": (403, "capability_revoked"), "d": (403, "capability_revoked")}
@@ -899,10 +886,7 @@ def authz_record_order(ctx):
         exact = all(S.refused_as(r, *want[k][0]) for r in answers)
         if exact:
             out = "PASS"
-        elif k == "c" and all(S.refused_as(r, 403, "capability_revoked") for r in answers):
-            out = "inconclusive"
-            o["note"] = "capability_revoked held and dropped: inconclusive (finding CSF-78)"
-        else:
+        else:                       # (c): CSF-78, ruled: capability_denied only; capability_revoked is FAIL
             out = "FAIL"
             o["codes"] = codes
         if k == "s":

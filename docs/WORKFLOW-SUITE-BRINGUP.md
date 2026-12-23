@@ -1,5 +1,9 @@
 # WORKFLOW — bringing up a conformance suite, end to end
 
+> **Superseded.** This document describes suites built against the earlier requirement format
+> (`requirements/`), which the check-set document replaced. To build a suite from the check set, read
+> [`docs/RECIPE-SUITE.md`](RECIPE-SUITE.md). This file is kept until the requirement format is archived.
+
 **What this is.** The sequence for standing up a new independent test suite, from "we have a
 specification" to "we have a second opinion we can trust." Ten stages. Each one says what it
 produces, what enforces it, and — **the reason this document exists** — whether that stage is

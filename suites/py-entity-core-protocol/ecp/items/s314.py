@@ -254,14 +254,9 @@ def multisig_root_only(ctx):
         ms.close()
     arms = []
     for k, r in (("l", rl), ("i", ri)):
-        o = _s(r)
-        if S.refused_as(r, 403, "capability_denied"):
-            # the link also fails linkage, at the same step with the same code (§3.6): a peer with no root-only test
-            # answers the same, so the item cannot score the obligation in its title
-            out, o["note"] = "inconclusive", "M3 root-only not separable from linkage"
-        else:
-            out = "FAIL"
-        arms.append((k, out, o))
+        # the emitted answer is the obligation (§5.2: "MUST emit the first failing step's code"); M3 and linkage
+        # both give it, and which of them ran first is not observable and not asked
+        arms.append((k, "PASS" if S.refused_as(r, 403, "capability_denied") else "FAIL", _s(r)))
     return arms_result(arms, ctl(True, st.probe_ok(cl) and st.probe_ok(ci), {"l_prime": _s(cl), "i_prime": _s(ci)}),
                        "a multi-granter link with a parent: 403")
 
@@ -308,11 +303,17 @@ def multisig_form_order(ctx):
     finally:
         ms.close()
     c = {"f_prime": _s(rf2)}
-    ok = S.refused_as(rf2, 400, "unsupported_content_hash_format") and code(rf) != code(rf2)
+    ok_f = S.refused_as(rf2, 400, "unsupported_content_hash_format") and code(rf) != code(rf2)
+    ok = ok_f
+    # each arm by its own control (contract rule 7): (f) by (f'), (ms) and (is) by R0
+    per = {"f": "differed" if ok_f else "same"}
     if c_r0 is not None:
         c["R0"] = _s(c_r0)
-        ok = ok and st.probe_ok(c_r0)
-    return arms_result(arms, ctl(True, ok, c), "M3 before the constituent signatures and the signers' format")
+        ok_r0 = st.probe_ok(c_r0)
+        ok = ok and ok_r0
+        per.update({k: "differed" if ok_r0 else "same" for k in ("ms", "is")})
+    return arms_result(arms, ctl(True, ok, c), "M3 before the constituent signatures and the signers' format",
+                       arm_controls=per)
 
 
 # ================================================================ how many must sign (M4)

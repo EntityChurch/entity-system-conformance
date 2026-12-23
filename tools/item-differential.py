@@ -99,6 +99,38 @@ def floor_check(prefix: str, name: str, suffix: str) -> str:
     return prefix + name.replace("/", "_").replace("-", "_") + suffix
 
 
+# Every parenthesis that follows a check name in an `oracle_check` cell is one of these, or the cell is refused: an
+# annotation the parser does not read used to be dropped, which turned `` `x/y` (ms) `` — meant as an arm join — into a
+# join of the WHOLE item (2026-12-07 audit, X4.1). Closed vocabulary:
+#   arm      `(arm l)` / `(arms a1, a2)`                       the check is compared with those arms
+#   partial  `(part…)`, `(… half)`, `(… arm …)`, `(… control …)`  the check covers part of the item: read by hand
+#   conjunct `(… conjunct …)`                                    the item drives one conjunct of a wider check: whole join
+ANNOTATION_KINDS = ("arm", "partial", "conjunct")
+
+
+def annotations(cell: str) -> list[tuple[str, str, str]]:
+    """(check, kind, text) for every parenthesised annotation directly after a check name. Raises on one it cannot read."""
+    out = []
+    for m in re.finditer(r"`([a-z][a-z0-9_]*/[a-z0-9_.{}]+)`\s*(?=\()", cell):
+        i, depth = m.end(), 0
+        for j in range(i, len(cell)):
+            depth += {"(": 1, ")": -1}.get(cell[j], 0)
+            if depth == 0:
+                break
+        ann = cell[i:j + 1]
+        if re.fullmatch(r"\(arms?\s+[A-Za-z0-9_]+(?:\s*,\s*[A-Za-z0-9_]+)*\)", ann):
+            kind = "arm"
+        elif PARTIAL.match(ann):
+            kind = "partial"
+        elif re.search(r"\bconjunct\b", ann):
+            kind = "conjunct"
+        else:
+            raise ValueError(f"`{m.group(1)}` {ann}: an annotation the join cannot read — write it as one of "
+                             "(arm x) · (arms x, y) · (part: …) · (… conjunct …), or move it out of the cell")
+        out.append((m.group(1), kind, ann))
+    return out
+
+
 def arm_joins(cell: str, floor: list[str]) -> dict[str, list[str]]:
     out = {m.group(1): [x.strip() for x in m.group(2).split(",")] for m in ARM_NOTE.finditer(cell)}
     for m in FLOOR_TEMPLATE.finditer(cell):
@@ -107,9 +139,36 @@ def arm_joins(cell: str, floor: list[str]) -> dict[str, list[str]]:
     return out
 
 
+def _control_ok(c) -> bool:
+    if isinstance(c, str):              # an `arm_controls` value: the outcome alone
+        return c in ("differed", "baseline-held", "not-constructible")
+    c = c if isinstance(c, dict) else {}
+    if c.get("ran"):
+        return c.get("outcome") in ("differed", "baseline-held")
+    return c.get("outcome") == "not-constructible"
+
+
+def discriminates(result: dict, arms: list[str] | None = None) -> bool:
+    """Suite contract rule 4, applied at the join so that no suite can slip past it: a PASS stands only if the negative
+    control came out differently (`differed`, or `baseline-held`), or the item declares none (`not-constructible`).
+    The suite applies it to the item's outcome; an arm's PASS needs it just as much (2026-12-07 audit, X4.2). For an
+    arm join, the arm's own control (`arm_controls`, contract rule 7) is read where the result reports one, so arms
+    with different controls are judged each by its own (X4.3); otherwise the item's."""
+    per = result.get("arm_controls") if isinstance(result.get("arm_controls"), dict) else {}
+    if arms and all(a in per for a in arms):
+        return all(_control_ok(per[a]) for a in arms)
+    return _control_ok(result.get("control"))
+
+
 def joined_outcome(it: dict, oc: str, result: dict | None) -> str | None:
     """The outcome a check is compared with: the item's, or, for an arm join, the worst of the named arms'. None
-    when the check is joined only partially (or by arm, and the result carries no such arm)."""
+    when the check is joined only partially (or by arm, and the result carries no such arm). A PASS whose control did
+    not discriminate is `inconclusive` (rule 4)."""
+    out = _joined(it, oc, result)
+    return "inconclusive" if out == "PASS" and not discriminates(result, it.get("arms", {}).get(oc)) else out
+
+
+def _joined(it: dict, oc: str, result: dict | None) -> str | None:
     if result is None:
         return None
     arms = it.get("arms", {}).get(oc)
@@ -165,6 +224,10 @@ def read_items(doc: Path) -> dict[str, dict]:
             continue
         if cur and line.startswith("| oracle_check |"):
             cell = line.split("|", 2)[2]
+            try:
+                annotations(cell)
+            except ValueError as e:
+                raise ValueError(f"{cur}: {e}") from None
             arms = arm_joins(cell, floor)
             it = items[cur]
             new = parse_oracle_cell(cell) + [oc for oc in arms if oc not in parse_oracle_cell(cell)]
@@ -282,10 +345,35 @@ def self_test() -> int:
         print(f"  FAIL arm_joins {aj}")
         ok = False
     it = {"partial": {"a/b"}, "arms": {"a/b": ["l"]}}
-    for res, want in [({"outcome": "FAIL", "arms": {"l": "PASS", "m": "FAIL"}}, "PASS"), ({"outcome": "FAIL"}, None),
-                      ({"outcome": "PASS", "arms": {"l": "SKIP"}}, "SKIP")]:
+    d = {"ran": True, "outcome": "differed"}
+    for res, want in [({"outcome": "FAIL", "arms": {"l": "PASS", "m": "FAIL"}, "control": d}, "PASS"),
+                      ({"outcome": "FAIL", "control": d}, None), ({"outcome": "PASS", "arms": {"l": "SKIP"}, "control": d}, "SKIP")]:
         if joined_outcome(it, "a/b", res) != want:
             print(f"  FAIL joined_outcome {res}: {joined_outcome(it, 'a/b', res)} != {want}")
+            ok = False
+    for cell, want in [(" `a/b` (arm l), `c/d` (part: x) |", [("a/b", "arm"), ("c/d", "partial")]),
+                       (" `a/b` (its *\"x\"* conjunct only) |", [("a/b", "conjunct")]), (" `a/b`, `c/d` |", [])]:
+        if [(c, k) for c, k, _ in annotations(cell)] != want:
+            print(f"  FAIL annotations {cell!r}: {annotations(cell)}")
+            ok = False
+    for cell in (" `a/b` (ms) |", " `a/b` (p1, k3) |", " `a/b` (its description says more; see CSF-1) |"):
+        try:
+            annotations(cell)
+            print(f"  FAIL annotations {cell!r}: an unreadable annotation was accepted (it would join the whole item)")
+            ok = False
+        except ValueError:
+            pass
+    diff, same, nc = ({"ran": True, "outcome": "differed"}, {"ran": True, "outcome": "same"},
+                      {"ran": False, "outcome": "not-constructible"})
+    for res, want in [({"outcome": "FAIL", "arms": {"l": "PASS"}, "control": same}, "inconclusive"),
+                      ({"outcome": "FAIL", "arms": {"l": "PASS"}, "control": diff}, "PASS"),
+                      ({"outcome": "FAIL", "arms": {"l": "FAIL"}, "control": same}, "FAIL"),
+                      ({"outcome": "PASS", "arms": {"l": "PASS"}, "control": nc}, "PASS"),
+                      ({"outcome": "PASS", "arms": {"l": "PASS"}, "control": {"ran": False, "outcome": "not-run"}}, "inconclusive"),
+                      ({"outcome": "FAIL", "arms": {"l": "PASS"}, "control": same, "arm_controls": {"l": "differed"}}, "PASS"),
+                      ({"outcome": "PASS", "arms": {"l": "PASS"}, "control": diff, "arm_controls": {"l": "same"}}, "inconclusive")]:
+        if joined_outcome(it, "a/b", res) != want:
+            print(f"  FAIL rule 4 at the join {res}: {joined_outcome(it, 'a/b', res)} != {want}")
             ok = False
     up = {"image_id": "i1", "commit": "c1", "posture": {"sha256": "p1"}}
     prov = {"instrument_identity": {"image_id": "ORACLE"}, "peer": up}   # the shape that fooled a search
@@ -293,7 +381,8 @@ def self_test() -> int:
         print("  FAIL build_key")
         ok = False
     print(f"item-differential self-test: {'OK' if ok else 'FAILED'} — cell parse (annotations are never joins), "
-          f"classify (incl. a disagreement across builds held NOT COMPARABLE; an oracle INCONCLUSIVE WARN and a "
+          f"annotations (a closed vocabulary; an unreadable one refuses), rule 4 at the join (an arm's PASS needs a "
+          f"discriminating control), classify (incl. a disagreement across builds held NOT COMPARABLE; an oracle INCONCLUSIVE WARN and a "
           f"suite-computed result compared with nothing), build identity")
     return 0 if ok else 1
 
@@ -311,7 +400,11 @@ def main() -> int:
     if not a.checkset.is_file():
         print(f"item-differential: could not look — no check-set document at {a.checkset}", file=sys.stderr)
         return 2
-    items = read_items(a.checkset)
+    try:
+        items = read_items(a.checkset)
+    except ValueError as e:
+        print(f"item-differential: could not look — {e}", file=sys.stderr)
+        return 2
     if not items:
         print("item-differential: could not look — the check-set document parsed to ZERO items", file=sys.stderr)
         return 2

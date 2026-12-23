@@ -6,7 +6,11 @@
     tools/peer-run.py up <peer> [--channel plain] [--posture open]
     tools/peer-run.py py [--cwd suites/<name>] <peer> -- <script.py> [args...]   pinned interpreter, in the peer's pod
     tools/peer-run.py local [--cwd suites/<name>] -- <script.py> [args...]      pinned interpreter, no peer, no network
-    tools/peer-run.py exec <peer> -- <argv...>                                   any argv, in the peer's pod
+    tools/peer-run.py local --image <image> [--cwd suites/<name>] -- <argv...>  any argv in <image>, no peer, no network
+    tools/peer-run.py exec [--image <image>] [--cwd suites/<name>] <peer> -- <argv...>
+                                                                                 any argv, in the peer's pod: in <image>
+                                                                                 (a suite's own runtime), else a minimal
+                                                                                 musl image (a static x86_64 binary)
     tools/peer-run.py oracle <peer> [-- <extra validate-peer args>]
     tools/peer-run.py identity <peer>
     tools/peer-run.py partner <peer> <other>                                     <other> as a second party in <peer>'s pod
@@ -442,8 +446,9 @@ def require_up(name: str):
 # ── clients in the pod ─────────────────────────────────────────────────────────────────────────────
 
 
-def client(name: str, argv: list[str], cwd: str = "", check=True) -> subprocess.CompletedProcess:
-    """argv[0] == 'python' runs the pinned interpreter. The repo is mounted read-only at /repo, output/ at /out."""
+def client(name: str, argv: list[str], cwd: str = "", check=True, image: str = "") -> subprocess.CompletedProcess:
+    """argv[0] == 'python' runs the pinned interpreter. The repo is mounted read-only at /repo, output/ at /out. `image`
+    runs argv in a suite's own image instead of the minimal musl one; it has no network either way."""
     if argv and argv[0] == "python":
         argv = ["/pyrt/ld-musl-x86_64.so.1", "--library-path", "/pyrt/python/lib",
                 "/pyrt/python/bin/python3.12", "-s", "-B", *argv[1:]]
@@ -451,7 +456,7 @@ def client(name: str, argv: list[str], cwd: str = "", check=True) -> subprocess.
     where = ["--pod", pod(name)] if name else ["--network", "none", "--userns=keep-id"]
     run = ["podman", "run", "--rm", *where, *NOLABEL, *CAPS,
            "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{ROOT}:/repo:ro", "-v", f"{OUT}:/out",
-           "-v", f"{PYRT}:/pyrt:ro", *env, "-w", f"/repo/{cwd}" if cwd else "/repo", musl_image(), *argv]
+           "-v", f"{PYRT}:/pyrt:ro", *env, "-w", f"/repo/{cwd}" if cwd else "/repo", image or musl_image(), *argv]
     return subprocess.run(run, text=True)
 
 
@@ -488,8 +493,10 @@ def main():
         sub.add_parser(c).add_argument("peer")
     for c in ("py", "exec", "oracle", "local"):
         s = sub.add_parser(c)
-        if c in ("py", "local"):
+        if c in ("py", "local", "exec"):
             s.add_argument("--cwd", default="")
+        if c in ("exec", "local"):
+            s.add_argument("--image", default="", help="run in this image (a suite's own runtime), not the minimal one")
         if c != "local":
             s.add_argument("peer")
         s.add_argument("rest", nargs=argparse.REMAINDER)
@@ -519,10 +526,11 @@ def main():
         sys.exit(client(a.peer, ["python", *rest], cwd=a.cwd, check=False).returncode)
     elif a.cmd == "local":
         ensure_pyrt()
-        sys.exit(client(None, ["python", *rest], cwd=a.cwd, check=False).returncode)
+        argv = rest if a.image else ["python", *rest]
+        sys.exit(client(None, argv, cwd=a.cwd, check=False, image=a.image).returncode)
     elif a.cmd == "exec":
         require_up(a.peer); ensure_pyrt()
-        sys.exit(client(a.peer, rest, check=False).returncode)
+        sys.exit(client(a.peer, rest, cwd=a.cwd, check=False, image=a.image).returncode)
     elif a.cmd == "oracle":
         sys.exit(oracle(a.peer, rest))
 

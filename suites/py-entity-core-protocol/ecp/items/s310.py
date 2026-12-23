@@ -231,7 +231,9 @@ def signature_algorithm_ignored(ctx):
         cl = st.call(st.probe_env(Cs, st.G_inc + [Cs, bad_l, st.S.peer]))
     finally:
         st.close()
-    ok = S.refused_as(ce, 401, "authentication_failed") and S.refused_as(cl, 403, "capability_denied")
+    # The control shows the carrying signature is the one verified: a refusal does that. Its code is recorded, and
+    # scored by the chain-signature items, not here (a link signature's code is §5.2a's row).
+    ok = S.refused_coded(ce) and S.refused_coded(cl)
     return arms_result(arms, ctl(True, ok, {"e1_bytes_altered": _s(ce), "l1_bytes_altered": _s(cl)}),
                        "a signature carrying `algorithm` is judged as if it had none")
 

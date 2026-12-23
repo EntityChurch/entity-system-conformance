@@ -11,7 +11,7 @@
 # (`entity-system-generator` ADR-0001): host python is stdlib-only; anything needing a third-party
 # library runs in a container. `lint` stays containerised so the interpreter version is pinned.
 
-.PHONY: help build corpus test fmt lint lint-native lint-version lint-version-selftest lint-ignored lint-sources lint-spec-data lint-requirements lint-items check clean \
+.PHONY: help build corpus test fmt lint lint-native lint-parity lint-version lint-version-selftest lint-ignored lint-sources lint-spec-data lint-requirements lint-items check clean \
         install-probe require-suite require-peers peers peer-identity inbox lint-inbox lint-suite-slot lint-codec-agreement \
         keystone-suite generator-suite core-go-suite \
         keystone-s1 keystone-oracle generator-s1 generator-oracle core-go-s1 core-go-oracle differential \
@@ -350,7 +350,7 @@ differential:
 
 # <<< RUN PATH — end of the suite-generic region ────────────────────────────────────────────────
 
-lint: lint-version-selftest lint-version lint-ignored lint-suite-independence lint-suite-slot lint-codec-agreement lint-suite-constants lint-sources lint-spec-data lint-snapshot-impact lint-requirements lint-items lint-peer-diversity lint-implements lint-control-set lint-inbox
+lint: lint-version-selftest lint-version lint-ignored lint-suite-independence lint-suite-slot lint-codec-agreement lint-suite-constants lint-sources lint-spec-data lint-snapshot-impact lint-requirements lint-items lint-peer-diversity lint-implements lint-control-set lint-inbox lint-parity
 
 # ⭐ THE ENFORCEMENT POINT FOR "NO UNDECLARED VERSION AXIS". `VERSION` is this repository's release
 # number. Anywhere else in the tree that states a version either states the same one, or is named
@@ -701,6 +701,14 @@ lint-requirements:
 lint-items:
 	@$(PY) tools/item-gate.py --self-test
 	@$(PY) tools/item-gate.py
+
+# The join and the parity count, each against planted rows (2026-12-07 audit, AP-21: seven counting holes in two days,
+# each found by reading the output). Every planted hole must move the count the way it should, and the check set must
+# parse under the join's closed annotation grammar — an annotation it cannot read refuses rather than joining the item.
+lint-parity:
+	@$(PY) tools/item-differential.py --self-test
+	@$(PY) tools/parity.py --self-test
+	@$(PY) tools/parity.py --list-items > /dev/null
 
 lint-native:
 	@echo "lint-native: host python3 — sanctioned, but the interpreter version is not pinned; reports cite make lint." >&2

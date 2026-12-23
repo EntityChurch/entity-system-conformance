@@ -34,7 +34,7 @@ def _document_order():
         names = []
         if re.match(r"`?none\b", field):
             field = ""          # `none`, then commentary that may name a check that is NOT the item's
-        for x in re.findall(r"`([a-z_]+/[A-Za-z0-9_]+)`", field):
+        for x in re.findall(r"`([a-z_]+/[A-Za-z0-9_{}]+)`", field):
             if x not in names:
                 names.append(x)
         # an id with two entries (an arm written as an entry of its own) carries the union of their names
@@ -134,9 +134,22 @@ def run_item(ctx, reg):
         "elapsed_ms": int((time.monotonic() - t0) * 1000),
     }
     if res.arms:
-        # contract rule 5: each arm's outcome. An item the control rule demoted demotes every arm that passed
-        out["arms"] = {k: ("inconclusive" if v == "PASS" and demoted else v) for k, v in res.arms.items()}
+        # contract rule 5: each arm's outcome. Rule 4 applies to every arm, whatever the item's outcome: an arm's PASS
+        # stands only if its own control (rule 7) discriminated, or, where it has none, the item's
+        own = res.arm_controls or {}
+        item_ok = _discriminated(c)
+        out["arms"] = {k: ("inconclusive" if v == "PASS" and (demoted or not (
+            own[k] in ("differed", "baseline-held", "not-constructible") if k in own else item_ok)) else v)
+            for k, v in res.arms.items()}
+        if own:
+            out["arm_controls"] = dict(own)
     return out
+
+
+def _discriminated(c):
+    if c.get("ran"):
+        return c.get("outcome") in ("differed", "baseline-held")
+    return c.get("outcome") == "not-constructible"
 
 
 def _ms(v):

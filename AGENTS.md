@@ -87,23 +87,31 @@ until parity is reached.
   test for under `--profile core` (its out-of-profile and extension carve-out SKIP markers), **and anything beyond the
   core protocol** (operator, 2026-12-06, second ruling): types outside §9.5's floor of 54, and checks whose subject is
   an extension (`tools/parity.py` `EXTENSION_SUBJECT`). ⛔ **Do not read, pin or write items from extension texts.**
+  **Operator, 2026-12-07:** an extension's *form* may be borrowed to SET UP a drive (a transport profile, a handler
+  body) when no expectation comes from it, and the item says so. **Also outside the count:** checks where validate-peer
+  tests its own code and the peer plays no part (`SELF_TEST`, guarded — one whose verdict differs between peers is not
+  one). **Held, not to do:** a check only an architecture ruling can move (`HELD`, each with its reason and evidence).
+  **Parity is reached when nothing is left that is ours to do; then the held list goes to the architecture seat.**
 - **The baseline is `validate-peer` and the peers that pass it, not our reading of the text.** Where our
   item and `validate-peer` disagree on a peer that passes it, **our item is presumed wrong**: fix it here.
 - ⛔ **"Fix it here" means re-read the text and the construction — NEVER make it agree** (operator, 2026-12-07,
   after an audit found the parity push had tuned ~16 items to the oracle: `docs/status/AUDIT-2026-12-07-…/INDEX.md`).
   A construction bug is fixed. **A reading that still differs keeps its spec arm, UNJOINED, and the oracle's input is
-  added as a separate arm joined to the check**; the difference is written in the item. **Never** widen an accepted
+  added as a separate arm joined to the check** — its INPUT may come from the oracle's run, its EXPECTATION only from
+  the text. The difference is recorded in `tools/parity.py` (`ADJUDICATE`, checked against the run), **never in the
+  check set**: the check set says what the text requires and nothing about another instrument, because it is the
+  document an author is handed (2026-12-07-b audit, C1). **Never** widen an accepted
   set, replace a discriminating drive, move an arm to a set-aside item, or settle an open CSF because the cohort agrees
   — each one deletes a measurement and counts the deletion as a confirmation. **Before calling a join done, ask: does
   this arm FAIL a peer that breaks the rule?** If not, it is not parity, whatever the table says.
-- **Nothing goes to the architecture seat or a peer owner from our readings.** No CSF findings, no peer-bug
-  packets, no oracle-bug claims. Every such ask was withdrawn on 2026-12-06 (`docs/outbox/…-06-f-…`).
+- **Nothing goes to a peer owner from our readings.** To the architecture seat goes ONE packet, replacing `-07-a`
+  (audit 2026-12-07-b §7b): the relation to the core's conformance-suite document first, then the held checks, the
+  disagreements the text decides (`ADJUDICATE`), and peer findings re-measured at the fold tips for arch to verify.
 - **Items with `oracle_check: none` are set aside** — kept in the document, not run as peer results, not
   added to. They wait for parity and the operator's agreement.
 - **A parity run is under `--posture signoff`** (each peer's own open-grants flag, as its owner's sign-off
   run starts it) **and counts only if `validate-peer` is 0 FAIL at every peer in that run.** If it is not, the
-  harness differs from the sign-off: fix the harness before comparing anything. Our `open` seed policy made
-  validate-peer fail core-go, core-rust and core-py on three checks their owners pass (found 2026-12-06).
+  harness differs from the sign-off: fix the harness before comparing anything (why: `RUN-2026-12-06-b`).
 - **Progress is measured by one table**: per category, `validate-peer` core checks · checks with an item ·
   items that agree with `validate-peer` on every lockstep peer. `docs/status/PARITY.md`.
 - Prohibition 3 still holds: parity means testing what it tests, from its check names, cited sections and run
@@ -152,9 +160,8 @@ that run against a current peer.**
 **Where the items come from:** **enumerate** from the oracle's generated register (`go run
 ./cmd/conformance-register -json` in `entity-core-go`, core-profile categories), plus an executed
 run's check list for categories declared only at run time. **Write each expectation from the cited
-section**, and match it to the check's name. **Where you read the section differently from the check,
-note it in the item and follow the check** — it is not routed before parity (see the top of this
-section). **Collapse parametric checks** into one item only over a table the check itself iterates.
+section**, and match it to the check's name. **Where you read the section differently from the check, the item
+follows the text**, and the run shows the disagreement (see the top of this section). **Collapse parametric checks** into one item only over a table the check itself iterates.
 
 **One item is one independently failable obligation.** If it is really two, that is a finding to file,
 not something to split quietly.
@@ -286,8 +293,9 @@ disciplines numbered from D13**, earned on our own incidents (`docs/DISCIPLINE-C
 | ⭐⭐ **asked "what checks the checker", or about to claim a result is INDEPENDENT** | **`docs/MODEL-THE-MEASUREMENT-STACK.md`** §3, the independence ledger. ⛔ **Every count in this ecosystem flatters us** |
 | ⭐ **cutting a release** | **`make lint-version-published`** — not in `make check` (it reads a remote-tracking ref). The number comes from the breaking verdict in `CHANGELOG.md` |
 | relying on a quotation — from a handoff, a packet, or a counterpart | **`AP-14`** (→ `D12`, `make lint-sources`) — an accurate quote still cannot carry the shape of the document it came from |
+| ⭐ **validate-peer's message and our observation of the same peer disagree**, or you need *the oracle's input* | **`tools/oracle-wire.py`** — record its frames on the path before believing either. Its message is a summary by the judgement being checked; its frames are what was sent and answered. Reads the run, never the code (prohibition 3). CANDIDATE |
 | ⭐ **two implementations of one rule in this tree** | **`make lint-codec-agreement`** — add the comparison before adding a third implementation of anything |
-| about to start or change a suite, or pick its language | `docs/agents/memory/SUITE-INDEPENDENCE.md` + the suite's own `README.md`. `docs/WORKFLOW-SUITE-BRINGUP.md` is the old bring-up, **to be replaced by the suite recipe in P3** |
+| about to start or change a suite, or pick its language | `docs/agents/memory/SUITE-INDEPENDENCE.md` + the suite's own `README.md`. **`docs/RECIPE-SUITE.md`** is how a suite is built from the check set; `WORKFLOW-SUITE-BRINGUP` is the superseded corpus's |
 | a counterpart with no `TRACKER-*` file, or one that seems quiet | there is no quiet counterpart, only an unenumerated one — `docs/agents/memory/ROUTING-AND-COUNTERPARTS.md` |
 
 ## Build

@@ -1,6 +1,6 @@
 # RECIPE — standing up an independent conformance suite from a check-set document
 
-**Status:** 0.1, first use. Every kink a suite author hits is written back into this document, as an
+**Status:** 0.2. Every kink a suite author hits is written back into this document, as an
 instruction or as a named pitfall (§9), so that the next author does not hit it.
 
 **What this is for.** A check-set document (`checkset/<spec>/CHECK-SET-<SPEC>.md`) states, item by
@@ -25,9 +25,9 @@ Read these, and only these. Anything not listed is off-limits (§2).
 | read | why |
 |---|---|
 | **this recipe** | the process, the contract, the pitfalls |
-| **the check-set document** you were assigned, in full: its §1 (what an item is) and §2 (conventions every item assumes) before any item | **the authority.** Where your suite and the document disagree, the suite is wrong. Where the document and the specification disagree, the document is wrong and that is a finding (§7) |
+| **the check-set document** you were assigned: its header, §1 (what an item is) and §2 (conventions every item assumes) in full before any item; then **each section you implement, in full, with its head** (a section's head defines terms its items use) and the §4 findings its items cite. The document is too long to hold at once; read it a section at a time, never from a summary of it | **the authority.** Where your suite and the document disagree, the suite is wrong. Where the document and the specification disagree, the document is wrong and that is a finding (§7) |
 | **the pinned specification** the check-set header names, under `spec-data/<spec>/v<version>/` (its `MANIFEST.md` lists every file and digest) | the items quote it, and the expected values come from it. Read the sections an item cites, in the pinned text, not from the item's quotation alone |
-| `GUIDE-CONFORMANCE` §2.4a, §2.4b, §2.4c, §3.6a, §5.2b.1, §5.2d, §7.0 and `SPECIFICATION-FORMAT` §7, §8.5, §8.5a — the specification corpus's authoring documents, in the `entity-system-architecture` repository (`guides/GUIDE-CONFORMANCE.md`, `specs/SPECIFICATION-FORMAT.md`) | the item rules: negative halves, antecedents, discriminating fields, the five outcomes, borrowing, the data format. **Read them in full before the first item** |
+| `GUIDE-CONFORMANCE` §2.4a, §2.4b, §2.4c, §3.6a, §5.2b.1, §5.2d, §7.0, §7a and `SPECIFICATION-FORMAT` §7, §8.5, §8.5a — the specification corpus's authoring documents, in the `entity-system-architecture` repository (`guides/GUIDE-CONFORMANCE.md`, `specs/SPECIFICATION-FORMAT.md`) | the item rules: negative halves, antecedents, discriminating fields, the five outcomes, borrowing, the data format. **Read them in full before the first item** |
 | `docs/DESIGN-THE-SUITE-CONTRACT.md` | how your suite is invoked and what it emits (§5 below summarizes it) |
 | `fixtures/` | external vectors for your substrate (RFC 8032's Ed25519 vectors) |
 | each pinned vector corpus's own `README.md` and `CHANGELOG.md`, under `spec-data/<spec>/v<version>/test-vectors/` | what each row asserts, and which rows the corpus itself records as known-divergent |
@@ -48,6 +48,7 @@ costs.
 | **the specification's proposals**, and its other repositories' documents, unless an item names a proposal section as its source | proposals often record how particular implementations behave today. An item that reads a draft quotes what it needs; the rest of the proposal is an answer key |
 | `requirements/` and the documents about it | a superseded format whose files carry an earlier suite's probe designs |
 | the rest of `tools/` | it holds this project's own codec, which your suite must not share |
+| **this repository's history**: `git log`, commit messages, diffs | commit messages record results. Work from a checkout with no history (`git archive` of the tree you were given), and if your tooling shows you recent commits anyway, say so in your first report |
 
 ⚠ **One exposure you cannot decline.** If your tooling injects this repository's agent guide
 (`AGENTS.md`) before your first instruction, that is outside your control. Say so in your first report.
@@ -114,9 +115,13 @@ binding, framing, the session, and signed requests.
 - **`-list-items`** prints the item ids you implement, one per line, and runs nothing.
 - **Exit:** `0` every result is `PASS` or `not-applicable` · `1` any other result · `2` could not run.
 
-**Every result** carries `item_id`, `oracle_check` (copied from the item, never computed), `outcome`,
-`observed` (status, code, the deciding field, verbatim), `control` (whether the negative control ran,
-and what it observed), `peer_attributable`, and a `message`. The verdict's header carries the suite's
+**Every result** carries `item_id`, `oracle_check` (the item's cell, copied as written — a `{floor}` template
+included — never computed), `outcome`, `observed` (status, code, the deciding field, verbatim), `control` (whether
+the negative control ran, and what it observed), `peer_attributable` (`false` for an item your suite computes without
+the peer), and a `message`. **Where the item names arms**, `arms` carries each arm's outcome under the name the item
+writes; a sub-case is reported under its arm's name, with its own name and outcome in `observed`. **Where the item
+gives its arms different controls**, `arm_controls` carries each arm's own control outcome, and an arm's `PASS`
+stands only if its own control discriminated (contract rules 4, 5, 7). The verdict's header carries the suite's
 name, version and source digest, the check-set document's version and sha256, the specification
 version and sha256 it reads, the channel, the posture, and the peer's identity.
 
@@ -125,9 +130,17 @@ on the line; lines starting `#` are comments. Partial is normal. **The peer set 
 by whoever runs the suite, not by you**; you do not write a `PEERS.diag`.
 
 **The posture record (`UP.diag`) names the posture's name, file and digest, and the peer's build
-identity. It does not carry the peer's `peer_id`.** So the run's first connection is a discovery dial
-(trust on first use), every later connection is judged against the `peer_id` learnt there, and the
-verdict says so in a `peer_id_source` member.
+identity.** Under a posture with a `conformance` start (`signoff`), it also carries the identity key the peer was
+started with, as `posture.co_signing_seam` (`{kind: "k", seed: h'…'}`, an Ed25519 seed): derive the peer's `peer_id`
+from it (the core text, §7.4) and judge *"the peer dialed"* against that. **Never learn it from the peer's first
+frame** — a peer running under an identity other than the one it was started with then passes (check-set §3.2, head).
+Where the record carries no key, the clauses that judge the peer dialed are `SKIP`, naming the precondition. The
+verdict says which, in a `peer_id_source` member. The same key is the **co-signing seam**: the items that need a
+signature by the peer (multi-granter roots) use it, and are `SKIP` without it.
+
+**A second party.** Where an item's subject is the peer as the one that dials, `UP.diag` carries `partner`: an
+existing peer started beside it, with its identity and the address it listens on. Without one, those items are
+`SKIP`.
 
 ## 6. Writing an item — the rules that make a result mean something
 
@@ -136,10 +149,11 @@ value.** Never a peer's answer.
 
 1. **Implement the item as written**: its setup, its drive, its expectation, its negative control.
    Where an item lists arms, each arm is scored.
-2. **The negative control runs in the same run, every run**, and `control.outcome` is one of four words:
+2. **The negative control runs in the same run, every run**, and `control.outcome` is one of five words:
    `differed` (the control came out differently, as required), `same` (it did not: the result is
    `inconclusive`), `baseline-held` (the item's control is a positive baseline that must come out the
-   same, and did), `not-constructible` (the item says no control exists). It runs on the same setup with only the
+   same, and did), `not-constructible` (the item says no control exists), `not-run` (the item stopped
+   before its control — it is `SKIP` or `inconclusive`). It runs on the same setup with only the
    property under test changed (`GUIDE-CONFORMANCE` §2.4a, §2.4b). **A PASS whose control did not come
    out differently is `inconclusive`, not PASS.** Where the item says no control is constructible,
    record that.
@@ -162,6 +176,12 @@ value.** Never a peer's answer.
    (the deadline passed with the connection open). They are different outcomes.
 8. **A peer FAIL is a legitimate result.** Never make an expectation more lenient because a peer does
    not meet it. If you think the item is wrong, that is §7, not an edit to your suite.
+9. **Before you call an arm done, ask: could it FAIL a peer that breaks the rule?** Build the breaking
+   peer in your head — one that skips the test, answers every input alike, or answers with another code —
+   and check that your arm scores it FAIL. An arm that cannot fail measures nothing, however green.
+10. **Where the item says an arm is `inconclusive` until a finding is ruled** (its expect names a §4
+    finding), score that arm `inconclusive`, naming the finding, whatever the peer answers inside the
+    range the item gives.
 
 ### 6a. Non-PASS results that are expected by construction — score them honestly, do not chase them
 
@@ -198,16 +218,22 @@ is at `127.0.0.1:9000`, and your suite runs beside it in a container that has th
 read-only at `/repo` and `output/` writable at `/out`.
 
 ```sh
-tools/peer-run.py list                     # the declared peers, and which are built
-tools/peer-run.py up go                    # start one over plain, under the `open` posture
+tools/peer-run.py list                                  # the declared peers, and which are built
+tools/peer-run.py up go --channel plain --posture signoff   # start one, under the posture comparisons use
+tools/peer-run.py partner go core-rust                  # a second party, for the items where the peer dials
 tools/peer-run.py py --cwd suites/<name> go -- run.py -addr 127.0.0.1:9000 -channel plain \
     -profile core -posture /out/peers/go/UP.diag -out /out/suite-runs/<name>/go
-tools/peer-run.py down go
+tools/peer-run.py down go                               # every pod you start, you stop
 ```
 
-⚠ **`--cwd` goes before the peer name.** `py` runs the repository's pinned Python 3.12 (standalone, stdlib only). A suite in another language
-uses `exec` with its own static binary. **Develop against at least two peers of different lineages**
-(a keystone peer and a ground-up one), so that nothing you build fits one implementation's habits.
+⚠ **`--cwd` goes before the peer name.** `py` runs the repository's pinned Python 3.12 (standalone, stdlib only).
+**A suite in another language** runs through `exec`, in an image you name: `tools/peer-run.py exec --image <image>
+--cwd suites/<name> <peer> -- <argv>`. The image is yours (your toolchain or runtime, no network at run time); without
+`--image`, `exec` runs a static x86_64 binary in a minimal image. Your unit tests run the same way with `local`.
+**Postures:** `signoff` starts each peer under its own open-grants flag, as its owner's sign-off run does, with its
+identity key provisioned (`postures/README.md` lists every member a posture record can carry). **Develop against at
+least two peers of different lineages** (a keystone peer and a ground-up one), so that nothing you build fits one
+implementation's habits.
 
 ⚠ **Do not run the reference oracle.** Its results are what your suite is compared with afterwards.
 

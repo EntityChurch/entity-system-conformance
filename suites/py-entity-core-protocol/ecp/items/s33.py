@@ -304,8 +304,17 @@ def _replaced(ctx, via_renew):
         t2, g2 = s.token, s.grant
         obs = {"T1": t1["content_hash"].hex(), "T2": th.hex() if isinstance(th, bytes) else th}
         if th == t1["content_hash"]:
-            return Result("not-applicable", "T2 = T1: the granter returned the previously minted token (§4.2 MAY)",
-                          obs, ctl(False, None, None, "no fresh mint, nothing to revoke"))
+            if via_renew:
+                return Result("not-applicable", "T2 = T1: the granter returned the previously minted token (§4.2 MAY)",
+                              obs, ctl(False, None, None, "no fresh mint, nothing to revoke"))
+            # §4.2's MAY: no fresh mint, so the one way to break "at most one live token" is to leave none — to have
+            # revoked the very token it delivers again. P under it, on the first session, is not refused 401/403.
+            r = s.call(s.probe())
+            obs["P_under_the_one_token"] = S.ev_summary(r)
+            ok = not_refused_auth(r)
+            return Result("PASS" if ok else "FAIL", "T2 = T1 (§4.2 MAY): the one token, delivered twice, is honored"
+                          if ok else "T2 = T1, and the token delivered twice is refused: no live token is left", obs,
+                          ctl(False, None, None, "no fresh mint: nothing was revoked to compare with"))
         s.token, s.grant = t1, g1
         r = s.call(s.probe())
         s.token, s.grant = t2, g2
@@ -355,10 +364,14 @@ def grant_replaced_3(ctx):
             s.take_grant(r[1])
         ta, tb = a.token["content_hash"], b.token["content_hash"]
         obs.update(Ta=ta.hex(), Tb=tb.hex())
-        if ta == tb:
-            return Result("not-applicable", "Ta = Tb: the granter returned a previously minted token (§4.2 MAY)", obs,
-                          ctl(False, None, None, "no fresh mint, nothing to revoke"))
         pa, pb = a.call(a.probe()), b.call(b.probe())
+        if ta == tb:
+            # §4.2's MAY: one token for both. "At most one live" can then break only by leaving none live
+            obs.update(P_on_A=S.ev_summary(pa), P_on_B=S.ev_summary(pb))
+            ok = not_refused_auth(pa) and not_refused_auth(pb)
+            return Result("PASS" if ok else "FAIL", "Ta = Tb (§4.2 MAY): the one token is honored on both sessions"
+                          if ok else "Ta = Tb, and the one token is refused: no live token is left", obs,
+                          ctl(False, None, None, "no fresh mint: nothing was revoked to compare with"))
     finally:
         a.close()
         b.close()

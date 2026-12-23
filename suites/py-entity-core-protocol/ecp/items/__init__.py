@@ -46,12 +46,20 @@ def item_arms(arms):
 
 
 class Result:
-    def __init__(self, outcome, message, observed=None, control=None, arms=None):
+    def __init__(self, outcome, message, observed=None, control=None, arms=None, arm_controls=None):
         self.outcome = outcome
         self.message = message
         self.observed = observed or {}
         self.control = control or {"ran": False, "outcome": "not-constructible", "observed": {}}
         self.arms = item_arms(arms or {})
+        # contract rule 7: an arm's own control outcome, where the item gives its arms different controls
+        self.arm_controls = {}
+        for k, v in (arm_controls or {}).items():
+            m = _ARM_LETTER.match(k)
+            k = m.group(1) if m and m.group(1) not in _ARM_WORDS else k
+            # two sub-arms under one letter: the letter's control discriminated only if both did
+            self.arm_controls[k] = v if self.arm_controls.get(k, "differed") in ("differed", "baseline-held",
+                                                                                  "not-constructible") else self.arm_controls[k]
 
 
 def ctl(ran, differed, observed, why=None):
@@ -71,12 +79,13 @@ def combine(arms):
     return max((o for o in outs if o != "not-applicable"), key=lambda o: ORDER[o])
 
 
-def arms_result(arms, control, pass_msg, fail_msg=None):
+def arms_result(arms, control, pass_msg, fail_msg=None, arm_controls=None):
+    """`arm_controls`: an arm's own control outcome where the item gives its arms different controls (contract rule 7)."""
     oc = combine(arms)
     obs = {a[0]: {"outcome": a[1], "observed": a[2]} for a in arms}
     bad = [a[0] for a in arms if a[1] != "PASS"]
     msg = pass_msg if oc == "PASS" else (fail_msg or "arms not passing: ") + ", ".join(bad)
-    return Result(oc, msg, obs, control, {a[0]: a[1] for a in arms})
+    return Result(oc, msg, obs, control, {a[0]: a[1] for a in arms}, arm_controls=arm_controls)
 
 
 # ---------------------------------------------------------------- shared steps

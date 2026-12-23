@@ -161,8 +161,6 @@ def chain_address_malformed(ctx):
     arms = []
     for k in ("a", "c", "g2", "i", "r"):
         out, o = _exp(res[k], *want[k])
-        if k == "i" and S.refused_as(res[k], 401, "unresolvable_grantee"):
-            out, o["note"] = "inconclusive", "401 unresolvable_grantee on (i) is held inconclusive (CSF-80)"
         if isinstance(res[k], S.Response) and res[k].code == "unsupported_content_hash_format":
             o["note"] = "400 unsupported_content_hash_format is FAIL: the format is judged only on a hash that decodes"
         arms.append((k, out, o))

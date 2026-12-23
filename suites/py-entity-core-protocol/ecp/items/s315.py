@@ -105,12 +105,11 @@ def _against(res, refs, peer_lookup=None, ref_lookup=None):
     if held_hit is not None:
         return "inconclusive", dict(held_hit, content_hash=h, reason="matches only a reading an open finding holds "
                                     "(%s), never the text's definition" % held_hit["held_by"])
-    if open_hit is not None:
-        return "inconclusive", dict(open_hit, content_hash=h, reason="differs only in optional fields, or in a "
-                                    "field's optional or default, which (iii) does not reconcile: no passage admits "
-                                    "it as the type's definition, and §2.10 leaves the entities it admits undecided")
+    # A field added or absent, optional or not, is a different set of fields: not structurally compatible (§12.2,
+    # "the same fields with the same type references"), so a different type (§12.3). A field differing only in its
+    # `optional` or `default` keeps its type references, and (iii) has passed it above.
     return "FAIL", {"against": best[0], "differences": best[1], "content_hash": h, "reference_hash": best[2],
-                    "data": d}
+                    "data": d, **({"optional_only": open_hit["open"]} if open_hit else {})}
 
 
 PROBE_TYPE = "cnf-probe/undefined"

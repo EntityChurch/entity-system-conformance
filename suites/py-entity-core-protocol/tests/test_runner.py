@@ -51,7 +51,7 @@ class Registry(unittest.TestCase):
                 field = row[len("| oracle_check |"):].strip()
                 if re.match(r"`?none\b", field):
                     continue      # `none`, then commentary naming a check that is NOT the item's (the row says so)
-                cited += [x for x in re.findall(r"`([a-z_]+/[A-Za-z0-9_]+)`", field) if x not in cited]
+                cited += [x for x in re.findall(r"`([a-z_]+/[A-Za-z0-9_{}]+)`", field) if x not in cited]
             ours = [x.strip() for x in r["oracle_check"].split(",")]
             self.assertEqual(ours, cited or ["none"], r["id"])
 
@@ -155,6 +155,28 @@ class StrictConstructions(unittest.TestCase):
         B0, Bm = s310._strict_parts(None, None)
         self.assertFalse(E.verify(Bm.public, M, s310._mixed_sig(Bm, M, False)))
         self.assertTrue(E.verify(Bm.public, M, s310._mixed_sig(Bm, M, True)))
+
+
+class ControlRule(unittest.TestCase):
+    """Contract rules 4 and 7: an arm's PASS stands only if its own control, or else the item's, discriminated."""
+
+    def run_with(self, res):
+        return runner.run_item(None, {"id": "CORE-X-1", "oracle_check": "none", "peer_attributable": True,
+                                      "fn": lambda ctx: res})
+
+    def test_arm_pass_under_a_same_control_is_inconclusive_whatever_the_item(self):
+        out = self.run_with(I.Result("FAIL", "m", {}, I.ctl(True, False, {}), {"a": "PASS", "b": "FAIL"}))
+        self.assertEqual(out["arms"], {"a": "inconclusive", "b": "FAIL"})
+
+    def test_arm_with_its_own_discriminating_control_stands(self):
+        out = self.run_with(I.Result("FAIL", "m", {}, I.ctl(True, False, {}), {"a": "PASS", "b": "FAIL"},
+                                     arm_controls={"a": "differed", "b": "same"}))
+        self.assertEqual(out["arms"], {"a": "PASS", "b": "FAIL"})
+        self.assertEqual(out["arm_controls"], {"a": "differed", "b": "same"})
+
+    def test_arm_with_its_own_same_control_is_inconclusive(self):
+        out = self.run_with(I.Result("PASS", "m", {}, I.ctl(True, True, {}), {"a": "PASS"}, arm_controls={"a": "same"}))
+        self.assertEqual(out["arms"], {"a": "inconclusive"})
 
 
 if __name__ == "__main__":

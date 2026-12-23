@@ -274,12 +274,15 @@ def preauth_bound_g(ctx):
 
 
 def _auth_stream(s, ctx, size):
-    """The frame stream (4-byte length ‖ CBOR) of A, padded in its params to exactly `size` bytes."""
+    """The frame stream (4-byte length ‖ CBOR) of A, padded in its params to exactly `size` bytes. A's name is recorded
+    as sent, as Session.send does, so that its answer is read as naming it: the stream goes out as raw bytes."""
     pad = 0
     for _ in range(8):
-        n = 4 + len(cbor.encode(A(s, ctx, params={"pad": b"\x00" * pad})))
+        a = A(s, ctx, params={"pad": b"\x00" * pad})
+        n = 4 + len(cbor.encode(a))
         if n == size:
-            return plain.frame(cbor.encode(A(s, ctx, params={"pad": b"\x00" * pad})))
+            s.sent[a["root"]["data"].get("request_id")] = model.name_of(a)
+            return plain.frame(cbor.encode(a))
         pad += size - n
     raise Skip("setup: could not size the authenticate's frame to %d bytes" % size)
 
@@ -412,17 +415,15 @@ def nested(depth):
     return v
 
 
-DEFAULT_D = 64                                   # §4.10(d)'s recommended default (CSF-117)
-
-
 def D_of(ctx):
-    """(D, source): the peer's declared nesting-depth bound from the posture, else §4.10(d)'s recommended default."""
+    """(D, source): the peer's declared nesting-depth bound from the posture, or (None, …) where it declares none:
+    §4.10(d)'s 64 is a recommended default, not a bound a peer must have."""
     pos = ctx.posture or {}
     for k in ("max_nesting_depth", "max_depth", "nesting_depth"):
         v = pos.get(k)
         if isinstance(v, int) and not isinstance(v, bool) and v > 6:
             return v, "posture"
-    return DEFAULT_D, "§4.10(d)'s recommended default, 64 (the posture declares none; CSF-117)"
+    return None, "the posture declares none"
 
 
 # The frame's own heads above the member: the envelope's map (depth 1), the root entity, its data, params, params'
@@ -438,6 +439,13 @@ def _at_depth(s, ctx, depth):
 @item("CORE-PREAUTH-DEPTH-1", SEC, "session_layer/session_preauth_size_or_depth_no_byte (arm depth)")
 def preauth_depth(ctx):
     D, src = D_of(ctx)
+    search = None
+    if D is None:
+        # no declared bound (CSF-117): find the peer's own edge. §4.10(d) asks a finite bound and no value for it
+        D, src, search = _depth_edge(ctx)
+        if D is None:
+            return Result("inconclusive", "no nesting-depth bound found: " + src, {"search": search},
+                          ctl(False, False, {}, "the edge was not found"))
     s = fresh(ctx)
     try:
         fb = cbor.encode(_at_depth(s, ctx, D + 1))
@@ -445,25 +453,50 @@ def preauth_depth(ctx):
         state, o = no_byte(s, None)
     finally:
         s.close()
-    s2 = fresh(ctx)
-    try:
-        # the control: the same member with its innermost head AT the bound, which the bound admits (§4.10(d):
-        # "A frame exceeding the bound is refused")
-        c = s2.authenticate(ctx.ident, _at_depth(s2, ctx, D))
-        csum = c.summary() if isinstance(c, S.Response) else c
-    finally:
-        s2.close()
-    s3 = fresh(ctx)
-    try:
-        # recorded, not scored: the member nested one level, so a refusal of the control is seen to be the depth's
-        c1 = s3.authenticate(ctx.ident, A(s3, ctx, params={"deep": nested(1)}))
-        c1sum = c1.summary() if isinstance(c1, S.Response) else c1
-    finally:
-        s3.close()
+    # the control: the same member with its innermost head AT the bound, which the bound admits (§4.10(d): "A frame
+    # exceeding the bound is refused")
+    c = _depth_probe(ctx, D)
     arms = [("depth", "PASS" if state == "closed" else "FAIL", dict(o, state=state, D=D, D_source=src,
                                                                        innermost_head_at=D + 1))]
-    return arms_result(arms, ctl(True, isinstance(c, S.Response) and S.established(c),
-                                 {"at_D": csum, "D": D, "D_source": src, "nested_1": c1sum,
-                                  "note": "a peer whose bound is below D refuses the control, and the item is then "
-                                          "inconclusive: the drive was scored at a bound the peer never declared"}),
+    return arms_result(arms, ctl(True, c[0] == "admitted", {"at_D": c[1], "D": D, "D_source": src, "search": search}),
                        "before establishment a frame past the depth bound ends the session with no byte")
+
+
+DEPTH_CAP = 512                                  # the deepest frame the search sends (the encoder recurses per level)
+
+
+def _depth_probe(ctx, depth):
+    """('admitted' | 'refused' | 'answered', summary): A at `depth` on a fresh connection. `refused` is no frame back
+    (the transport ended or nothing came); `answered` is a frame that is not an established session."""
+    s = fresh(ctx)
+    try:
+        r = s.authenticate(ctx.ident, _at_depth(s, ctx, depth))
+        if isinstance(r, S.Response):
+            return ("admitted" if S.established(r) else "answered"), r.summary()
+        return "refused", r
+    finally:
+        s.close()
+
+
+def _depth_edge(ctx):
+    """(D, source, search): the deepest depth the peer admits, found by doubling to the first it does not admit and
+    then bisecting, each probe on a fresh connection. D None where the search found no edge."""
+    lo = ABOVE + 1
+    search = {lo: _depth_probe(ctx, lo)}
+    if search[lo][0] != "admitted":
+        return None, "the shallowest member (depth %d) was not admitted" % lo, search
+    hi = 2 * lo
+    while True:
+        search[hi] = _depth_probe(ctx, hi)
+        if search[hi][0] != "admitted":
+            break
+        lo = hi
+        if hi >= DEPTH_CAP:
+            return None, "every depth up to %d was admitted" % DEPTH_CAP, {str(d): v[0] for d, v in search.items()}
+        hi = min(2 * hi, DEPTH_CAP)
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        search[mid] = _depth_probe(ctx, mid)
+        lo, hi = (mid, hi) if search[mid][0] == "admitted" else (lo, mid)
+    return lo, "the peer's own edge: %d admitted, %d not (the posture declares none; CSF-117)" % (lo, hi), \
+        {str(d): v[0] for d, v in sorted(search.items())}

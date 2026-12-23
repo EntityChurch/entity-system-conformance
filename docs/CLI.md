@@ -49,10 +49,19 @@ sha256-checked standalone CPython and a musl loader beside the suite's sources, 
 loader so the image's own libc is never consulted. A suite in a compiled language ships one static
 binary and needs none of this.
 
-## 2. The run path — `SUITE=<name>`
+## 2. Running a suite against peers
 
-Every run target takes `SUITE=<name>`, defaulting to `py-prototype`. **No recipe on the run path
-names a suite literally**; a lint gate holds that open so a second suite has somewhere to plug in.
+The current suite, `suites/py-entity-core-protocol/`, is built from the check-set document and run through two tools,
+not through `make`:
+
+| Tool | What it does |
+|---|---|
+| `tools/peer-run.py` | builds a peer, starts it in its own pod with no network under a declared posture (`postures/`), records its identity (`output/peers/<peer>/UP.diag`), runs a suite or the reference oracle beside it, and stops it. `--help` lists the verbs |
+| `tools/parity-run.py` | runs the reference oracle and the suite over the peer set declared in `tools/parity-run.diag`, each on a freshly started peer, and scores the two against each other with `tools/parity.py`. It refuses to run from uncommitted inputs, so every number it makes can be recovered from the tree |
+| `tools/item-differential.py` | joins any set of suite verdicts and oracle reports by check-set item id |
+
+The `make` run targets below (`SUITE=<name>`) drive the suites built against the earlier requirement format
+(`py-prototype`, `rs-conformance`), and retire with it.
 
 | Target | Drives |
 |---|---|
@@ -62,10 +71,6 @@ names a suite literally**; a lint gate holds that open so a second suite has som
 | `make keystone-s1` · `generator-s1` · `core-go-s1` | the three above pinned to suite 1, building it first |
 | `make keystone-oracle` · `generator-oracle` · `core-go-oracle` | the **reference oracle** on the same peers through the same drivers — the other instrument |
 | `make differential` | joins every collected run **by requirement id** into `output/DIFFERENTIAL.md` |
-
-`make differential` also lists every check the reference oracle executed for which this repo has
-**no requirement at all**. That list is the next authoring batch's worklist: **agreement is not
-coverage.**
 
 ### The peer under test
 
@@ -126,33 +131,17 @@ Three are worth naming — two to anyone building a suite, and one to anyone rea
 
 ## 5. The suite interface
 
-Any suite is an executable at `output/bin/<name>`. This is the contract a consumer swaps across;
-`docs/DESIGN-THE-SUITE-CONTRACT.md` is normative for it, and the flag names are inherited from the
-reference oracle deliberately — renaming them to win a coupling argument would invalidate every
-published number in the ecosystem, and the coupling that matters is expected values, not spelling.
+Any suite is an executable invoked by the contract in `docs/DESIGN-THE-SUITE-CONTRACT.md`, which is normative;
+`docs/RECIPE-SUITE.md` §5 is the summary an author builds to:
 
-| Flag | Meaning |
-|---|---|
-| `--addr <host:port>` | the peer under test |
-| `--profile <core\|full>` | which requirement set |
-| `--requirements <id,…>` / `--category <name>` | scope the run |
-| `--peer <label>=<addr>` *(repeatable)* | counterparties for cross-peer requirements |
-| `--json-out <path>` | the verdict document |
-| `--posture <file>` / `--posture-grants …` | **the declared preconditions the run assumed** |
-| `--allow-skip <id,…>` | intentional skips, declared |
-| `--list-requirements` | what this suite implements, machine-readable, without running anything |
+```
+<suite> -addr HOST:PORT -channel plain -profile core -posture <UP.diag> -out <stem> [-items ID,…] [-list-items]
+```
 
-`--list-requirements` is the one with no precedent, and it is what makes joint coverage computable:
-*"suite A reaches 28, suite B reaches 3, together 28"* is a query, not an estimate. Each row carries
-the requirement id, the snapshot, and **the sha256 of the obligation text the check was written
-against**.
-
-### Verdicts
-
-`PASS` (the conformant arm held **and** the negative control discriminated) · `WARN` (a SHOULD-level
-obligation not met) · `FAIL` · `INCONCLUSIVE` (the control did not discriminate — never a pass) ·
-`SKIP` (a precondition was unmet, or the peer did something the requirement's arms do not classify,
-which is a finding about **the requirement**).
+It writes one verdict per run, `<stem>.diag` and its canonical `<stem>.cbor`: one result per check-set item, keyed by
+the item's id, each with its outcome (`PASS`, `FAIL`, `SKIP`, `inconclusive`, `not-applicable`), what was observed, its
+negative control, and the reference oracle's check it corresponds to. **A `PASS` whose negative control did not come out
+differently is not a `PASS`.**
 
 ⛔ **Every verdict records the posture it ran in.** A check declares the preconditions it assumes —
 granted scopes, seeded identities, installed handlers — **as data**. A precondition stated only as

@@ -156,25 +156,23 @@ def bound_payload(ctx):
     try:
         rc = st.s.call(_sized_put(st, W + "/under", B - 1024), timeout=120)
         over = _sized_put(st, W + "/over", B + 1)
+        # read while writing: a 413 sent before the frame is all in is read before a reset can discard it
+        st.s.ch.conn.read_while_sending = True
         ro = st.s.call(over, timeout=120)
         reset = st.s.ch.conn.reset
     finally:
         st.close()
     # §4.10(a) and §4.11: a signed 413 payload_too_large with no `request` is the only conformant answer. A bare
-    # close and a silent drop are each non-conformant (§4.11; §9.1's pre-admission row). The frame is "a best-effort
-    # coded frame" (§4.10(a)), so where the transport was RESET while the suite was still writing, the suite cannot
-    # tell a frame the reset discarded from none: that one case is inconclusive
+    # close and a silent drop are each non-conformant (§4.11; §9.1's pre-admission row). The suite reads while it
+    # writes, so a frame the peer sent before resetting is read: a reset with no frame read is a close with no coded
+    # frame, and FAILs. A reset after a frame was read cannot hide it
     if isinstance(ro, S.Response):
         over_out = "PASS" if (ro.signed and ro.status == 413 and ro.code == "payload_too_large"
                               and ro.request is None) else "FAIL"
         over_obs = {"answer": S.ev_summary(ro)}
-    elif reset:
-        over_out, over_obs = "inconclusive", {"answer": ro, "reset": True,
-                                              "reason": "the transport was reset with no coded frame read: a "
-                                                        "best-effort 413 may have been discarded by the reset"}
     else:
-        over_out, over_obs = "FAIL", {"answer": ro, "reason": "a bare close or no answer, where §4.11 requires a "
-                                                              "coded, signed frame"}
+        over_out, over_obs = "FAIL", {"answer": ro, "reset": reset, "reason": "a bare close or no answer, where §4.11 "
+                                                                            "requires a coded, signed frame"}
     s2 = established(ctx, probe=False)
     try:
         r2 = s2.call(s2.probe())

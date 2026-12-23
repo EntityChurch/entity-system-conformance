@@ -1,0 +1,42 @@
+{
+  "header": [
+    "A parity run, as declared data: which peers, which partner each one dials, which modes, which items. Read by",
+    "tools/parity-run.py. A parity number comes from a run of THIS file at a committed tree, never from a script",
+    "outside it (the 2026-12-07 audit: run l's procedure lived in scratch and could not be reproduced).",
+    "",
+    "`partner`: the existing peer started beside the peer under test as the second party its dialer items need",
+    "(tools/peer-run.py partner). Every peer is a candidate for either end; the pairs run are these, declared.",
+    "`batches`: peers run concurrently within a batch, batches in order. Each peer has its own pod.",
+    "`modes`: each channel is a full pass. `items` is `parity` (every item naming a validate-peer check that the",
+    "suite's IMPLEMENTS lists, from tools/parity.py --list-items) or an explicit list.",
+    "",
+    "The ecs list is the items whose drive or expectation is about the ecs binding itself, or whose joined check",
+    "has an arm validate-peer only measures over a secure binding. Every other item is channel-independent and is",
+    "run over plain only."
+  ],
+  "suite": "py-entity-core-protocol",
+  "posture": "signoff",
+  "partner": {
+    "core-go": "core-py",
+    "core-rust": "core-go",
+    "core-py": "core-rust",
+    "go": "core-rust",
+    "haskell": "core-py",
+    "lean": "core-go",
+    "ocaml": "core-rust",
+    "swift": "core-py"
+  },
+  "batches": [
+    ["core-go", "core-rust", "core-py", "go"],
+    ["haskell", "lean", "ocaml", "swift"]
+  ],
+  "modes": [
+    { "channel": "plain", "partner": true, "items": "parity" },
+    { "channel": "ecs", "partner": false, "items": [
+      "CORE-CHANNEL-TCP-ECS-1", "CORE-CHANNEL-FOREIGN-OPENING-1", "CORE-ECS-EK-CHECK-1", "CORE-ECS-NO-SUITE-1",
+      "CORE-ECS-RETRY-1", "CORE-ECS-MALFORMED-FLIGHT-1", "CORE-ECS-PROTECTION-1", "CORE-FIRSTFRAME-ECS-SEALED-1",
+      "CORE-FIRSTFRAME-ROOT-1", "CORE-PROOF-RESPONDER-BINDING-1", "CORE-PREAUTH-BOUND-G-1", "CORE-EXPIRY-ABSENT-2"
+    ] }
+  ],
+  "timeouts_s": { "oracle": 2400, "suite": 3600 }
+}

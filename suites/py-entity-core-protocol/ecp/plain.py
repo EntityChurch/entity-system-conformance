@@ -68,12 +68,52 @@ class Conn:
         self.reset = False
         self.received_total = 0
 
+    read_while_sending = False
+
     def send(self, b):
+        if self.read_while_sending and len(b) > 65536:
+            return self._send_reading(b)
         try:
             self.sock.sendall(b)
             return True
         except OSError:
             return False
+
+    def _send_reading(self, b, chunk=65536):
+        """Send b in chunks, draining whatever the peer sends between them into buf. A peer that answers a frame it
+        refuses before the frame is all in, and then closes, has its answer read before the reset that follows can
+        discard it (CORE-BOUND-PAYLOAD-1). False if the transport ended before b was all sent."""
+        import select
+        view, sent = memoryview(b), 0
+        self.sock.settimeout(None)
+        self.sock.setblocking(False)
+        try:
+            while sent < len(b):
+                r, w, _ = select.select([self.sock], [self.sock], [], 30.0)
+                if not r and not w:
+                    return False
+                if r:
+                    try:
+                        got = self.sock.recv(65536)
+                    except (ConnectionResetError, OSError):
+                        self.eof = self.reset = True
+                        return False
+                    if not got:
+                        self.eof = True
+                        return False
+                    self.buf += got
+                    self.received_total += len(got)
+                if w:
+                    try:
+                        sent += self.sock.send(view[sent:sent + chunk])
+                    except BlockingIOError:
+                        pass
+                    except OSError:
+                        self.reset = True
+                        return False
+            return True
+        finally:
+            self.sock.setblocking(True)
 
     def _fill(self, deadline):
         """Read more bytes into buf. Returns True if bytes arrived, False on EOF/timeout."""

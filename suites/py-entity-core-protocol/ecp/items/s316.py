@@ -1,7 +1,7 @@
 """Check-set §3.16 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — handlers: the bootstrap handlers as published,
 and `register`.
 
-Terms, as the section head names them: G and GET(t) (§3.15); BOOT (connect, tree, capability, with the operations
+Terms, as the section head names them: G and GET(t) (§3.15); BOOT (connect, tree, capability, handler, with the operations
 the text gives each); AREA (local/cnf-{r}); BODY (a compute/literal bound at {AREA}/body); REG (register under G at
 system/handler/{P} with manifest {name: "cnf-h", operations: {noop: {}}, expression_path: "{AREA}/body"}).
 """
@@ -15,7 +15,8 @@ from . import Result, Skip, arms_result, ctl, item
 SEC = "3.16"
 BOOT = (("connect", "system/protocol/connect", ("authenticate", "renew")),
         ("tree", "system/tree", ("get", "put")),
-        ("capability", "system/capability", ("request", "revoke", "configure", "delegate")))
+        ("capability", "system/capability", ("request", "revoke", "configure", "delegate")),
+        ("handler", "system/handler", ("register", "unregister")))
 
 
 def _res(r):
@@ -112,8 +113,11 @@ def _area():
     return "local/cnf-" + secrets.token_hex(4)
 
 
+MANIFEST_NAME, MANIFEST_OPS = "cnf-h", {"noop": {}}
+
+
 def _reg(t, p, body, cap=None, inc=None, resource=None):
-    m = {"name": "cnf-h", "operations": {"noop": {}}, "expression_path": body}
+    m = {"name": MANIFEST_NAME, "operations": MANIFEST_OPS, "expression_path": body}
     kw = {"resource": resource} if resource is not None else {"targets": ["system/handler/" + p]}
     return t.call(t.authored(cap or t.G, inc if inc is not None else t.G_inc, uri="system/handler",
                              operation="register", params=model.entity("system/handler/register-request",
@@ -175,6 +179,12 @@ def register_writes(ctx):
         di = _data(ri)
         arms.append(_arm("manifest_at_path", _is(ri, "system/handler/interface") and di.get("pattern") == p, ri,
                          data=di))
+        # process_registration step 1: the interface carries the manifest's name and operations. Its own obligation,
+        # scored apart from the interface being at its path
+        arms.append(_arm("interface_content", _is(ri, "system/handler/interface") and di.get("name") == MANIFEST_NAME
+                         and di.get("operations") == MANIFEST_OPS, None, name=di.get("name"),
+                         operations=di.get("operations")) if _is(ri, "system/handler/interface") else
+                    ("interface_content", "inconclusive", {"reason": "no interface read at its path"}))
         rh = t.tree_get(p)
         dh = _data(rh)
         arms.append(_arm("handler_at_path", _is(rh, "system/handler") and dh.get("interface") == "system/handler/" + p
@@ -200,6 +210,22 @@ def register_writes(ctx):
         registered = registered and not (isinstance(ru, S.Response) and ru.status == 200)
         arms.append(_arm("unregister_status", isinstance(ru, S.Response) and ru.status == 200, ru) if ru is not None
                     else ("unregister_status", "inconclusive", {"reason": "register was not 200"}))
+        if isinstance(ru, S.Response) and ru.status == 200:
+            # §6.2: `unregister` unbinds the manifest, the interface and the grant. What a `get` of an unbound path
+            # answers is not this item's; that it no longer returns the entity bound there before is
+            still = {}
+            for path, before in (("system/handler/" + p, ri), (p, rh), ("system/capability/grants/" + p, rg)):
+                h0 = _res(before).get("content_hash") if isinstance(before, S.Response) and before.status == 200 else None
+                if h0 is None:
+                    continue
+                ra = t.tree_get(path)
+                if isinstance(ra, S.Response) and ra.status == 200 and _res(ra).get("content_hash") == h0:
+                    still[path] = h0
+            read = [x for x in (ri, rh, rg) if isinstance(x, S.Response) and x.status == 200]
+            arms.append(_arm("unregister_unbinds", not still, None, still_bound=sorted(still)) if read else
+                        ("unregister_unbinds", "inconclusive", {"reason": "nothing was read bound before unregister"}))
+        else:
+            arms.append(("unregister_unbinds", "inconclusive", {"reason": "unregister was not 200"}))
         if isinstance(g, bytes) and sig_ok:
             rs2 = t.tree_get("system/signature/" + g.hex())
             arms.append(_arm("unregister_signature_kept", _signed_at_pointer(rs2, g, t.p_entity), rs2))
@@ -207,8 +233,13 @@ def register_writes(ctx):
             arms.append(("unregister_signature_kept", "inconclusive",
                          {"reason": "the grant's signature was not read before unregister"}))
         rc = _noop(t, p)
-        control = ctl(True, S.refused_as(rc, 404, "handler_not_found"), {"after_unregister": S.ev_summary(rc),
-                                                                        "before": S.ev_summary(rx)})
+        # After unregister the EXECUTE no longer reaches the handler: 404 handler_not_found where nothing is registered
+        # above P, or, where §6.6's walk finds a handler above P, that handler's own signed answer — anything but the
+        # answer the registered handler gave. A peer that answers every URI the same cannot pass both.
+        gone = S.refused_as(rc, 404, "handler_not_found") or (
+            isinstance(rc, S.Response) and isinstance(rx, S.Response) and rc.signed and rc.names_sent
+            and (rc.status, rc.code) != (rx.status, rx.code))
+        control = ctl(True, gone, {"after_unregister": S.ev_summary(rc), "before": S.ev_summary(rx)})
         return arms_result(arms, control, "register made the five writes and was dispatched to; unregister kept "
                            "the grant's signature", "register arms not passing: ")
     finally:

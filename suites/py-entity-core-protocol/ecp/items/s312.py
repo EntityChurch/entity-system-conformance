@@ -805,8 +805,9 @@ def minted_under_revoked_configure(ctx):
         rz0 = configure(st, Z0.hash.hex(), [], targets=["system/capability/policy/" + Z0.hash.hex()])
         z0 = session(Z0)
         g0 = z0.call(z0.authored(z0.G, z0.G_inc, targets=[x]))
-        if not S.refused_as(g0, 403, "capability_denied"):
-            raise Skip("the floor covers A_r: an entry's contribution is not observable: %r" % ([_s(rz0), _s(g0)],))
+        # Where the floor covers A_r, a dispatch cannot show what the entry contributes: the item reads the delivered
+        # token's `grants` instead (§4.4: the union of the floor and the entry's grants), as the drive does anyway.
+        floor_covers = not S.refused_as(g0, 403, "capability_denied")
         cfg = {"handlers": {"include": ["system/capability"]},
                "resources": {"include": ["/%s/system/capability/policy/*" % p]}, "operations": {"include": ["configure"]}}
         Tc, itc = st.T([cfg, D])
@@ -820,11 +821,12 @@ def minted_under_revoked_configure(ctx):
             if not (S.answered_ok(rc) and isinstance(e, dict) and e.get("minted_under") == T_["content_hash"]):
                 raise Skip("setup: configure under the token for %s did not answer 200 with minted_under recorded: %r"
                            % (nm, setup))
-        ante = {}
+        ante, ante_D = {}, {}
         for nm, ZZ in (("Z", Z), ("Z2", Z2)):
             zs = session(ZZ)
             g = zs.call(zs.authored(zs.G, zs.G_inc, targets=[x]))
             ante[nm] = _s(g)
+            ante_D[nm] = D in (zs.G["data"].get("grants") or [])
             if not (S.answered_ok(g) and g.result.get("content_hash") == hX):
                 raise Skip("the antecedent (%s's delivered token reads A_r/x -> 200) did not hold: %r" % (nm, ante))
             zs.close()
@@ -835,16 +837,27 @@ def minted_under_revoked_configure(ctx):
         still = entry_read(st, Z.hash.hex())
         zn2 = session(Z2)
         gz2 = zn2.call(zn2.authored(zn2.G, zn2.G_inc, targets=[x]))
+        z2_D = D in (zn2.G["data"].get("grants") or [])
     finally:
         for s_ in seats:
             s_.close()
         st.close()
-    out, o = _exp(gz, 403, "capability_denied")
-    o.update(revoke=_s(rv), new_token_carries_D=D in newgrants, entry_still_bound=still is not None)
+    if not floor_covers:
+        out, o = _exp(gz, 403, "capability_denied")
+        ok = S.answered_ok(gz2) and gz2.result.get("content_hash") == hX
+    elif not ante_D["Z"]:
+        out, o = "inconclusive", {"reason": "the floor covers A_r, and the token delivered while Tc was live does not "
+                                            "list D, so the entry's contribution is not observable", "after": _s(gz)}
+        ok = True
+    else:
+        out, o = "PASS", {"after": _s(gz), "floor_covers_A_r": True}
+        ok = z2_D
+    o.update(revoke=_s(rv), new_token_carries_D=D in newgrants, entry_still_bound=still is not None,
+             antecedent_token_carries_D=ante_D["Z"])
     if D in newgrants or still is None:
         out = "FAIL"
-    ok = S.answered_ok(gz2) and gz2.result.get("content_hash") == hX
-    return arms_result([("revoked", out, o)], ctl(True, ok, {"Z2_after": _s(gz2), "antecedent": ante}),
+    return arms_result([("revoked", out, o)],
+                       ctl(True, ok, {"Z2_after": _s(gz2), "Z2_token_carries_D": z2_D, "antecedent": ante}),
                        "an entry configured under a revoked token grants nothing at the next handshake")
 
 
@@ -867,8 +880,7 @@ def handshake_dead_entry(ctx):
         z0 = Seat(ctx, ident=Z0, need_live=False)
         seats.append(z0)
         g0 = z0.call(z0.authored(z0.G, z0.G_inc, targets=[x]))
-        if not S.refused_as(g0, 403, "capability_denied"):
-            raise Skip("the floor covers A_r: an entry's contribution is not observable: %r" % ([_s(rz0), _s(g0)],))
+        floor_covers = not S.refused_as(g0, 403, "capability_denied")      # then only a listed D shows the entry
         z0.close()
         cfg = {"handlers": {"include": ["system/capability"]},
                "resources": {"include": ["/%s/system/capability/policy/*" % p]}, "operations": {"include": ["configure"]}}
@@ -912,8 +924,13 @@ def handshake_dead_entry(ctx):
     elif la > ee:
         lout = "FAIL"
         lo["note"] = "later than the live entry's expires_at"
+    elif lo["carries_D"]:
+        lout = "PASS"
+    elif floor_covers:
+        lout = "inconclusive"
+        lo["note"] = "the floor covers A_r and T_l does not list D: the entry's contribution is not observable"
     else:
-        lout = "PASS" if lo["carries_D"] else "FAIL"
+        lout = "FAIL"
     if not (isinstance(da, int) and isinstance(dc, int)) or do["carries_D"]:
         dout = "FAIL"
     elif da == dc + TTL:

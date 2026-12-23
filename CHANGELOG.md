@@ -55,6 +55,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     peer under test dials a second, existing peer through its outbound seam, under a credential that peer minted (§1.4),
     and a relay on the path reads its `authenticate` (`plain`). REPLACED reads the revocation marker (§5.1) where it used
     to present the replaced token on a fresh session, whose own handshake would have revoked it regardless (§4.2).
+- **Items that measured nothing at some peers now measure there.** Where an item skipped, or came back
+  `inconclusive` or `not-applicable`, at a peer the reference checker gave a verdict for, the cause was in the item:
+  - `CORE-SIGNATURE-ALGORITHM-IGNORED-1` and `CORE-SIGNATURE-ANY-LINK-1`: the negative control requires a signed, coded
+    refusal (`GUIDE-CONFORMANCE` §2.4a asks the negative half to be refused). The code the text gives is recorded, and
+    scored by the signature and chain items.
+  - `CORE-SIGNATURE-ANY-AUTHOR-1` and `CORE-SIGNATURE-ANY-LINK-1` rebuild the genuine signature when its key sits so
+    near one end of the canonical key order that no extra signature can be placed beyond it.
+  - `CORE-REGISTER-WRITES-1`: after `unregister`, the control accepts the signed answer of a handler registered above
+    the path (§6.6's longest-prefix walk), as well as `404 handler_not_found`; either shows the handler is gone.
+  - `CORE-MINTED-UNDER-REVOKED-CONFIGURE-1` and `CORE-HANDSHAKE-DEAD-ENTRY-1` no longer skip where the peer's floor grant
+    already covers the area: they read the delivered token's `grants` (§4.4), and are `inconclusive` only where that
+    shows nothing either.
+  - `CORE-GRANT-REPLACED-1` and `CORE-GRANT-REPLACED-3`: where the granter returns the token it minted before (§4.2's
+    MAY), the one token must be honored, which is the only way the rule can break there.
+  - `CORE-AUTHZ-NO-CATCHALL-1` joins the reference check by arm (r), the root case that check drives.
 - **Read back against the text.** Every item was re-read against the 0.8.4 text. Where an item had been narrowed or
   widened to agree with the reference checker or with the peers, its reading of the text is restored as its own arm, with
   no join, beside the checker's input, so that a difference shows instead of being absorbed. Arms that could not fail
@@ -72,7 +87,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     and bare close separately, and requires the peer to keep serving.
   - §3.9–§3.10: `CORE-AUTHZ-TIME-UNREPRESENTABLE-1` accepts only `403 capability_denied`. `CORE-GRANT-REPLACED-5`
     presents the token a `renew` replaced before any other mint, and no longer states a half-life rule the text does
-    not have. `CORE-AUTHZ-EXPIRED-1` (i) is `inconclusive` under CSF-86, with a new arm (ie) the text decides.
+    not have. `CORE-AUTHZ-EXPIRED-1` (i), an empty interval that starts in the future, requires `403 capability_expired` now that finding CSF-86 is ruled (an empty interval is valid at no instant), and a new arm (ie) drives an empty interval inside the skew window. Findings CSF-78 and CSF-80 are ruled too: `CORE-AUTHZ-ORDER-1` (c) and `CORE-AUTHZ-RECORD-ORDER-1` (c) require `403 capability_denied` (scope precedes revocation), and `CORE-AUTHZ-NO-CATCHALL-1` (i) and `CORE-CHAIN-ADDRESS-MALFORMED-1` (i) require `403 capability_denied` where `401 unresolvable_grantee` was held `inconclusive`.
   - §3.11–§3.12: restored as unjoined arms beside the checker's input: a request with no resource that only the chain
     step's `NEVER_MATCH` loop can refuse (`CORE-CHAIN-NEVER-MATCH-1` (rn0)), a handler with no body revoked under its
     registering token (`403 permission_denied`, never `501`), and the forged-root-signature arms of
@@ -96,6 +111,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - An existing item, `CORE-ORDER-DEADLINE-BEFORE-CHAIN-1` (c), built a chain one delegation short of the depth bound it
   meant to exceed; corrected.
 - `oracle_check` join keys added to 23 existing items, for checks in `security` and `capability` that score them.
+- The document states what the text requires and nothing about another instrument: passages describing what the
+  reference oracle accepts, which input it sends, or why an arm is or is not joined to it are removed from the items
+  and the findings, and **§5 (coverage against the oracle's check list) is removed**. An item's `oracle_check` cell
+  remains the join. Where an item reads the text differently from that check, the item follows the text.
+- `CORE-HANDLER-BOOTSTRAP-1`: BOOT names the four handlers a core peer ships, `system/handler` added.
+  `CORE-REGISTER-WRITES-1`: two new arms, `interface_content` (the interface carries the manifest's `name` and
+  `operations`, `process_registration` step 1) and `unregister_unbinds` (`unregister` unbinds what `register` bound).
+- The header names the sections the document holds (§3.1–§3.21).
+- Items that could not fail, or failed to measure, where the text decides:
+  - `CORE-TYPE-FLOOR-DEFINITION-1`: a floor definition with a field added or absent, optional or not, FAILs
+    (`ENTITY-NATIVE-TYPE-SYSTEM.md` §12.2, §12.3); it was `inconclusive`.
+  - `CORE-MULTISIG-ROOT-ONLY-1`: `403 capability_denied` PASSes. The text constrains the emitted code, not which test
+    produced it (§5.2); it was `inconclusive`.
+  - `CORE-SIGNATURE-ANY-LINK-1`: a new arm (n) scores the control's input, a link no signature by whose granter
+    verifies, at `403 capability_denied`. The check it joins is joined to the arms it drives.
+  - `CORE-MULTISIG-FORM-ORDER-1`: each arm is judged by its own control.
+  - `CORE-BOUND-PAYLOAD-1`: a reset with no coded frame read FAILs; the suite reads while it writes.
+  - `CORE-PREAUTH-DEPTH-1`: where no bound is declared, the item finds the peer's own edge rather than assuming
+    §4.10(d)'s recommended 64, which no peer is required to have.
+- The `oracle_check` cell has a closed grammar: a check name, optionally followed by `(arm x)`, `(arms x, y)`, a
+  `(part: …)` note, or a `(… conjunct …)` note. Arm joins in §3.14 written as bare labels (`(n1)`, `(ms)`) are now
+  written as arm joins, and commentary on another instrument's checks is removed from the cell.
 - **Breaking?** No. No item id was removed or renamed. Two arms of one existing item now score an unmet precondition the way the
   new sections do (`CORE-CHAIN-SIGNATURE-FROM-STORE-1`).
 
@@ -112,7 +149,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   additive; a record without it reads as before, and those items are then `SKIP`.
 - The prototype suite now reports each arm under the name its item writes (`a1`, not `a1_scope_before_expired`), as the
   contract requires; sub-cases that share a name report the worst of their outcomes.
-- **Breaking?** No.
+- **Rule 4 applies to every arm.** An arm's `PASS` under a negative control that came out `same` is `inconclusive`,
+  whatever the item's outcome; before, it was demoted only when the whole item passed. A result may carry
+  `arm_controls` (rule 7), each arm's own control outcome, where an item gives its arms different controls; an arm is
+  then judged by its own. Optional and additive.
+- `py-entity-core-protocol` copies a parametric `oracle_check` (`type_system/type_{floor}_match`) into its verdict as
+  the item writes it; it recorded `none` for one item and dropped the template from another.
+- **Breaking?** No for the verdict's shape. Yes for some outcomes: an arm that passed under a non-discriminating control
+  now reads `inconclusive`.
 
 ## [0.8.4] — 2026-12-03
 

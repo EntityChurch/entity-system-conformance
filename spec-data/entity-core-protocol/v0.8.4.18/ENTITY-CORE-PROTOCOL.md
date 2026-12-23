@@ -1,6 +1,6 @@
 # Entity Core Protocol — Normative Specification
 
-**Version**: 0.8.4.15
+**Version**: 0.8.4.18
 
 **Status**: Active
 **Supersedes**: ENTITY-CORE-PROTOCOL-V4.md
@@ -154,15 +154,16 @@ The `content_hash` address space is the tuple `(format_code, digest)`: the forma
 
 ### 1.2a Content format: standard compliance and the price of divergence
 
-**Standard compliance is Ed25519 + SHA-256, and it is the floor `[MUST · reach]`.** Every peer supports SHA-256 (`content_hash_format = 0x00`) on the wire and includes `ecfv1-sha256` in its `hash_formats`. Every peer verifies Ed25519 and includes `ed25519` in its `key_types`. A floor peer's identity key is Ed25519. SHA-256 is the universal interop fallback and the largest shared content address space, and it is the recommended home format; the home format MAY still differ (§1.2).
+**Standard compliance is Ed25519 + SHA-256, and it is the floor `[MUST · reach]`.** Every peer supports SHA-256 (`content_hash_format = 0x00`) on the wire and includes `ecfv1-sha256` in its `hash_formats`. Every peer verifies Ed25519 and includes `ed25519` in its `key_types`. A floor peer's identity key is Ed25519. That sentence is the floor's reach guarantee: any two floor peers verify each other's identity (§4.5). It fixes no deployment's choice. A peer whose identity key is another type is conformant, still verifies Ed25519, and reaches the peers that verify its type. SHA-256 is the universal interop fallback and the largest shared content address space, and it is the recommended home format; the home format MAY still differ (§1.2).
 
 The architecture does **not** lock content to SHA-256. A peer MAY:
 - select a different validated home format (§1.2) — running a fully content-addressed SHA-384, BLAKE3, or future-PQ network;
-- omit SHA-256 or Ed25519 — a peer that omits SHA-256 or Ed25519 is conformant and not floor-conformant;
+- run its identity on another key type, while still verifying Ed25519 — conformant and not floor-conformant (below, (a));
+- omit SHA-256, or omit verifying Ed25519 — conformant and not floor-conformant;
 - or even use an unreserved/experimental hash for a closed high-efficiency deployment that accepts the collision risk (the peer is responsible for the consequences).
 
 Divergence from the baseline is permitted and carries two trade-offs the diverging peer accepts:
-- **(a) Restricted reach.** A peer that does not speak SHA-256 cannot interoperate with SHA-256-only peers (empty `hash_formats` intersection → reject, §4.7). It has chosen a smaller reachable set.
+- **(a) Restricted reach.** A peer that does not speak SHA-256 cannot interoperate with SHA-256-only peers (empty `hash_formats` intersection → reject, §4.7). A peer whose identity key is a type a counterpart does not verify is refused by it (`400 unsupported_key_type`, §4.7 step 7). It has chosen a smaller reachable set.
 - **(b) No shared-space benefit.** Content authored under a non-default home format lives in its own address space; it does not dedup or converge with the SHA-256 universe. Cross-format, nothing matches by hash; the peer recreates content in the needed space or translates at the edge (the experimental bridge, §1.5).
 
 A single-format network — all peers on one home format, whether SHA-256 or, for a deliberate deployment or a network-wide migration, another validated format — shares one content address space and is the recommended way to run. Wholesale migration (the reason hash-agility exists) is a network adopting a new home format together. Mixing home formats across peers within one interoperating set is experimental: the two-address-space trade-offs above apply in full, and cross-format content convergence requires bridge-translation, which is out of v1 scope (§1.5).
@@ -192,15 +193,17 @@ URI := "entity://" peer_id "/" path
 
 URIs in protocol messages MAY be fully qualified or peer-relative. Peer-relative URIs (no `entity://` prefix) are implicitly scoped to the local peer. Fully qualified URIs are required when referencing another peer's data. During connection setup (§4), only peer-relative URIs are used because the remote peer's ID may not yet be known.
 
-**Peer namespacing.** All paths are peer-namespaced. The entity tree on any peer holds data organized by peer identity:
+**Peer namespacing.** All paths are peer-namespaced. The entity tree on any peer holds data organized by peer identity. On Alice's peer, where Alice is the local peer:
 
 ```
-/local_id/system/handler/system/tree        → H1 ; Local peer's handler index entry
-/local_id/system/type/primitive/string      → H2 ; Local peer's type definition
-/alice_id/local/files/readme.md             → H3 ; Alice's own data
-/bob_id/local/files/readme.md               → H4 ; Alice's knowledge of bob's data
-/bob_id/system/type/custom/thing            → H5 ; Alice's cache of bob's type
+/alice_id/system/handler/system/tree        → H1 ; Alice's handler index entry   (authoritative)
+/alice_id/system/type/primitive/string      → H2 ; Alice's type definition       (authoritative)
+/alice_id/local/files/readme.md             → H3 ; Alice's own data              (authoritative)
+/bob_id/local/files/readme.md               → H4 ; Alice's copy of Bob's data    (cached; Bob is its authority)
+/bob_id/system/type/custom/thing            → H5 ; Alice's copy of Bob's type    (cached)
 ```
+
+The same tree on Bob's peer would hold `/bob_id/…` as authoritative and `/alice_id/…` as cached. *Local* is a role (whose peer this is), never a separate identity.
 
 A path without a leading `/` (like `system/handler/tree`) is peer-relative — implicitly scoped to the local peer — other than the reserved forms *Peer-relative paths* below names. This is notation, not a different addressing mode. Handlers are peer-local (*Internal dispatch* below), and there is no mechanism to install a handler in another peer's namespace.
 
@@ -425,10 +428,18 @@ Future extensions MAY define richer pattern syntax (e.g., peer set matching with
 
 ```
 KeyPair := {
-  private_key: bytes[32]        ; Ed25519 seed
-  public_key:  bytes[32]        ; Ed25519 public key
+  key_type:    string          ; §1.5's string for the key type (e.g. "ed25519")
+  private_key: bytes           ; the key type's canonical private-key form (§8.1)
+  public_key:  bytes           ; the key type's public key, as system/peer carries it (§3.5)
 }
+; The floor's form (§1.2a), key_type "ed25519" (0x01):
+;   private_key: bytes[32]     ; RFC 8032 seed
+;   public_key:  bytes[32]     ; RFC 8032 public key
+```
 
+A key pair never leaves its peer. Its form is its `key_type`'s, and Ed25519's is shown because it is the floor's: every peer verifies it, and a floor peer's identity key is Ed25519 (§1.2a). §7.3's `key_type_of(private_key)` reads `key_type`. However large a key type's public key, its peer-id stays short: a key too long for identity form takes SHA-256 form (the table below), so a 1,952-byte ML-DSA-65 key has a 34-byte peer-id.
+
+```
 PeerID := Base58(varint(key_type) || varint(hash_type) || digest)
          ; canonical form per key_type — see canonical-form table below.
          ; For Ed25519 (key_type=0x01, hash_type=0x00 identity-multihash):
@@ -988,7 +999,7 @@ The `params` and `result` fields are typed as `core/entity` — they contain mat
 ```
 system/peer := {                                  ; peer_id is NOT a hashable field
   fields: {
-    public_key: {type_ref: "primitive/bytes"}     ; Raw key bytes (32 bytes for Ed25519; 64 bytes for 0xFE experimental-test)
+    public_key: {type_ref: "primitive/bytes"}     ; Raw key bytes, of the length §8.1 gives its `key_type` (32 bytes for Ed25519, the floor; 64 bytes for `0xFE` experimental-test)
     key_type:   {type_ref: "primitive/string"}    ; Canonical lowercase-ASCII string per the §1.5 seed table
                                                   ; (e.g. "ed25519"=0x01, "ed448"=0x02, "ml-dsa-65"=0x03,
                                                   ; "experimental-test"=0xFE); future allocations per §1.5
@@ -1171,6 +1182,8 @@ system/capability/token := {
 | `peers` | `system/capability/id-scope` | No | Peer scope — which peers the grant applies to. When absent, defaults to local peer only (`{include: [local_peer_id]}` constructed at evaluation time) and **is still checked** — absent is a default, not a skip. Peer IDs are explicit — there is no `"self"` alias. **Reachability:** the peer under test is `extract_peer(execute.uri, local_peer_id)` (§5.2), which can differ from `local_peer_id` only on §1.4's **internal-dispatch** class; inbound requests naming a foreign namespace are refused at §6.5's address gate and never reach this check. At `check_path_permission` (§6.3) the peer under test is `local_peer_id`. The default is therefore not dead weight — it is what stops an unscoped grant authorizing an outbound sub-dispatch at a peer it was never scoped to. |
 | `constraints` | `map_of: primitive/any` | No | Domain-specific narrowing fields (string keys → any values). Handler-interpreted. Keys can't be dropped, and values are compared as §5.6 states, during delegation. |
 | `allowances` | `map_of: primitive/any` | No | Domain-specific expanding fields (string keys → any values). Handler-interpreted. Keys can't be added, and values are compared as §5.6 states, during delegation. |
+
+**A handler reads a grant entry's terms so that delegation cannot widen them `[MUST]`.** An entry with a `constraints` key present admits only accesses the same entry without that key admits, and answers none more broadly. An entry with an `allowances` key absent admits only accesses the same entry with that key admits, and answers none more broadly. §5.6 lets a delegate add the first and drop the second, so a handler that breaks either lets a delegate exceed its holder. So an absent limit reads as the largest value a present one may take, and a handler reads a present value above what the absent key reads as, as that value. That reading is chosen, not derived (making such an entry unreadable would also meet the rule), so that every handler answers one grant alike. **Where a handler relaxes §5.6's byte equality for a key, a value it accepts as an attenuation admits only accesses the parent's value admits, and answers none more broadly.** **An `allowances` value the handler cannot read is read as absent**, for that key only: the entry's other terms still grant what they grant. A `constraints` value it cannot read makes the entry unreadable for that handler, as a key it does not declare does. The two differ because absence differs: an absent allowance is the narrowest reading of that term, and an absent constraint the widest.
 
 **A grant the verifier cannot read grants nothing `[MUST]`.** A grant-entry is *readable* when it is a map; `handlers`, `resources` and `operations` are each present and readable; `peers`, if present and not null, is readable and holds only `*` and peer-ids; and `constraints` and `allowances`, if present and not null, are maps (§5.2 `grant_readable`). A scope is readable when it is a map whose `include` is an array of text strings and whose `exclude`, if present and not null, is likewise. A present CBOR `null` on an optional field is absent (§1), so `peers: null` takes its default; on a required dimension it is unreadable.
 
@@ -2073,7 +2086,7 @@ Implementations MAY grant additional scope beyond this minimum. The initial scop
 
 Each grant is self-describing: `handlers` says which handler can be called, `resources` says which data paths can be accessed, `operations` says what can be done. Path dimensions (`handlers`, `resources`) use `system/capability/path-scope`; identifier dimensions (`operations`, `peers`) use `system/capability/id-scope`. Both scope types have the same `{include, exclude}` structure. The first grant authorizes reading type definitions and handler discovery information through the tree handler. The second grant authorizes requesting capabilities through the capability handler. The capability handler grant has empty `resources: {include: []}` because the handler does not access tree paths — it processes capability operations directly. Neither grant specifies `peers`, defaulting to local peer only.
 
-**Policy-table consultation at authenticate-response.** When peer B's authenticate handler builds the initial capability grant for connecting peer A, it consults the `system/capability/policy/*` table (glob — all entries under the policy subtree) for any per-peer grants matching peer A's authenticated identity (exact-match-or-`default`-fallback per §6.2 baseline policy surface). The initial grant scope delivered to A is the **union** of the SHOULD floor above and the matched policy entry's grants. Implementations without a policy table populated for peer A deliver only the SHOULD floor.
+**Policy-table consultation at authenticate-response.** When peer B's authenticate handler builds the initial capability grant for connecting peer A, it consults the `system/capability/policy/*` table (glob — all entries under the policy subtree) for any per-peer grants matching peer A's authenticated identity (exact-match-or-`default`-fallback per §6.2 baseline policy surface). The initial grant scope delivered to A is the **union** of the SHOULD floor above and the matched policy entry's grants. The order in which a peer places the floor's entries and the policy entry's is not significant (§5.2: a grant grants what each of its entries grants). Implementations without a policy table populated for peer A deliver only the SHOULD floor.
 
 **No-op when capability handler is not installed.** Policy-table consultation at handshake is conditional on the `system/capability` handler being registered on peer B. Peers that do not install the capability handler deliver only the SHOULD floor — the lookup is a no-op against an empty/absent table. The SHOULD floor itself is a core protocol contract independent of the capability extension; only the policy-additive layer depends on the handler. (Per §6.2 the capability handler is MUST, so this clause is a forward-compat statement; non-conformant peers that omit the handler deliver the floor and nothing else.)
 
@@ -2094,6 +2107,8 @@ Each grant is self-describing: `handlers` says which handler can be called, `res
 **Both ends grant by one rule: floor ∪ the granter's policy entry for that identity.** `authenticate` MAY carry `grant` (§3.8), the initiator's capability for the responder, and the responder's grant to the initiator is the `authenticate` response. The floor is the granter's posture — empty for a peer that serves nothing — so a peer that serves nothing grants a peer it dials nothing because its floor is empty, not because it dialed. A serving peer that dials sends `grant` with at least its floor.
 
 **A handshake mint's lifetime is its policy entry's `[MUST]`.** A token the handshake or `renew` mints under a policy entry — `default` included — carries that entry's `ttl_ms` (§5.6's rules, `0` included); with no `ttl_ms`, no `expires_at`. A token minted under a live entry that carries `expires_at` (§6.2 *Mints at a caller's request*) expires no later than the entry. **An entry that is dead — expired, or whose `minted_under` chain has a link that is not valid or is revoked, or that does not decode, or whose bound entity this peer does not hold (§6.2 `configure`) — still matches and grants nothing (§6.2); a token minted under it carries the entry's `ttl_ms` as above and is not bounded by the entry's `expires_at`.** A dead entry keeps its restrictions — it suppresses `default`, and its `ttl_ms` sets the token's lifetime (a `ttl_ms` that does not decode is absent, so the token carries no `expires_at` from it: what the entry grants is the floor alone) — and loses its allowances: its `grants` contribute nothing, and its `expires_at`, which bounded what it granted, bounds nothing it no longer grants. What the floor alone grants is minted as above.
+
+**A handshake mint is bounded by the caveats of the chain its live policy entry was minted under `[MUST]`** (§6.2 *Mints at a caller's request*, rule 4), `renew` included: the token carries the `max_delegation_depth` §5.7's `mint_caveats` gives that chain with the token in the child's place, and its lifetime is clamped within the chain's least `max_delegation_ttl`. The floor rides in the same token and is restricted with it. Where `mint_caveats` denies for that chain (reachable only for an entry whose `grants` is empty, which rule 4 does not refuse at `configure`), the handshake does not refuse: the token carries `max_delegation_depth: 0`, since a chain with no hops left gives 0 and one that denies outright cannot yield more. An entry with no `minted_under` (the peer's own configuration) imposes none. A dead entry, like its `expires_at`, bounds nothing it no longer grants.
 
 **`system/protocol/connect:renew`.** On an established session only, with no `author` and no `capability` — it is the session's own operation (§4.2a). It returns what the `authenticate` exchange would deliver now, and counts against §4.10(h).
 
@@ -3118,7 +3133,9 @@ extract_peer(uri, local_peer_id):
   return split(canonical[1:], "/")[0]
 ```
 
-**A handler applies the terms of the grant entry that authorized the access `[MUST]`.** Each access has one authorizing entry: the first entry of the presented capability's `grants`, in order, that passes every test of the check that authorizes it. For the request dispatch admitted, that is `check_permission`'s loop. For a path the handler is about to touch, it is `check_path_permission`'s loop for that path, in that check's frame (§6.3 *The handler frame*), at the principal's capability (`check_caller_path`'s first check). A handler that applies a grant's `allowances` or `constraints` to an access applies that entry's, and to that access only. Any further decision a handler makes from the caller's grants, such as a secondary operation like a consult, is made by `check_permission`, `check_grant_covers` or `check_path_permission`, never by matching grant fields itself.
+**A grant grants what each of its entries grants `[MUST]`.** An entry *passes* for an access when it passes every test of the check that authorizes it: for the request dispatch admitted, `check_permission`'s loop; for a path the handler is about to touch, `check_path_permission`'s loop for that path, in that check's frame (§6.3 *The handler frame*), at the principal's capability (`check_caller_path`'s first check). It *admits* the access when it passes and its `allowances` and `constraints`, as the handler interprets them (§3.6), admit everything the request asks for. **A request asks for what it names, and where it names no value for a term, the handler's default for that term.** **A request's ask for a narrowing term is read at most at what that term's absence reads as (§3.6).** An access an entry admits is answered as asked: a term that narrows bounds it at what the request asked for, never at a larger value the entry allows. An entry's terms admit, refuse or narrow an access; they never choose what the request means. A handler that offers a choice of meaning takes it as a request parameter, which an entry's terms then admit or refuse.
+
+**A handler applies the terms of the grant entry that authorized the access `[MUST]`.** Each access has one authorizing entry: **the first entry, in order, that admits it.** When none admits it, and the handler narrows for some term rather than refusing (a limit it clamps, results it filters), the authorizing entry is the first that admits everything else, and its terms narrow the access; order decides which entry that is. Otherwise the access is refused, with the answer the first passing entry gives. **The authorizing entry is always an entry of the presented capability.** A bound the access is also evaluated under (the serve bound, §6.3, §6.8) decides whether it passes and carries no terms. **So every request some entry admits is answered as asked, whatever other entries the grant holds and in whatever order.** Each handler's specification states, for each term it reads, what a request asks for when it names nothing, and whether the term refuses or narrows. The handler reads the terms only of entries the check passed, in order. A handler that applies a grant's `allowances` or `constraints` to an access applies the authorizing entry's, and to that access only. Any further decision a handler makes from the caller's grants, such as a secondary operation like a consult, is made by `check_permission`, `check_grant_covers` or `check_path_permission`, never by matching grant fields itself.
 
 **Verification context (`verify_ctx`).** The `verify_request` algorithm takes a `verify_ctx` parameter — a **peer-level verification context** constructed by the dispatch chain at the wire boundary, before handler resolution. It is distinct from the handler execution context (built at §6.5's handler-context step, after the handler is resolved). The verification context contains peer-level services that the peer already exposes:
 
@@ -3199,6 +3216,7 @@ The table below enumerates the surfaces a `verify_request` evaluation can DENY o
 | Request-time (§5.2 step 4) | A link revoked (§5.1), including by an extension's cascade | 403 | `capability_revoked` | authz |
 | Request-time (§5.2 step 4b) | The chain's root is this peer's and its issuance record is not held (§5.1, §5.5) | 403 | `capability_denied` | authz |
 | Request-time (§6.2) | A mint exceeds its caller's capability (`request`, `delegate`, `register`, `configure`, an extension mint) | 403 | `scope_exceeds_authority` | authz |
+| Request-time (§6.2) | A mint at a caller's request that a delegation caveat of the presented chain forbids (*Mints at a caller's request*, rule 4), judged before scope | 403 | `capability_denied` | authz |
 | **Pre-dispatch (§1.4)** | **Inbound EXECUTE targets a non-local namespace** | **400** | **`invalid_request`** | **pre-authz** |
 | **Pre-dispatch (§6.5 address gate)** | **`audience` ≠ the local peer**, **or `author` present and `audience` absent** | **400** | **`invalid_request`** | **pre-authz** |
 | **Pre-dispatch (§5.2 member types, before the address)** | A member of the EXECUTE's `data` not of its declared type | **400** | **`invalid_request`** | **pre-authz** |
@@ -4089,6 +4107,40 @@ root → child (max_delegation_depth: 1) → grandchild → great-grandchild
 
 Delegation caveats are enforced per-link in the chain walk (§5.5) — each parent's caveats are checked against its direct child at every step. A child MAY set its own delegation caveats (which constrain its delegates), but cannot escape a parent's constraints because the chain verification checks every ancestor. Protocol version negotiation (§4.5) ensures peers agree on the field set.
 
+**A mint at a caller's request is judged as a delegation from the presented leaf `[MUST]`** (§6.2 *Mints at a caller's request*, rule 4). The minted authority is read as a child of the leaf: its `created_at` is the mint time and its `expires_at` the one the mint gives it. Each link of the presented chain is its parent at the depth it would have in the chain `[minted, leaf, ...]`:
+
+```
+mint_caveats(chain, created_at):
+  ; chain: the presented capability's, [leaf, ..., root] (§5.5); for stored
+  ; authority, the chain §6.2 rule 4 says it reads.
+  ; Returns whether the chain denies, the ttl bound, and the caveats a token
+  ; minted under it carries. A mint at a caller's request refuses a denial
+  ; unless its grants are empty (§6.2 rule 4); a handshake never refuses (§4.4).
+  ttl = null
+  for j in 0 .. len(chain) - 1:
+    c = chain[j].data.delegation_caveats ; a value not understood denies below
+    if c is a map and c.max_delegation_ttl is a primitive/uint:
+      ttl = MIN_DEFINED(ttl, c.max_delegation_ttl)
+  child = {created_at: created_at,
+           expires_at: created_at + ttl if ttl is not null else null}
+           ; the ttl bound alone: the mint's own expires_at is no later (§6.2)
+  for j in 0 .. len(chain) - 1:
+    if not check_delegation_caveats(chain[j], child, j):
+      return {denied: true, ttl: ttl,              ; 403 capability_denied where refused;
+              caveats: {max_delegation_depth: 0}}  ; where not, nothing more than 0
+  ; Admitted: at every link, j + 1 <= max_delegation_depth where it is
+  ; present, so no term below is negative.
+  depth = null
+  for j in 0 .. len(chain) - 1:
+    c = chain[j].data.delegation_caveats
+    if c is a map and c.max_delegation_depth is a primitive/uint:
+      depth = MIN_DEFINED(depth, c.max_delegation_depth - (j + 1))
+  return {denied: false, ttl: ttl,                 ; ttl clamps the lifetime; not carried
+          caveats: {max_delegation_depth: depth} if depth is not null else absent}
+```
+
+The ttl test passes by construction, since the peer sets the lifetime: what this refuses is a property of the presented chain alone — `no_delegation` on the leaf, a depth exhausted at any link, a caveat not understood on the leaf. A minted authority with `max_delegation_depth: 0` may be used and not delegated.
+
 ### 5.8 Chain Inclusion and the Cross-Peer Chain-Construction Registry
 
 When using a delegated capability, the **entire chain** MUST be in the envelope's `included` map. For each capability in the chain: the capability entity, and the identities and signatures §5.1 reads for it (every granter, signer and grantee identity, and every signature over the link). **This is the sender's obligation, and the receiver reads the chain from nowhere else `[MUST]`:** a link, an identity or a signature the request does not carry is refused as one not held — the code the step already gives for a miss — whatever the peer's store holds (§5.1, §6.5).
@@ -4268,7 +4320,7 @@ Implementations MUST provide the tree, handlers, connection, **and capability** 
 - **`501 unsupported_operation`:** §3.3's 501 row.
 
    ⛔ **Whether this code orders the check, and its synonym:** §6.5 and §3.3's status table.
-- **`403 capability_denied`** — a handler is registered and supports the operation, but the caller's capability does not cover the request.
+- **`403 capability_denied`** — a handler is registered and supports the operation, but the caller's capability does not cover the request, or a delegation caveat of its chain forbids the mint (*Mints at a caller's request*, rule 4).
 - **`403 scope_exceeds_authority`:** *Mints at a caller's request* below, and §5.2a.
 
 501 here is a deliberate semantic stretch on HTTP 501 ("method not supported by origin server") vs HTTP 405 ("method not allowed for target resource"); 405 is reserved for HTTP-level method routing in transport bridges. Both are real HTTP codes; no new code is minted.
@@ -4323,7 +4375,7 @@ To list registered handlers, use the tree handler: `EXECUTE system/tree operatio
 
 The `resources` scope on the handlers handler determines where handlers can be installed: the install path is the resource, `system/handler/{pattern}` (§3.12). System handler registration requires a scope covering `system/handler/system/*`. Domain handler registration requires the appropriate domain scope under `system/handler/`. Bootstrap handlers bypass this — they exist before the capability system (§6.9).
 
-**Handlers handler — write authorization.** The `register` operation writes handler manifests (at pattern paths), type definitions (at `system/type/*`), and handler grants (at `system/capability/grants/*`). The caller's capability authorizes calling the handlers handler with the register/unregister operation on that resource; the writes are the operation's semantics, bounded by this section's text — a compiled built-in's direct writes are bounded by its operation, not by its grant. **The grant a `register` mints is bounded by the authority its access runs under** — the registrant's presented capability, or the executing handler's own grant when a handler registers on its own behalf (§6.8) — in scope, time and revocation (*Mints at a caller's request*, below).
+**Handlers handler — write authorization.** The `register` operation writes handler manifests (at pattern paths), type definitions (at `system/type/*`), and handler grants (at `system/capability/grants/*`). The caller's capability authorizes calling the handlers handler with the register/unregister operation on that resource; the writes are the operation's semantics, bounded by this section's text — a compiled built-in's direct writes are bounded by its operation, not by its grant. **The grant a `register` mints is bounded by the authority its access runs under** — the registrant's presented capability, or the executing handler's own grant when a handler registers on its own behalf (§6.8) — in scope, time, revocation and delegation (*Mints at a caller's request*, below).
 
 **Capability handler — baseline policy surface.** The capability handler consults config entities at `system/capability/policy/{peer_pattern}` to determine what grants to issue for a given caller. Like all paths under `system/...`, this is the local peer's namespace (per §1.4 universal-address-space model); each peer has its own policy table at this path, and `{peer_pattern}` denotes *which remote peer's calls the entry applies to*, not where the entry lives. The path's `{peer_pattern}` is exactly one of three forms:
 
@@ -4351,6 +4403,8 @@ A value that is not all lowercase hex takes the same code here as in a `peers` s
 
 1. Resolves the caller's authenticated identity (§5.5; the identity attached to the EXECUTE envelope's signature).
 2. Looks up the policy entry by *Resolution* above: the hex form, then the Base58 form, then `default`.
+
+   **2a.** Applies rule 4 of *Mints at a caller's request* to the presented capability. Where rule 4 refuses, returns **403 `capability_denied`**, before step 3.
 3. Validates the request payload's `grants` (the caller's specific ask) as a subset of BOTH:
    - The caller's presented capability's grants, **each side read in its own frame** (§5.5a surface 4): the ask in this peer's frame, the presented capability in its granter's. The policy entry's grants are this peer's own and are read in its frame.
    - The matched policy entry's grants (per-peer ceiling), if a policy entry exists.
@@ -4361,10 +4415,11 @@ A value that is not all lowercase hex takes the same code here as in a `peers` s
    expires_at = MIN_DEFINED(
        caller_capability.expires_at,          ; absolute timestamp
        created_at + policy_entry.ttl_ms,      ; duration, relative to created_at
-       created_at + request.ttl_ms)           ; duration, relative to created_at
+       created_at + request.ttl_ms,           ; duration, relative to created_at
+       created_at + ttl_in_force)             ; rule 4's least max_delegation_ttl
    ```
 
-   taking only the **defined** values into the minimum (the §5.6 construction). If no value is defined, `expires_at` is null. If `expires_at` is not later than `created_at`, the mint is refused, **403 `capability_expired`** (rule 2 of *Mints at a caller's request*). **A minted token MUST NOT outlive the capability that authorized the request, nor the `ttl_ms` declared by the policy entry that ceilinged it.** The mint **succeeds** — an over-long request from a bounded caller returns `200` with the clamped `expires_at`, **not** an authorization failure; rejecting it is non-conformant. Rationale: `request` mints a **root** token (`parent: null`), so §5.6's parent-child attenuation rule does not reach it — without this bound, temporal attenuation is the one dimension a requester can escape, and the policy author has no handle on the lifetime of what is minted under its own policy. This is also what makes policy withdrawal a bounded operation on the `request` path: the entry's `ttl_ms` is the withdrawal latency for tokens already issued that nobody revokes. The handler writes the token's issuance record (§5.1) before it returns it.
+   taking only the **defined** values into the minimum (the §5.6 construction). If no value is defined, `expires_at` is null. If `expires_at` is not later than `created_at`, the mint is refused, **403 `capability_expired`** (rule 2 of *Mints at a caller's request*). **A minted token MUST NOT outlive the capability that authorized the request, nor the `ttl_ms` declared by the policy entry that ceilinged it.** It carries the `delegation_caveats` rule 4 gives it (`ttl_in_force` is absent when no `max_delegation_ttl` is in force). The mint **succeeds** — an over-long request from a bounded caller returns `200` with the clamped `expires_at`, **not** an authorization failure; rejecting it is non-conformant. Rationale: `request` mints a **root** token (`parent: null`), so §5.6's parent-child attenuation rule does not reach it — without this bound, temporal attenuation is the one dimension a requester can escape, and the policy author has no handle on the lifetime of what is minted under its own policy. This is also what makes policy withdrawal a bounded operation on the `request` path: the entry's `ttl_ms` is the withdrawal latency for tokens already issued that nobody revokes. The handler writes the token's issuance record (§5.1) before it returns it.
 
    > **Implementation note (non-normative).** Do not obtain this bound by feeding the caller's capability into the step-3 subset check as a whole token. Step 3 validates `grants`; if the attenuation probe is built without the expiry the issued token will actually carry, §5.6's null-child-under-finite-parent rule rejects **every** request from an expiring caller whatever `ttl_ms` it asked. Compute `expires_at` first, build the probe with it, then validate — or keep the subset check to `grants` and clamp separately. Note also that a conformance check asserting only `expires_at ≤ caller_capability.expires_at` cannot distinguish clamping from rejecting; it must assert `200` **and** the exact `MIN_DEFINED` value.
 
@@ -4379,12 +4434,19 @@ A value that is not all lowercase hex takes the same code here as in a `peers` s
 1. **Scope.** What it grants ⊆ what the presented capability covers, by this section's subset relation for `request`, each side in its own frame (§5.5a surface 4); beyond it, **403 `scope_exceeds_authority`**.
 2. **Time.** It carries `expires_at` no later than the presented capability's; the peer sets it, the caller does not. A presented capability with no `expires_at` imposes none. A mint whose `expires_at` would not be later than its `created_at` (the mint time) is refused, **403 `capability_expired`**; a peer never stores a grant that is already empty.
 3. **Revocation.** It records the presented capability's content hash as **`minted_under`**, and whatever reads it — dispatch reading a handler's grant (§6.8 item 5), a mint reading a policy entry — checks every link of its chain for validity (§5.5 *Validity*) and revocation (§5.1 `is_revoked`). Revoking the caller's token revokes what it minted. `minted_under` is not a §5.5 chain link: no linkage is checked across it, and `parent` keeps §5.5's meaning only. **What this rule creates is the minting peer's stored authority, never a bearer credential:** its grantee is the peer itself, so it is never presented, and a presented capability any link of whose chain carries `minted_under` is refused **403 `capability_denied`** (§5.2 step 3).
+4. **Delegation.** It is judged as a delegation from the presented capability `[MUST]`: `check_delegation_caveats` runs for every link of the presented chain with what is minted in the child's place, at the depth it would have as a child of the presented leaf (§5.7 `mint_caveats`). Where it denies, the mint is refused, **403 `capability_denied`**, before rule 1. A denial read from the presented chain is the request's: it does not depend on what is minted to whom, since every child of the presented leaf stands at one depth. An operation any of whose mints it would deny is refused before its first write, a cascade's mints included; an extension's per-target skip covers only a failure that is one target's. What is minted carries the delegation restrictions that remain, so that nothing derived from it is passed on further than a child of the presented capability could be. A token it mints carries `max_delegation_depth`: the least, over the chain, of each link's `max_delegation_depth` less the hops from that link to what is minted. Its `expires_at` is no later than its `created_at` (the mint time) plus the least `max_delegation_ttl` in force. The peer clamps it, as rule 2 does. The clamp binds what is held: a token, and a handler's grant. A policy entry is not held (below); it is bounded by its `expires_at` (rule 2), and each token minted from it is clamped at its own mint (§4.4). A `created_at + max_delegation_ttl` that is not representable is a term of §5.6's minimum, and drops out (§5.6 rule 3), as `request` step 4's terms do.
+
+   **Stored authority carries none of this itself, and a hop is a holder.** A policy entry is not held by anyone: it is policy for minting to its subject. So a token minted under it stands where the entry stands: the chain this rule reads is the one the entry's `minted_under` names, with the token in the child's place (§4.4). A handler's grant is held, and exercised, by the handler. So a mint the handler makes on its own behalf stands one hop below the grant: the chain this rule reads is the grant followed by the chain its `minted_under` names. Either way the minting peer keeps that chain (rule 3), so every token minted under a policy entry, and every mint a handler makes on its own behalf, is bounded by the caveats of the caller whose request created that authority.
+
+   **Who asked decides where a mint stands.** A mint at a caller's request stands as a child of the caller's presented leaf, whichever handler makes it: `request`'s token, and an authority an extension's handler mints because a caller asked. The handler's own grant bounds such a mint as every access the handler makes is bounded (§6.8); it does not position it.
+
+   **A mint whose `grants` is empty passes nothing on, and this rule does not refuse it.** Where the chain denies, a token such a mint creates carries `max_delegation_depth: 0`, as a handshake token does (§4.4): a chain with no hops left gives 0, and one that denies outright cannot yield more. A presented chain no link of which carries `delegation_caveats` imposes none.
 
 **The consequence is largest at `configure`.** A policy entry is not spent once: every later handshake and `renew` mints a bearer token from it (§4.4). An entry admitted wider than the presented capability is therefore a standing escalation to every peer it names, not a single over-wide token.
 
-The peer's own acts — startup, local configuration, the handlers it registers itself — are not at a caller's request, carry no `minted_under`, and are bounded by what they declare. They are an explicit state of the dispatch, never a null capability (§5.2). A handler that mints on its own behalf is not the peer's own act: its mint is bounded by and minted under its own grant, the authority its access runs under (§6.8), by rules 1–3. This constrains nothing about what a token may contain: a caller who holds `*` may have the peer mint `*`. `delegate` is bounded as below by its parent link, and needs no further rule.
+The peer's own acts — startup, local configuration, the handlers it registers itself — are not at a caller's request, carry no `minted_under`, and are bounded by what they declare. They are an explicit state of the dispatch, never a null capability (§5.2). A handler that mints on its own behalf is not the peer's own act: its mint is bounded by and minted under its own grant, the authority its access runs under (§6.8), by rules 1–4. This constrains nothing about what a token may contain: a caller who holds `*` may have the peer mint `*`. `delegate` is bounded as below by its parent link, and needs no further rule.
 
-**`configure`** obeys 1–3: the entry carries `expires_at` and `minted_under` (§3.6). **An entry that is expired, or whose `minted_under` chain has a link that is not valid (§5.5 *Validity*) or is revoked, still matches and grants nothing, as does an entry stored at a policy path that does not decode as a policy entry, its `minted_under` included, or whose bound entity this peer does not hold:** it suppresses the fallback (*Resolution* above) exactly as an entry with empty `grants` does, so a restriction never lapses into `default`, and its `ttl_ms` still bounds a token minted under it (§4.4). A mint under a live entry (`request`, the handshake, `renew`) gives its token an `expires_at` no later than the entry's.
+**`configure`** obeys 1–4: the entry carries `expires_at` and `minted_under` (§3.6). **An entry that is expired, or whose `minted_under` chain has a link that is not valid (§5.5 *Validity*) or is revoked, still matches and grants nothing, as does an entry stored at a policy path that does not decode as a policy entry, its `minted_under` included, or whose bound entity this peer does not hold:** it suppresses the fallback (*Resolution* above) exactly as an entry with empty `grants` does, so a restriction never lapses into `default`, and its `ttl_ms` still bounds a token minted under it (§4.4). A mint under a live entry (`request`, the handshake, `renew`) gives its token an `expires_at` no later than the entry's.
 
 **An empty `grants` array is valid and meaningful (normative).** `configure` MUST accept a `policy-entry` whose `grants` array is empty and MUST write it; implementations MUST NOT reject `grants: []`. An empty entry is the **withdrawal form**: because an exact-match entry suppresses the `default` fallback by existing, an empty entry at `system/capability/policy/{peer}` means *"this peer matches, and is granted nothing."* Its effect differs by trigger point and **both are intended** — at `system/capability:request` the entry is the per-peer **ceiling**, so an empty entry causes every non-empty request to fail subset-validation with `403 scope_exceeds_authority`; at §4.4 authenticate-response the entry is a **union term**, so an empty entry contributes nothing and the peer still receives the §4.4 SHOULD floor. **An empty entry is a withdrawal of policy grants, not a ban** — it does not revoke the SHOULD floor and is not a deny-list.
 
@@ -4408,7 +4470,7 @@ Cross-handler routing is not the spec's job; per-handler verbs that map cleanly 
 
 **Authorization on `revoke`.** The caller MUST hold a cap covering `system/capability:revoke` on the target token. This is the same authz model every other handler write uses (§3.6 grant-entry over `(handlers, resources, operations, peers)`) — no carve-out, no granter-identity check. **`revoke`'s resource is the marker it writes**, `system/capability/revocations/{hex(target)}`, so a grant's `resources` bound what it may revoke as they bound every other write. A delegator revokes at the root peer only if the root peer's grant to it covers `revoke`; otherwise it bounds what it delegates by `expires_at` (§5.7). The operator's revoke cap covers caps the operator is authorized to manage. **A refusal is `403 capability_denied`**, the dispatch check's; `scope_exceeds_authority` is the code for a mint that exceeds its caller.
 
-**`revoke` and `configure` are authorized on the path they write `[MUST]`.** Before it writes, the capability handler runs `check_grant_covers` (§5.2) for the operation on P — `check_grant_covers("system/capability", operation, {targets: [P]}, caller_capability, local_peer_id)` — with P = `system/capability/revocations/{hex(params.token)}` for `revoke` and `system/capability/policy/{params.peer_pattern}` for `configure`, whatever `EXECUTE.resource` carries; DENY is **`403 capability_denied`**. A null caller capability is no authority here, as at §5.2: the peer's own withdrawal is a peer-level write (§6.8) or a dispatch presenting an authority that covers P. The dispatcher's check (§6.5) still runs; this one is not replaced by it. The write is the operation's, bounded by its text and by this check (*A handler's own grant*, below). **P's form:** for `configure`, P is `policy/{params.peer_pattern}` as written, once classification has decided its form. `configure` never rewrites a pattern into another form, and before first contact the Base58 form is the only one there is for a hashed-key peer. A grant covering one form does not cover the other, so a grant meant to follow a peer across first contact (§6.9a.1) covers both. **Order:** classification's refusals (*Classification order* above: `400 invalid_request`, `400 unsupported_key_type`) come first, then this `403`, then *Mints at a caller's request*'s `403 scope_exceeds_authority`. A pattern that classification refuses names no path, and it is the caller's own bytes, so §5.2 puts it before authority.
+**`revoke` and `configure` are authorized on the path they write `[MUST]`.** Before it writes, the capability handler runs `check_grant_covers` (§5.2) for the operation on P — `check_grant_covers("system/capability", operation, {targets: [P]}, caller_capability, local_peer_id)` — with P = `system/capability/revocations/{hex(params.token)}` for `revoke` and `system/capability/policy/{params.peer_pattern}` for `configure`, whatever `EXECUTE.resource` carries; DENY is **`403 capability_denied`**. A null caller capability is no authority here, as at §5.2: the peer's own withdrawal is a peer-level write (§6.8) or a dispatch presenting an authority that covers P. The dispatcher's check (§6.5) still runs; this one is not replaced by it. The write is the operation's, bounded by its text and by this check (*A handler's own grant*, below). **P's form:** for `configure`, P is `policy/{params.peer_pattern}` as written, once classification has decided its form. `configure` never rewrites a pattern into another form, and before first contact the Base58 form is the only one there is for a hashed-key peer. A grant covering one form does not cover the other, so a grant meant to follow a peer across first contact (§6.9a.1) covers both. **Order:** classification's refusals (*Classification order* above: `400 invalid_request`, `400 unsupported_key_type`) come first, then this `403`, then *Mints at a caller's request*'s rule 4 (`403 capability_denied`), then its `403 scope_exceeds_authority`. A pattern that classification refuses names no path, and it is the caller's own bytes, so §5.2 puts it before authority.
 
 **Self-namespace authorization.** `delegate` returns its token inline and writes nothing. `request` returns its token inline and writes its issuance record (§5.1); that write is the peer's, part of the operation, not one under the handler's grant. `revoke` writes (the marker) and `configure` writes (policy entries) are the operations' semantics, each authorized on the path it writes (above) and bounded by its operation's text (*A handler's own grant*, below).
 
@@ -4503,9 +4565,17 @@ process_registration(request):
     grant = absent
   else:
     if not own_act:
+      ; chain_of(presented): the chain this access's authority was verified
+      ; with -- the request's (§5.5), or, when a handler registers on its own
+      ; behalf, its grant followed by the chain its minted_under names (rule 4).
+      carried = mint_caveats(chain_of(presented), now())    ; rule 4 (§5.7)
+      if carried.denied and grant_scope is not empty:      ; an empty grant passes nothing on
+        return error(403, "capability_denied")
       if not scope_subset(grant_scope, presented.grants):   ; Mints at a caller's request, rule 1
         return error(403, "scope_exceeds_authority")
-      if presented.expires_at is not null and presented.expires_at <= now():
+      expires = MIN_DEFINED(presented.expires_at,
+                            now() + carried.ttl if carried.ttl is not null)   ; rules 2 and 4
+      if expires is not null and expires <= now():
         return error(403, "capability_expired")             ; rule 2: never store an empty grant
     grant = Entity {
       type: "system/capability/token",
@@ -4514,7 +4584,7 @@ process_registration(request):
         grantee:      local_peer_identity_hash,     ; peer granting to itself for the handler
         created_at:   now(),
         grants:       grant_scope,                  ; MAY be empty (see the contract below)
-        expires_at:   presented.expires_at if not own_act else absent,   ; rule 2
+        expires_at:   expires if not own_act else absent,                ; rules 2 and 4
         minted_under: content_hash(presented) if not own_act else absent ; rule 3 — not a §5.5 link
       }
     }
@@ -4529,7 +4599,7 @@ process_registration(request):
     store grant_signature at system/signature/{content_hash(grant)}  ; §3.5 invariant-pointer
 ```
 
-**Grant issuance contract (normative).** The grant entity at `system/capability/grants/{pattern}` MUST set `granter` to the local peer's identity hash and MUST be signed by the local peer's keypair (signature over the grant's content hash). For a `register` that is not the peer's own act, `minted_under` is the authority its access runs under — the caller's presented capability, or the executing handler's own grant when a handler registers on its own behalf — and `expires_at` is no later than its (*Mints at a caller's request*); for the peer's own handlers both are absent — the local peer is the root authority for grants it issues to its own handlers. The `grants` array is built from `requested_scope` (or `internal_scope` when absent). It MAY be empty for a `register` at a caller's request and for a handler with an `expression_path`; a compiled handler the peer installs itself with an empty grant scope receives no grant at all (above). A handler with an empty grant, or with none, is a pure-functional handler — it runs, but any impure operation (`compute/lookup/tree`, `compute/apply` handler dispatch, `store`) fails its per-op capability check because nothing in the grant covers the target.
+**Grant issuance contract (normative).** The grant entity at `system/capability/grants/{pattern}` MUST set `granter` to the local peer's identity hash and MUST be signed by the local peer's keypair (signature over the grant's content hash). For a `register` that is not the peer's own act, `minted_under` is the authority its access runs under — the caller's presented capability, or the executing handler's own grant when a handler registers on its own behalf — and `expires_at` is no later than its, clamped by rule 4 (*Mints at a caller's request*). The grant carries no `delegation_caveats` of its own: a later mint by the handler reads them through its `minted_under` (rule 4). For the peer's own handlers both are absent — the local peer is the root authority for grants it issues to its own handlers. The `grants` array is built from `requested_scope` (or `internal_scope` when absent). It MAY be empty for a `register` at a caller's request and for a handler with an `expression_path`; a compiled handler the peer installs itself with an empty grant scope receives no grant at all (above). A handler with an empty grant, or with none, is a pure-functional handler — it runs, but any impure operation (`compute/lookup/tree`, `compute/apply` handler dispatch, `store`) fails its per-op capability check because nothing in the grant covers the target.
 
 **No default grant `[MUST]`.** Every handler, the peer's built-ins included, receives exactly the scope it declares; a handler that declares none is a pure-functional handler, and unless it declares `max_scope` its serve bound admits nothing (§6.8). A handler that writes a follow-mirror at `/{them}/…` declares that path. A grant no one asked for is fail-open; a bootstrap handler that cannot function without authority declares the scope it needs.
 
@@ -5587,13 +5657,13 @@ validate_entity(entity, resolved_type):
 
 ### 8.1 Key Types
 
-Quick reference for the active tier; the full allocation + canonical-form seed table is authoritative in §1.5.
+Quick reference for the active tier; the full allocation + canonical-form seed table is authoritative in §1.5. A key pair's form is its `key_type`'s (§1.5).
 
-| Value | Algorithm | String | Key Size | Signature Size | Status |
-|-------|-----------|--------|----------|----------------|--------|
-| 0x01 | Ed25519 | `"ed25519"` | 32 bytes | 64 bytes | **Production** |
-| 0x02 | Ed448 | `"ed448"` | 57 bytes | 114 bytes | **Validated** |
-| 0x03 | ML-DSA-65 | `"ml-dsa-65"` | 1952 bytes | 3309 bytes | Allocated; validation deferred (Phase 3b) |
+| Value | Algorithm | String | Key Size | Private Key | Signature Size | Status |
+|-------|-----------|--------|----------|-------------|----------------|--------|
+| 0x01 | Ed25519 | `"ed25519"` | 32 bytes | 32 bytes (seed) | 64 bytes | **Production** |
+| 0x02 | Ed448 | `"ed448"` | 57 bytes | 57 bytes (seed) | 114 bytes | **Validated** |
+| 0x03 | ML-DSA-65 | `"ml-dsa-65"` | 1952 bytes | 32 bytes (seed ξ, FIPS 204) | 3309 bytes | Allocated; validation deferred (Phase 3b) |
 
 ### 8.2 Hash Formats
 

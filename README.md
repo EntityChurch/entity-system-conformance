@@ -61,10 +61,10 @@ the information.
 
 | | |
 |---|---|
-| Specification read | Entity Core Protocol **0.8.4**, core profile. The check set names the version and sha256 of every document it reads |
-| Check set | `CHECK-SET-ENTITY-CORE-PROTOCOL.md`, DRAFT. Its first item group (the channel and the session) is written; the groups after it (authorization and capabilities, the tree and handlers, encoding and the rest) are next |
+| Specification read | Entity Core Protocol **0.8.4.18**, a revision of the text after its 0.8.4 release, core profile. The check set names the version and sha256 of every document it reads |
+| Check set | `CHECK-SET-ENTITY-CORE-PROTOCOL.md`, version 0.11, DRAFT. Items in 21 sections cover the core profile: the channel and the session, authorization and capabilities, the tree and handlers, type publication, encoding, resource bounds and the rest |
 | Suites | `py-entity-core-protocol` (Python 3.12, standard library only, written from scratch), built by an author given only the check set and `docs/RECIPE-SUITE.md` |
-| Run against | ground-up and generated peers of several lineages, each in an isolated pod under a declared posture, beside the existing reference oracle on the same builds |
+| Run against | the three ground-up implementations, three lineages, each in an isolated pod under a declared posture, beside the existing reference oracle on the same builds. The generated peers are measured once their build for this text is published |
 
 Coverage is reported per section and per category, as a table of items written, run and agreeing,
 never as a percentage. The current table is in `docs/STATUS.md`.

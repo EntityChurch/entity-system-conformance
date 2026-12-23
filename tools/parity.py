@@ -65,6 +65,10 @@ EXTENSION_SUBJECT = {
     "connectivity/keepalive_ping_pong": "EXTENSION-NETWORK §5.1, §12.1",
     "security/marker_path_injection_contained": "EXTENSION-CONTINUATION §3.10.3",
     "negotiation/floor_websocket_listener": "EXTENSION-NETWORK §6.5.2b (a profile row, not a floor row)",
+    "capability/caveat_mint_role_define_under_a_denying_chain_refuses_before_its_first_write":
+        "EXTENSION-ROLE §8.2 (`system/role:define`; core `-N` Am. 2 row CAVEAT-MINT-9)",
+    "capability/role_chain_deny_1_re_derive_under_a_denying_chain_is_refused_whole":
+        "EXTENSION-ROLE §3 R3 (`system/role:re-derive`), row ROLE-CHAIN-DENY-1",
 }
 TYPE_CHECK_SUFFIXES = ("_fetch", "_match")
 
@@ -104,16 +108,20 @@ HELD = {
     "tree_operations/put_answers_the_bound_hash_as_a_system_hash": ("draft", "core `-M` DRAFT 1 M4, row PUT-RESULT-1"),
     "tree_operations/put_removal_answers_zero_hash": ("draft", "core `-M` DRAFT 1 M4, row PUT-RESULT-2"),
     "capability/chain_unrepresentable_time_is_pass_1_after_collection": ("draft", "core `-C` DRAFT 1 Am. 5 row 60"),
-    # added to validate-peer after run o (oracle e76822a4, run p): core `-M` Am. 1 rows, ruled and not folded, and `-N`.
+    # added to validate-peer after run o (oracle e76822a4, run p): core `-M` Am. 1 rows, ruled and not folded.
     "security/refusal_to_another_author_carries_the_responders_identity": ("draft",
         "core `-M` DRAFT 1 M2 as amended (Am. 1), row RESP-IDENT-2"),
     "security/renew_served_by_the_dialing_end": ("draft", "core `-M` DRAFT 1 M1 as amended (Am. 1), row RENEW-DIALER-1"),
     "security/renew_of_an_empty_assembly_is_an_empty_grant": ("draft",
         "core `-M` DRAFT 1 M1 as amended (Am. 1), row RENEW-EMPTY-1"),
-    **{f"capability/caveat_mint_{n}": ("draft", f"core `-N` DRAFT 1 N1, row CAVEAT-MINT-{r}") for n, r in (
-        ("request_under_no_delegation_refused", 1), ("configure_under_no_delegation_refused", 2),
-        ("request_carries_the_depth_that_remains", 3), ("request_lifetime_within_the_ttl", 4),
-        ("request_depth_from_an_ancestor", 5), ("handshake_under_a_configured_entry_carries_its_depth", 6))},
+    # added to validate-peer after run u: core `-C` Am. 9 row 69, unfolded. 0.8.4.18 §1.5 refuses a `key_type` STRING the
+    # peer does not verify; an identity naming no `key_type` is not addressed, and -C Am. 9 calls rows 65-69 places
+    # a text-only build could not derive.
+    "security/keytype_author_names_no_key_type_401": ("draft", "core `-C` DRAFT 1 Am. 9 §15 row 69 (author)"),
+    "security/keytype_granter_names_no_key_type_403_capability_denied": ("draft",
+        "core `-C` DRAFT 1 Am. 9 §15 row 69 (single-sig granter)"),
+    # core `-N` folded at 0.8.4.18 (protocol 13c85e0): its six CAVEAT-MINT draft holds are cleared; the
+    # CORE-MINT-CAVEAT-* items name them and the five rows validate-peer added since.
     # core -F (folded): validate-peer INCONCLUSIVE at every peer, "the target exposes no naming of an identity's roots
     # that this harness can call" (run u). For arch: define a naming surface, or rule the obligation not wire-testable.
     "security/withdrawal_naming_counts_an_entry_its_readers_refuse": ("oracle-inconclusive",

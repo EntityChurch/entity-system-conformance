@@ -31,5 +31,16 @@ spec-data/entity-core-protocol/v0.8.2.25
 # Two things worth knowing if you are the next person here: a path that stops being published is
 # just as invisible to a reader as a path that is deleted, so both belong above; and if you
 # de-version a filename — `…-v1.<ext>` to `…-<ext>` — assume something out there pins the old one.
-# Next release: the 0.8.3.41 copy. The suite that read it now reads 0.8.4, and nothing else did.
+# ── The 0.8.3.41 copy of the protocol specification (removed in this release) ──
+# The one suite that read it moved to a later revision of the text, and nothing else here read it.
+# Its file digests are in its `MANIFEST.md` as published in this repository's 0.8.4 release.
 spec-data/entity-core-protocol/v0.8.3.41
+
+# ── The 0.8.4 copy of the protocol specification (removed in this release) ────
+# `spec-data/entity-core-protocol/v0.8.4/` held the Entity Core Protocol text as released at 0.8.4, which
+# this repository's 0.8.4 release measured against. The check set now reads a later revision of the same
+# text, carried under its own directory in `spec-data/entity-core-protocol/`, and nothing here reads the
+# 0.8.4 copy any longer. The 0.8.4 text itself is published by the upstream `entity-core-protocol`
+# project as its 0.8.4 release; the file digests of this copy are in its `MANIFEST.md` as published in
+# this repository's 0.8.4 release, so a copy fetched from upstream can be checked against it.
+spec-data/entity-core-protocol/v0.8.4

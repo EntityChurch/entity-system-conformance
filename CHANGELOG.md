@@ -7,6 +7,36 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Check set
 
+- **0.11**: the document reads `ENTITY-CORE-PROTOCOL.md` 0.8.4.18, named by version and sha256; the conformance-suite
+  document is still 1.4. Of everything the check set pins, only the core moved. It folds three changes: a grant grants
+  what each of its entries grants, and a handler reads an entry's terms so that delegation cannot widen them (§3.6,
+  §5.2); a key pair's form is its key type's, in wording only (§1.2a, §1.4, §1.5, §8.1); and a mint at a caller's
+  request is judged as a delegation from the presented capability (§4.4, §5.7, §6.2 rule 4).
+  - Eight items quote a passage the core reworded, and each is restated: `CORE-MINT-FRAME-CONFIGURE-1`,
+    `CORE-MINT-FRAME-REGISTER-1`, `CORE-MINT-EXCEEDS-REGISTER-1`, `CORE-CONFIGURE-AUTHZ-POLICY-PATH-1`,
+    `CORE-CAP-CONFIGURE-PATTERN-INVALID-1`, `CORE-CAP-CONFIGURE-PEER-SET-1`, `CORE-CAP-REQUEST-CLAMP-1` and
+    `CORE-NEGOTIATE-FLOOR-1`. No expectation moves: no chain those items present carries `delegation_caveats`, so the
+    new rule imposes nothing on them, and the floor item drives the offered sets, which did not change.
+  - New, eleven items from §6.2 rule 4 (*Mints at a caller's request*), each paired with the same drive under a chain
+    that differs only in the caveat: a `request`, a `configure` and a `register` under a leaf carrying
+    `no_delegation: true` are `403 capability_denied` and write nothing, and a `register` whose grant scope is empty is
+    not refused (`CORE-MINT-CAVEAT-REQUEST-REFUSED-1`, `-CONFIGURE-REFUSED-1`, `-REGISTER-REFUSED-1`); a minted token
+    carries the `max_delegation_depth` that remains, counted from the leaf or from an ancestor
+    (`CORE-MINT-CAVEAT-DEPTH-CARRIED-1`, `-DEPTH-ANCESTOR-1`, `-DEPTH-ANCESTOR-2`); a `max_delegation_ttl` clamps the
+    mint, and a clamp that leaves no lifetime is `403 capability_expired` (`CORE-MINT-CAVEAT-TTL-CLAMP-1`,
+    `-TTL-EXPIRED-1`); a handshake under an entry a caller configured carries the depth that chain leaves, and
+    `max_delegation_depth: 0` where it denies (`CORE-MINT-CAVEAT-HANDSHAKE-DEPTH-1`, `-HANDSHAKE-DENIED-1`); and the
+    ttl clamp binds a handler's grant and a handshake token but not the policy entry (`CORE-MINT-CAVEAT-HELD-ONLY-1`).
+  - `CORE-TREE-DELETE-1` gains (unbound_null): a `put` with `entity` present and null at an unbound path is
+    `404 not_found`, as the absent form is (§6.3: *"When `entity` is absent or null"*). Its two `entity: null` arms at a
+    bound path, already scored, now say which reference-oracle check each corresponds to.
+  - `CORE-PREADMISSION-REFUSAL-1` (f) drives each member a second time with the in-flight request held: a request whose
+    handler awaits the suite's answer to an outbound call is admitted first, so it is in flight when the refused frame
+    is read, whatever the peer's read timing. Each (f) arm combines its two drives: a failure in either fails it, and a
+    pass in either passes it. No expectation moves; a peer that reads an over-bound frame whole before refusing it can now
+    be measured.
+- **Breaking?** No for 0.11 on its own: every change is additive, no item id is retired, and no existing item's
+  expectation moves. The release as a whole is breaking, because 0.10 below retires six ids.
 - **0.10**: the document reads `ENTITY-CORE-PROTOCOL.md` 0.8.4.15 and `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4, and
   takes its item rules from `GUIDE-CONFORMANCE` 1.0, named by version and sha256. Every item was restated against
   that text; 0.8.4.15 differs from 0.8.4.14 only by withdrawing `open_connection_only`, which no item cites.

@@ -1,14 +1,15 @@
 # py-entity-core-protocol
 
-**Suite version 0.5.0.** An independent conformance suite for
-`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` **version 0.10** (the core profile), which reads
-`ENTITY-CORE-PROTOCOL.md` **0.8.4.15** (sha256 `9f2e95fda52c98cf315721bcb34cd38d7870f2c359e18f3dd203e6fe09b55fac`) pinned
-under `spec-data/entity-core-protocol/v0.8.4.15/`. The runner refuses to run (exit 2) unless the pinned text has that
-digest and the check-set document's own header names version 0.10 and that digest; every verdict names both.
+**Suite version 0.7.0.** An independent conformance suite for
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` **version 0.11** (the core profile), which reads
+`ENTITY-CORE-PROTOCOL.md` **0.8.4.18** (sha256 `968d25c567ac1678facc657031c5e717407d0a5534a27803a2c4d727b3c96cb2`) pinned
+under `spec-data/entity-core-protocol/v0.8.4.18/`. The runner refuses to run (exit 2) unless the pinned text has that
+digest and the check-set document's own header names version 0.11 and that digest; every verdict names both.
 (Round 1 read check set 0.1 at 0.8.3.40; round 2, 0.4 at 0.8.3.41; round 3, 0.7 at 0.8.4, added §3.9 and the rest of
 §3.5 and §3.6; round 4 re-pinned to 0.8, brought every implemented item to its 0.8 text, and added §3.10–§3.14;
 0.4.1 followed check set 0.8.1, which split two items so each asserts what its `validate-peer` check asserts; 0.5.0
-follows check set 0.10, at 0.8.4.14 and then 0.8.4.15.) Built from the
+follows check set 0.10, at 0.8.4.14 and then 0.8.4.15; 0.6.0 follows check set 0.11, at 0.8.4.18, with the eleven
+`CORE-MINT-CAVEAT-*` items; 0.7.0 adds the held drive to `CORE-PREADMISSION-REFUSAL-1` (f).) Built from the
 check-set document, the pinned specification and the documents `docs/RECIPE-SUITE.md` §1 lists, and nothing else.
 Python 3.12, standard library only.
 
@@ -98,14 +99,14 @@ connection is judged against the peer-id learnt there; the verdict says so (`pee
 
 ## Scope this round, and what is deliberately not implemented
 
-`IMPLEMENTS` lists the 259 items run (of the 275 item ids the 0.8 document defines), in the document's order: every
-`plain` and binding-independent item of §3.1–§3.14 except the 16 below. All 101 items of §3.10–§3.14 are
-implemented. Not implemented, with the reason:
+`IMPLEMENTS` lists the 355 items run, of the 366 item ids check set 0.11 defines (eight more are retired and never
+reissued), in the document's order. Not implemented, with the reason:
 
 | items | reason |
 |---|---|
-| `CORE-CHANNEL-TCP-ECS-1`, `CORE-ECS-HANDSHAKE-1`, `CORE-ECS-MALFORMED-FLIGHT-1`, `CORE-ECS-RETRY-1`, `CORE-ECS-NO-SUITE-1`, `CORE-ECS-EK-CHECK-1`, `CORE-ECS-ZERO-DH-1`, `CORE-ECS-FRESH-1`, `CORE-ECS-PROTECTION-1`, `CORE-ECS-MAX-DATA-1`, `CORE-FIRSTFRAME-ECS-SEALED-1`, `CORE-EXPIRY-ABSENT-2`, `CORE-PLAIN-NOT-SERVED-1` | their binding is `ecs` only (or a secure binding only, or an `ecs` listener of a peer without `plain`); this suite runs `plain` only |
+| `CORE-ECS-HANDSHAKE-1`, `CORE-ECS-FRESH-1`, `CORE-ECS-ZERO-DH-1`, `CORE-ECS-MAX-DATA-1`, `CORE-PLAIN-NOT-SERVED-1` | `ecs`-only items, or an `ecs` listener of a peer without `plain`, that no reference-oracle check runs; set aside until the items that have one are all run |
 | `CORE-PLAIN-NO-FALLBACK-1`, `CORE-PLAIN-NAMED-1`, `CORE-PLAIN-INITIATOR-REPLAY-1` | the peer under test must dial out to a listener; the items' satisfaction mode is host-seam, and this suite has no listener |
+| `CORE-HANDSHAKE-POLICY-NARROWED-1`, `CORE-MEMBER-TYPES-DELIVER-TOKEN-1` | no reference-oracle check runs them; set aside, as above |
 
 Items implemented as a **declared exclusion or unmet precondition** (reported `SKIP` with the reason, never
 dropped): `CORE-CLOSE-SESSION-CLOSING-1`, `CORE-CLOSE-DISCARD-AFTER-OWN-1` (host-seam; the posture declares no close

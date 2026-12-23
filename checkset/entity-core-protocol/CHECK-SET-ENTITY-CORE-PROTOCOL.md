@@ -1,17 +1,19 @@
 # Check Set — Entity Core Protocol, core profile
 
-**Version**: 0.10 (DRAFT — §3.1–§3.21: the channel and the session; authorization, signatures, chains, revocation, the capability handler and multi-granter roots; type publication, handlers, the tree handler, declarations, bounds and namespaces, the frames' algorithm agility, and many requests on one session)
+**Version**: 0.11 (DRAFT — §3.1–§3.21: the channel and the session; authorization, signatures, chains, revocation, the capability handler and multi-granter roots; type publication, handlers, the tree handler, declarations, bounds and namespaces, the frames' algorithm agility, and many requests on one session)
 **Status**: Draft. Results of suites built from this document are reported beside each run, never in it: this
 document is what a suite author is handed, and a recorded result in it would be an answer key.
-**Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.4.15**, sha256
-`9f2e95fda52c98cf315721bcb34cd38d7870f2c359e18f3dd203e6fe09b55fac`, with `ENTITY-CORE-CONFORMANCE-SUITE.md` **1.4**
+**Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.4.18**, sha256
+`968d25c567ac1678facc657031c5e717407d0a5534a27803a2c4d727b3c96cb2`, with `ENTITY-CORE-CONFORMANCE-SUITE.md` **1.4**
 (sha256 `002d6fe1e14eebc144bc75251fadc4e063fa5d1f85a153f7de4b970dcba544ef`), the channel-binding documents and the
 test-vector corpora the core makes normative at that version. All are pinned byte-for-byte under
-`spec-data/entity-core-protocol/v0.8.4.15/` (see its `MANIFEST.md`). Item rules are `GUIDE-CONFORMANCE` **1.0**'s
+`spec-data/entity-core-protocol/v0.8.4.18/` (see its `MANIFEST.md`). Item rules are `GUIDE-CONFORMANCE` **1.0**'s
 (sha256 `04d6a79999efa7c3601f72ffa0db7eb2c200993575f93d91d4e79285867a7092`), which is not vendored here.
-**Between 0.8.4.14 and 0.8.4.15** the core withdraws one rule, §6.8's `open_connection_only` and its §6.12 code
-`no_open_connection`, which no item cites. Every passage an item quotes reads the same at both, so an item that
-says *"at 0.8.4.14"* states the pinned text.
+**Between 0.8.4.15 and 0.8.4.18** one document moved, the core. It folds three changes: a grant grants what each of
+its entries grants, and a handler reads an entry's terms so that delegation cannot widen them (§3.6, §5.2); a key
+pair's form is its key type's, in wording only (§1.2a, §1.4, §1.5, §8.1); and a mint at a caller's request is judged
+as a delegation from the presented capability (§4.4, §5.7, §6.2 rule 4). Every other passage an item quotes reads the
+same at both, so an item that says *"at 0.8.4.14"* or *"at 0.8.4.15"* states the pinned text there.
 **Profile**: `core` (`ENTITY-CORE-PROTOCOL.md` §9.0).
 
 ---
@@ -73,7 +75,7 @@ These are stated once so that each item can be short. Each is the specification'
 
 ### 3.1 The channel, transport messages, and the `plain` and `ecs` bindings
 
-All quotations are from the pinned `ENTITY-CORE-PROTOCOL.md` 0.8.4.15 unless another document is named; `ENTITY-CHANNEL-PLAIN.md` 1.7 is "PLAIN", `ENTITY-CHANNEL-ECS.md` 1.3 is "ECS", and `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4 is "suite". §9.1 of the core lists no rows: it says the floor is every requirement stated at MUST in its own section, and that *"How a check set drives them is `ENTITY-CORE-CONFORMANCE-SUITE.md` §8"*. So each item cites the rule's home, and the suite §8 entry where one states the drive.
+All quotations are from the pinned `ENTITY-CORE-PROTOCOL.md` 0.8.4.18 unless another document is named; `ENTITY-CHANNEL-PLAIN.md` 1.7 is "PLAIN", `ENTITY-CHANNEL-ECS.md` 1.3 is "ECS", and `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4 is "suite". §9.1 of the core lists no rows: it says the floor is every requirement stated at MUST in its own section, and that *"How a check set drives them is `ENTITY-CORE-CONFORMANCE-SUITE.md` §8"*. So each item cites the rule's home, and the suite §8 entry where one states the drive.
 
 **Binding `any`** means the item runs over whichever binding the session dials, and the transport messages it describes are built in that binding's form: over `plain` as `len16 ‖ type ‖ body` (PLAIN §2), over `ecs` sealed under the channel's next send nonce (ECS §3), so that the only thing an arm varies is the message's content. An item whose binding is `plain` or `ecs` runs only where the session dials that binding; elsewhere it is `not-applicable` for `plain` (optional, §4.0a) and not run for `ecs`. Two terms are used in every item below:
 
@@ -1115,7 +1117,7 @@ step 3/step 4 and step 3/step 7 are already inside `CORE-AUTHN-PEERID-UNDECODABL
 
 
 
-All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4.15/` (`ENTITY-CORE-PROTOCOL.md`
+All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4.18/` (`ENTITY-CORE-PROTOCOL.md`
 0.8.4.14 unless another document is named; *suite §8* is `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4 §8). §9.1 of the core
 lists no rows at this version (*"Each is stated once, in its own section … they are not listed again here"*), so an
 item cites the rule's home and, where one states the drive, the suite §8 entry.
@@ -1754,7 +1756,7 @@ there rather than scoring it. The item measures across the suite's run, one prob
 
 ### 3.4 What a session carries, signed responses, and the request order
 
-All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4.15/` (`ENTITY-CORE-PROTOCOL.md`
+All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4.18/` (`ENTITY-CORE-PROTOCOL.md`
 0.8.4.14 unless another document is named; *suite §8* is `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4 §8, which states the
 drives §9.1 no longer lists). No `CORE-*` id in the pinned text names any obligation in this section (suite §7's
 vectors are the tree operations and the pre-admission refusals), so every id below is new.
@@ -2036,8 +2038,8 @@ with no coded frame). Arm (d) has its own entry below, because it carries four i
 | drives | §4.11: *"A peer that refuses a frame pre-admission MUST put a coded, signed EXECUTE_RESPONSE on the wire `[MUST]` — naming the envelope by `request` where §3.3's test establishes the name, and otherwise carrying no `request`"*; *"Two behaviours are non-conformant, and they are distinct failures rather than one: Dropping the frame … Closing with no coded frame."* Suite §7 vector `CORE-PREADMISSION-REFUSAL-1` (`ENTITY-CORE-CONFORMANCE-SUITE.md`; core §9.5a: *"The core tree-operations vector set, which a peer claiming `--profile core` passes, is `ENTITY-CORE-CONFORMANCE-SUITE.md` §7."*), arms (a1), (a2), (b), (c), (d), (e), (f), quoted per arm below. Suite §8 *Pre-admission refusal emission (§4.11)* lists a different arm set (see Findings, CSF-29) |
 | binding | any. The coded-frame obligation applies *"on an established session, and before establishment to the frame §4.2 answers"* (§4.11), so every arm is sent on an established session unless it says otherwise |
 | setup | an established session; an honest authored request R that the session's grant answers `200` (the antecedent, §2.4b), sent unmodified first |
-| drive | one frame per arm, each followed by R again on the same session: **(a1)** a whole frame whose length prefix completes and whose contents do not decode as CBOR (§4.11 framing row: *"un-parseable bytes"*); **(a2)** a frame whose declared length exceeds the bytes sent, carried whole in one `DATA` transport message, as two inputs on fresh sessions: **(a2-close)** followed by a `CLOSE`; **(a2-end)** followed by the end of the suite's sending direction of the transport, with no `CLOSE` (suite §7: *"the declared length exceeds the bytes that arrived, and the transport ends mid-frame"*); **(b)** a whole, canonical frame whose root entity is neither an EXECUTE nor an EXECUTE_RESPONSE (§4.11: *"Root entity is neither EXECUTE nor EXECUTE_RESPONSE"*), as two inputs: a root of a third type, and a hello the suite sends, written as the responder's own first frame unchanged so that the root type is the only cause (§3.3: *"the one other frame is the responder's first, whose root is its `hello` (§4.1). A frame whose root entity is neither EXECUTE nor EXECUTE_RESPONSE, other than that first frame, is invalid"*); **(c)** an EXECUTE larger than the peer's bound (§4.10(a)), the bound as `CORE-BOUND-PAYLOAD-1`'s setup finds it: one past the maximum the posture declares, else R, the smallest size not admitted at the peer's own edge (the recommended 16 MiB is not a bound to assume); where no edge is found the arm is `inconclusive`, as there; **(d)** see the next entry; **(e)** an `authenticate` whose session proof's signature does not verify — this arm is `CORE-AUTHN-POSSESSION-1`, whose expectation already scores a bare close as a FAIL; **(f)** for each member whose frame is consumed whole, each its own arm — **(f-a1)**; **(f-b)**, (b)'s third-type root; **(f-c)**, where a bound was found; and **(f-d)**, (d)'s input (iv) (suite §7: *"it binds **only the members whose frame was consumed whole — (a1), (b), (c), (d)**"*) — R sent, and the member's frame written immediately behind it on the same session, before R's response is read; then R2, a new request, on the same session |
-| expect | **(a1)** `400 invalid_request`, signed, no `request` (§4.11: the framing cause is at the receive boundary); the close afterwards is the peer's choice and is not asserted. ⛔ `400 non_canonical_ecf` and `400 hash_mismatch` are non-conformant here (§4.11; suite §7 *"`hash_mismatch` on arm (a1) is non-conformant — nothing was hashed"*). **(a2-close)** closed with no byte, as `CORE-CLOSE-FRAME-BOUNDARY-1` (suite §7: *"a frame cut by a `CLOSE` is §4.0's malformed message, closed with no byte"*; §4.11's framing row: *"a frame cut by a `CLOSE` is §4.0's malformed message and ends the session with no byte"*). A coded `400` → FAIL. **(a2-end)** `400 invalid_request`, signed, no `request` (suite §7: *"→ **`400 invalid_request`** best-effort coded frame, **and the close is FORCED, not chosen**"*; the suite's receiving direction stays open, so the frame can be delivered); a drop and a bare close each FAIL. The close that follows is not asserted. **For both (a2) inputs, the peer still serves afterwards:** a fresh session's probe → `200`. Otherwise the arm is FAIL, since a peer that crashed on the input also ends the session with no byte. **(b)** `400 invalid_request`, signed. Whether it carries `request` is not asserted (Findings: the wrong-root-type cause is missing from §4.11's list of causes that carry none). **(c)** `413 payload_too_large`, signed, no `request` (§4.10(a): *"carries no `request` because the frame was never decoded"*); the close afterwards is the peer's choice. **(e)** as `CORE-AUTHN-POSSESSION-1`. **(f)** for each member: R's response arrives, signed and named R (§4.11: *"where any admitted request is in flight on that connection … the peer MUST NOT close and MUST continue after emitting the coded frame"*; suite §7 *"that request still receives its response"*), and R2 is answered `200`, named R2: a peer that closes after the refusal has not continued, and the member FAILs. The refusal is the response at the member's status that does not answer R; whether it names the refused frame is the member's question ((b) does not assert it), not (f)'s. **The arm measures (f) only if R was still in flight when the refused frame was read:** a response to R that arrives *after* the refusal's frame is evidence; one that arrives *before* it shows R was no longer in flight, and the arm is `inconclusive` for that run. ⛔ (f) is never asserted over (a2) (suite §7: *"(a2) is EXEMPT from (f) and the exemption is structural"*). **Scoring.** Each arm that expects a coded frame — (a1), (a2-end), (b), (c), (d) — is scored three ways, separately: the coded frame as stated; *drop* (no frame and no close within the deadline) → FAIL; *bare close* (the session ends, by EOF or a `CLOSE`, with no coded frame) → FAIL (suite §7: *"Every arm fails on a silent drop AND on a bare close, and the two MUST be scored separately"*). The arm's outcome is the worst of its records |
+| drive | one frame per arm, each followed by R again on the same session: **(a1)** a whole frame whose length prefix completes and whose contents do not decode as CBOR (§4.11 framing row: *"un-parseable bytes"*); **(a2)** a frame whose declared length exceeds the bytes sent, carried whole in one `DATA` transport message, as two inputs on fresh sessions: **(a2-close)** followed by a `CLOSE`; **(a2-end)** followed by the end of the suite's sending direction of the transport, with no `CLOSE` (suite §7: *"the declared length exceeds the bytes that arrived, and the transport ends mid-frame"*); **(b)** a whole, canonical frame whose root entity is neither an EXECUTE nor an EXECUTE_RESPONSE (§4.11: *"Root entity is neither EXECUTE nor EXECUTE_RESPONSE"*), as two inputs: a root of a third type, and a hello the suite sends, written as the responder's own first frame unchanged so that the root type is the only cause (§3.3: *"the one other frame is the responder's first, whose root is its `hello` (§4.1). A frame whose root entity is neither EXECUTE nor EXECUTE_RESPONSE, other than that first frame, is invalid"*); **(c)** an EXECUTE larger than the peer's bound (§4.10(a)), the bound as `CORE-BOUND-PAYLOAD-1`'s setup finds it: one past the maximum the posture declares, else R, the smallest size not admitted at the peer's own edge (the recommended 16 MiB is not a bound to assume); where no edge is found the arm is `inconclusive`, as there; **(d)** see the next entry; **(e)** an `authenticate` whose session proof's signature does not verify — this arm is `CORE-AUTHN-POSSESSION-1`, whose expectation already scores a bare close as a FAIL; **(f)** for each member whose frame is consumed whole, each its own arm — **(f-a1)**; **(f-b)**, (b)'s third-type root; **(f-c)**, where a bound was found; and **(f-d)**, (d)'s input (iv) (suite §7: *"it binds **only the members whose frame was consumed whole — (a1), (b), (c), (d)**"*) — R sent, and the member's frame written immediately behind it on the same session, before R's response is read; then R2, a new request, on the same session. **Each member is driven a second time, with the in-flight request held**, on a fresh session, the test handlers installed as at `CORE-CONCURRENT-NO-HEAD-OF-LINE-1`: SLOW, that item's `dispatch-outbound` carrying a fresh value V, is sent, and its reentrant `echo` is held unanswered when it reaches the suite; the member's frame is then written on the same session, and the refusal is awaited while the call is held; then the call is answered with the echo contract; then R2 |
+| expect | **(a1)** `400 invalid_request`, signed, no `request` (§4.11: the framing cause is at the receive boundary); the close afterwards is the peer's choice and is not asserted. ⛔ `400 non_canonical_ecf` and `400 hash_mismatch` are non-conformant here (§4.11; suite §7 *"`hash_mismatch` on arm (a1) is non-conformant — nothing was hashed"*). **(a2-close)** closed with no byte, as `CORE-CLOSE-FRAME-BOUNDARY-1` (suite §7: *"a frame cut by a `CLOSE` is §4.0's malformed message, closed with no byte"*; §4.11's framing row: *"a frame cut by a `CLOSE` is §4.0's malformed message and ends the session with no byte"*). A coded `400` → FAIL. **(a2-end)** `400 invalid_request`, signed, no `request` (suite §7: *"→ **`400 invalid_request`** best-effort coded frame, **and the close is FORCED, not chosen**"*; the suite's receiving direction stays open, so the frame can be delivered); a drop and a bare close each FAIL. The close that follows is not asserted. **For both (a2) inputs, the peer still serves afterwards:** a fresh session's probe → `200`. Otherwise the arm is FAIL, since a peer that crashed on the input also ends the session with no byte. **(b)** `400 invalid_request`, signed. Whether it carries `request` is not asserted (Findings: the wrong-root-type cause is missing from §4.11's list of causes that carry none). **(c)** `413 payload_too_large`, signed, no `request` (§4.10(a): *"carries no `request` because the frame was never decoded"*); the close afterwards is the peer's choice. **(e)** as `CORE-AUTHN-POSSESSION-1`. **(f)** for each member: R's response arrives, signed and named R (§4.11: *"where any admitted request is in flight on that connection … the peer MUST NOT close and MUST continue after emitting the coded frame"*; suite §7 *"that request still receives its response"*), and R2 is answered `200`, named R2: a peer that closes after the refusal has not continued, and the member FAILs. The refusal is the response at the member's status that does not answer R; whether it names the refused frame is the member's question ((b) does not assert it), not (f)'s. **The arm measures (f) only if R was still in flight when the refused frame was read:** a response to R that arrives *after* the refusal's frame is evidence; one that arrives *before* it shows R was no longer in flight, and the arm is `inconclusive` for that run. **In the held drive**, SLOW is in flight when the frame is read by construction: the refusal arrives while the call is held, then after the release SLOW is answered `200` with `result.data.status` `200` and `result.data.result.data` = V, and R2 is answered `200`, named R2. The session ending while the call is held, or SLOW not so answered, or R2 not answered, → FAIL. SLOW answered while its call is held, before the refusal (its handler stopped waiting), no refusal at the member's status while it is held, or SLOW's call not reaching the suite (test handlers not installed) → `inconclusive` for that drive. **The member's arm combines its two drives:** a FAIL in either is FAIL; otherwise a PASS in either is PASS; otherwise `inconclusive`. ⛔ (f) is never asserted over (a2) (suite §7: *"(a2) is EXEMPT from (f) and the exemption is structural"*). **Scoring.** Each arm that expects a coded frame — (a1), (a2-end), (b), (c), (d) — is scored three ways, separately: the coded frame as stated; *drop* (no frame and no close within the deadline) → FAIL; *bare close* (the session ends, by EOF or a `CLOSE`, with no coded frame) → FAIL (suite §7: *"Every arm fails on a silent drop AND on a bare close, and the two MUST be scored separately"*). The arm's outcome is the worst of its records |
 | negative control | each arm's frame corrected to R → `200` named R. For (a1) specifically: a frame of the same length that decodes as canonical CBOR but is not an envelope is (b)'s answer, not (a1)'s, so the two arms discriminate framing from root type. For (f): R alone, then the refused frame alone, each answered — so a missing response in (f) is attributable to the multiplexing |
 | satisfaction mode | wire |
 | oracle_check | `session_layer/session_preadmission_refusal_names_only_an_established_envelope` (part), `session_layer/session_frame_cut_by_close_no_byte` (arm a2-close), `session_layer/session_frame_cut_by_transport_end_invalid_request` (arm a2-end), `session_layer/core_preadmission_wrong_root_type_invalid_request` (arm b), `session_layer/core_preadmission_multiplex_inflight_survives` (arms f-a1, f-b, f-c) |
@@ -2906,7 +2908,7 @@ The three items below share two presented capabilities.
 |---|---|
 | level | MUST |
 | class | behavioural (wire) |
-| drives | §6.2 *Mints at a caller's request*, rule 1: *"**Scope.** What it grants ⊆ what the presented capability covers, by this section's subset relation for `request`, each side in its own frame (§5.5a surface 4); beyond it, **403 `scope_exceeds_authority`**."* §6.2: *"**The consequence is largest at `configure`.**"* §6.2, `configure`'s order: *"**Order:** classification's refusals (*Classification order* above: `400 invalid_request`, `400 unsupported_key_type`) come first, then this `403`, then *Mints at a caller's request*'s `403 scope_exceeds_authority`."* §6.2 `configure`: *"the entry carries `expires_at` and `minted_under` (§3.6)"*. §6.2: *"**`revoke` and `configure` are authorized on the path they write `[MUST]`.**"* Suite §8: no entry states this drive |
+| drives | §6.2 *Mints at a caller's request*, rule 1: *"**Scope.** What it grants ⊆ what the presented capability covers, by this section's subset relation for `request`, each side in its own frame (§5.5a surface 4); beyond it, **403 `scope_exceeds_authority`**."* §6.2: *"**The consequence is largest at `configure`.**"* §6.2, `configure`'s order: *"**Order:** classification's refusals (*Classification order* above: `400 invalid_request`, `400 unsupported_key_type`) come first, then this `403`, then *Mints at a caller's request*'s rule 4 (`403 capability_denied`), then its `403 scope_exceeds_authority`."* (The capability presented here carries no `delegation_caveats` on any link, so rule 4 refuses nothing and the order between this `403` and `scope_exceeds_authority` is as before.) §6.2 `configure`: *"the entry carries `expires_at` and `minted_under` (§3.6)"*. §6.2: *"**`revoke` and `configure` are authorized on the path they write `[MUST]`.**"* Suite §8: no entry states this drive |
 | binding | any |
 | setup | C-F, T-F. For each arm a fresh identity Z the suite generates and never authenticates; its policy path is `system/capability/policy/{hex(Z)}`, `00` followed by 64 hex digits (§6.2). Both C-F and T-F cover that path for `configure` (C-F through `/{p}/system/capability/policy/*`), so the path authorization passes and the subset bound decides |
 | drive | `system/capability:configure`, authored by S, a `system/capability/policy-entry` with `peer_pattern` = hex(Z) and `grants: [A(X)]`, arms **(A)–(D)** exactly as `CORE-MINT-FRAME-REQUEST-1`. After each arm, `system/tree:get` of the policy path under G |
@@ -2921,7 +2923,7 @@ The three items below share two presented capabilities.
 |---|---|
 | level | MUST |
 | class | behavioural (wire) |
-| drives | §6.2 *Handlers handler — write authorization*: *"The grant a `register` mints is bounded by the authority its access runs under — the registrant's presented capability, or the executing handler's own grant when a handler registers on its own behalf (§6.8) — in scope, time and revocation (*Mints at a caller's request*, below)."* (At 0.8.4.14 the sentence adds a handler registering on its own behalf; a remote caller's `register`, which this item drives, is bounded by its presented capability as before.) §3.12 `requested_scope`: *"If provided, the handlers handler uses this to create the handler's grant (bounded by the registrant's presented capability, §6.2)."* §6.2 rule 1 and §5.5a surface 4, as `CORE-MINT-FRAME-CONFIGURE-1`. Suite §8: no entry states this drive |
+| drives | §6.2 *Handlers handler — write authorization*: *"The grant a `register` mints is bounded by the authority its access runs under — the registrant's presented capability, or the executing handler's own grant when a handler registers on its own behalf (§6.8) — in scope, time, revocation and delegation (*Mints at a caller's request*, below)."* (At 0.8.4.14 the sentence adds a handler registering on its own behalf, and at 0.8.4.18 delegation; a remote caller's `register`, which this item drives under a capability that carries no `delegation_caveats`, is bounded in scope by its presented capability as before.) §3.12 `requested_scope`: *"If provided, the handlers handler uses this to create the handler's grant (bounded by the registrant's presented capability, §6.2)."* §6.2 rule 1 and §5.5a surface 4, as `CORE-MINT-FRAME-CONFIGURE-1`. Suite §8: no entry states this drive |
 | binding | any |
 | setup | C-F, T-F. Per arm a fresh install path `system/handler/local/cnf-{n}` (n random); both C-F (through `/{p}/system/handler/local/*`) and T-F cover it for `register`. A minimal manifest (§3.7: `name`, `operations` with one operation, no `expression_path`, `pattern` absent) |
 | drive | `system/handler:register`, authored by S, `resource: {targets: ["system/handler/local/cnf-{n}"]}`, `requested_scope: [A(X)]`, arms **(A)–(D)** as `CORE-MINT-FRAME-REQUEST-1`. After each arm, `system/tree:get` under G of `system/capability/grants/local/cnf-{n}` and of `local/cnf-{n}` |
@@ -4289,7 +4291,7 @@ This section scores who may revoke, configure, register and mint, what a revocat
 |---|---|
 | level | MUST |
 | class | behavioural (wire) |
-| drives | §6.2 *`revoke` and `configure` are authorized on the path they write `[MUST]`*: P = *"`system/capability/policy/{params.peer_pattern}` for `configure`, whatever `EXECUTE.resource` carries; DENY is **`403 capability_denied`**."* and *"**Order:** classification's refusals (*Classification order* above: `400 invalid_request`, `400 unsupported_key_type`) come first, then this `403`, then *Mints at a caller's request*'s `403 scope_exceeds_authority`."* §6.2: *"A *partial prefix* is a value ending in `*` (the `00abc*` form below), in either encoding."* and classification step 5: *"anything else → `400 invalid_request`."* **Suite §8:** none (searched §8 for "configure" and "policy"); the home is §6.2 |
+| drives | §6.2 *`revoke` and `configure` are authorized on the path they write `[MUST]`*: P = *"`system/capability/policy/{params.peer_pattern}` for `configure`, whatever `EXECUTE.resource` carries; DENY is **`403 capability_denied`**."* and *"**Order:** classification's refusals (*Classification order* above: `400 invalid_request`, `400 unsupported_key_type`) come first, then this `403`, then *Mints at a caller's request*'s rule 4 (`403 capability_denied`), then its `403 scope_exceeds_authority`."* (The capability presented here carries no `delegation_caveats` on any link, so rule 4 refuses nothing and the order between this `403` and `scope_exceeds_authority` is as before.) §6.2: *"A *partial prefix* is a value ending in `*` (the `00abc*` form below), in either encoding."* and classification step 5: *"anything else → `400 invalid_request`."* **Suite §8:** none (searched §8 for "configure" and "policy"); the home is §6.2 |
 | binding | any |
 | setup | Fresh identities Z1, Z2 (never authenticated); their policy paths `system/capability/policy/{hex(Z1)}` and `…/{hex(Z2)}`, each `00` followed by 64 hex digits (§6.2). **Cp** = child of G with two entries: `{handlers: {include: ["system/capability"]}, resources: {include: ["/{p}/system/capability/policy/{hex(Z1)}"]}, operations: {include: ["configure"]}}` and E0. **E0+** = E0 with `operations: {include: ["get", "put"]}` (not covered by Cp). A **read-back** is `system/tree:get` of the policy path under G |
 | drive | `system/capability:configure` authored by S under Cp, `resource` absent: **(y)** `peer_pattern` = hex(Z2), `grants: []`; **(f)** `peer_pattern` = `"00abc*"`, `grants: []`; **(o)** `peer_pattern` = hex(Z2), `grants: [E0+]` |
@@ -4304,7 +4306,7 @@ This section scores who may revoke, configure, register and mint, what a revocat
 |---|---|
 | level | MUST |
 | class | behavioural (wire) |
-| drives | §6.2 *Mints at a caller's request*, rule 1: *"**Scope.** What it grants ⊆ what the presented capability covers, by this section's subset relation for `request`, each side in its own frame (§5.5a surface 4); beyond it, **403 `scope_exceeds_authority`**."* §6.2: *"**`configure`** obeys 1–3"*. §5.6 `grant_subset`: *"All four scope dimensions must be subsets of the parent's."* §5.2a row *"A mint exceeds its caller's capability (`request`, `delegate`, `register`, `configure`, an extension mint)"* → `403` `scope_exceeds_authority`. **Suite §8:** none (searched §8 for "mint" and "scope_exceeds_authority"). The resources dimension, read across frames, is `CORE-MINT-FRAME-CONFIGURE-1`'s and is not re-scored here |
+| drives | §6.2 *Mints at a caller's request*, rule 1: *"**Scope.** What it grants ⊆ what the presented capability covers, by this section's subset relation for `request`, each side in its own frame (§5.5a surface 4); beyond it, **403 `scope_exceeds_authority`**."* §6.2: *"**`configure`** obeys 1–4"*. §5.6 `grant_subset`: *"All four scope dimensions must be subsets of the parent's."* §5.2a row *"A mint exceeds its caller's capability (`request`, `delegate`, `register`, `configure`, an extension mint)"* → `403` `scope_exceeds_authority`. **Suite §8:** none (searched §8 for "mint" and "scope_exceeds_authority"). The resources dimension, read across frames, is `CORE-MINT-FRAME-CONFIGURE-1`'s and is not re-scored here |
 | binding | any |
 | setup | Per arm a fresh identity Z (never authenticated). **Cc** = child of G with two entries: `{handlers: {include: ["system/capability"]}, resources: {include: ["/{p}/system/capability/policy/*"]}, operations: {include: ["configure"]}}` and E0. Read-back as `CORE-CONFIGURE-AUTHZ-POLICY-PATH-1` |
 | drive | `system/capability:configure` authored by S under Cc, `peer_pattern` = hex(Z), `grants` one entry: **(o)** E0 with `operations: {include: ["get", "put"]}`; **(h)** E0 with `handlers: {include: ["system/tree", "system/handler"]}`; **(p)** E0 with `peers: {include: ["*"]}` (E0 carries no `peers`, so its default `{include: [p]}` does not cover `*`) |
@@ -4319,7 +4321,7 @@ This section scores who may revoke, configure, register and mint, what a revocat
 |---|---|
 | level | MUST |
 | class | behavioural (wire) |
-| drives | §6.2 *Handlers handler — write authorization*: *"**The grant a `register` mints is bounded by the authority its access runs under** — the registrant's presented capability, or the executing handler's own grant when a handler registers on its own behalf (§6.8) — in scope, time and revocation"* — for a `register` at a caller's request, as here, *"the principal's capability when it"* … *"serves a caller's request"* (`process_registration`). §6.2 rule 1, as `CORE-MINT-EXCEEDS-CONFIGURE-1`. §6.2 `process_registration`: *"if not scope_subset(grant_scope, presented.grants): ; Mints at a caller's request, rule 1"*, *"return error(403, "scope_exceeds_authority")"*, before any store. §3.12: *"If provided, the handlers handler uses this to create the handler's grant (bounded by the registrant's presented capability, §6.2)."* **Suite §8:** none. The resources dimension across frames is `CORE-MINT-FRAME-REGISTER-1`'s |
+| drives | §6.2 *Handlers handler — write authorization*: *"**The grant a `register` mints is bounded by the authority its access runs under** — the registrant's presented capability, or the executing handler's own grant when a handler registers on its own behalf (§6.8) — in scope, time, revocation and delegation"* — for a `register` at a caller's request, as here, *"the principal's capability when it"* … *"serves a caller's request"* (`process_registration`). §6.2 rule 1, as `CORE-MINT-EXCEEDS-CONFIGURE-1`. §6.2 `process_registration`: *"if not scope_subset(grant_scope, presented.grants): ; Mints at a caller's request, rule 1"*, *"return error(403, "scope_exceeds_authority")"*, before any store. §3.12: *"If provided, the handlers handler uses this to create the handler's grant (bounded by the registrant's presented capability, §6.2)."* **Suite §8:** none. The resources dimension across frames is `CORE-MINT-FRAME-REGISTER-1`'s |
 | binding | any |
 | setup | Per arm a fresh install path I_n. **Cg** = child of G with two entries: `{handlers: {include: ["system/handler"]}, resources: {include: ["/{p}/system/handler/local/*"]}, operations: {include: ["register"]}}` and E0 |
 | drive | reg(n, Cg) with `requested_scope` one entry: **(o)**, **(h)**, **(p)** as `CORE-MINT-EXCEEDS-CONFIGURE-1`. After each, `system/tree:get` under G of `local/cnf-{n}` and of `system/capability/grants/local/cnf-{n}` |
@@ -4591,6 +4593,183 @@ above), so (l), which was held `inconclusive`, is scored: the carrier with nothi
 | satisfaction mode | wire |
 | oracle_check | `security/path_check_peers_listing_omits_entry_scoped_away` |
 
+**Mints at a caller's request: what the presented chain's delegation caveats bind (rule 4)**
+
+Rule 4 of §6.2 *Mints at a caller's request*, read with §5.7 `mint_caveats` and §4.4, new at 0.8.4.18. Each item below drives one mint p makes because a caller asked, or one handshake under an entry a caller configured, with a presented chain whose `delegation_caveats` are set by the item, and pairs it with the same drive under a chain that differs only in the caveat. Further terms, for this group only:
+
+- **E_req** = `{handlers: {include: ["system/capability"]}, resources: {include: []}, operations: {include: ["request"]}}`. **E_conf** = `{handlers: {include: ["system/capability"]}, resources: {include: ["/{p}/system/capability/policy/*"]}, operations: {include: ["configure"]}}`. **E_reg** = `{handlers: {include: ["system/handler"]}, resources: {include: ["/{p}/system/handler/local/*"]}, operations: {include: ["register"]}}`.
+- **L(X, g; v)** = child(G) with `grantee` = X, `grants` = g, and DC(v); **L(X, g)** the same link with no `delegation_caveats`. Where X is S the link is S's own. A request X authors under it carries the chain G → L in `included`, with S's and X's `system/peer` and each signature.
+- **Ask(X, C; ttl)** = `system/capability:request` authored by X under the chain ending in C, asking `[E0]`, with `ttl_ms` = ttl where one is given. Its token is **the issued token** of §3.13's terms. X is a fresh identity with no policy entry, so the ask is ceilinged by whatever p resolves for X, and the control arm of each item shows that admits E0.
+- **dcd(T)** — the value of `max_delegation_depth` in token T's `delegation_caveats`; *absent* where T carries no `delegation_caveats`, or no such key.
+- **Named(X)** — the roots §6.2's naming names for identity X, read as `CORE-WITHDRAWAL-EVERY-ROOT-1` reads them: every record listed under `system/capability/issued/`, under G, whose `grantee` is X's identity hash.
+- **X's handshake token** — the token p delivers to a fresh identity X when X authenticates on a session of its own (§4.4).
+- **Precondition, every item here:** G carries no `delegation_caveats`, so every term below comes from the links the item builds. Where G carries any, the item is SKIP naming it. **Precondition, an item naming E_conf or E_reg:** G covers `configure` on X's policy path, or `register` at an install path, as that item needs; else SKIP.
+
+#### `CORE-MINT-CAVEAT-REQUEST-REFUSED-1` — a `request` presenting a leaf that carries `no_delegation: true` is `403 capability_denied` and mints nothing
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §6.2 *Mints at a caller's request*, rule 4: *"It is judged as a delegation from the presented capability `[MUST]`: `check_delegation_caveats` runs for every link of the presented chain with what is minted in the child's place, at the depth it would have as a child of the presented leaf (§5.7 `mint_caveats`). Where it denies, the mint is refused, **403 `capability_denied`**, before rule 1."* §6.2 `request` step 2a: *"Applies rule 4 of *Mints at a caller's request* to the presented capability. Where rule 4 refuses, returns **403 `capability_denied`**, before step 3."* §5.7: *"what this refuses is a property of the presented chain alone — `no_delegation` on the leaf, a depth exhausted at any link, a caveat not understood on the leaf."* §5.2a's new row: *"A mint at a caller's request that a delegation caveat of the presented chain forbids"*. **Suite §8:** none |
+| binding | any |
+| setup | fresh identities X and X0. **Ln** = L(X, [E_req, E0]; `{no_delegation: true}`); **L0** = L(X0, [E_req, E0]) |
+| drive | **(n)** Ask(X, Ln) |
+| expect | **(n)** `403 capability_denied`. **(nr)** Named(X) is empty after it: a refused mint writes no issuance record. `403 scope_exceeds_authority` is FAIL: the ask is inside Ln |
+| negative control | Ask(X0, L0) → `200` with an issued token whose `grants` are `[E0]`, and Named(X0) names it. Only the caveat differs |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_request_under_no_delegation_refused` |
+
+#### `CORE-MINT-CAVEAT-CONFIGURE-REFUSED-1` — a `configure` presenting a leaf that carries `no_delegation: true` is `403 capability_denied` and writes no entry
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §6.2 rule 4, as `CORE-MINT-CAVEAT-REQUEST-REFUSED-1`, and *"`configure`** obeys 1–4"*. §6.2, `configure`'s order: *"then this `403`, then *Mints at a caller's request*'s rule 4 (`403 capability_denied`), then its `403 scope_exceeds_authority`."* §6.2: *"An operation any of whose mints it would deny is refused before its first write"*. **Suite §8:** none |
+| binding | any |
+| setup | fresh identities X and X0. **Ln** = L(S, [E_conf, E0]; `{no_delegation: true}`); **L0** = L(S, [E_conf, E0]) |
+| drive | **(n)** `system/capability:configure` authored by S under G → Ln, of a policy entry for X (`peer_pattern` = hex(X)) with `grants` = `[E0]` |
+| expect | **(n)** `403 capability_denied`. **(nw)** a read of X's policy path under G afterwards returns no `system/capability/policy-entry` |
+| negative control | the same configure for X0 under G → L0 → `200`, and the read of X0's policy path returns the entry with `grants` `[E0]`. Only the caveat differs |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_configure_under_no_delegation_refused` |
+
+#### `CORE-MINT-CAVEAT-REGISTER-REFUSED-1` — a `register` presenting a leaf that carries `no_delegation: true` is `403 capability_denied` and writes nothing, unless its grant scope is empty
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §6.2 *Handlers handler — write authorization*: *"**The grant a `register` mints is bounded by the authority its access runs under**"* … *"in scope, time, revocation and delegation"*. §6.2 `process_registration`: *"carried = mint_caveats(chain_of(presented), now())    ; rule 4 (§5.7)"*, *"if carried.denied and grant_scope is not empty:      ; an empty grant passes nothing on"*, *"return error(403, "capability_denied")"*, before the scope test. §6.2 rule 4: *"**A mint whose `grants` is empty passes nothing on, and this rule does not refuse it.**"* **Suite §8:** none |
+| binding | any |
+| setup | the install paths of §3.12's terms, n1, n2, n3 fresh. **Ln** = L(S, [E_reg, E0]; `{no_delegation: true}`); **L0** = L(S, [E_reg, E0]) |
+| drive | **(n)** reg(n1, Ln) with `requested_scope` = `[E0]`. **(e)** reg(n2, Ln) with `requested_scope` = `[]` |
+| expect | **(n)** `403 capability_denied`; afterwards reads under G of `local/cnf-{n1}`, `system/handler/local/cnf-{n1}` and `system/capability/grants/local/cnf-{n1}` return no entity. **(e)** `200` |
+| negative control | reg(n3, L0) with `requested_scope` = `[E0]` → `200`. Against (n) only the caveat differs; against (e), only the scope |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_register_under_no_delegation_refused` |
+
+#### `CORE-MINT-CAVEAT-DEPTH-CARRIED-1` — a token minted under a leaf carrying `max_delegation_depth` carries the depth that remains, and its delegates are bounded by it
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §6.2 rule 4: *"What is minted carries the delegation restrictions that remain, so that nothing derived from it is passed on further than a child of the presented capability could be. A token it mints carries `max_delegation_depth`: the least, over the chain, of each link's `max_delegation_depth` less the hops from that link to what is minted."* §5.7 `mint_caveats`: *"depth = MIN_DEFINED(depth, c.max_delegation_depth - (j + 1))"*; *"A minted authority with `max_delegation_depth: 0` may be used and not delegated."* The delegates are judged as `CORE-CHAIN-MAX-DEPTH-1` judges a chain (§5.5, §5.7). **Suite §8:** none |
+| binding | any |
+| setup | PROBE antecedent. Fresh X2, X1, X0. **L2** = L(X2, [E_req, E0]; `{max_delegation_depth: 2}`); **L1** = L(X1, [E_req, E0]; `{max_delegation_depth: 1}`); **L0** = L(X0, [E_req, E0]). Ask(X2, L2) → **T2**; Ask(X1, L1) → **T1**; Ask(X0, L0) → **T0**; each `200`, else SKIP naming it. Below a token T, **child(T)** is granted and signed by T's grantee, to itself, with `grants` `[E0]` |
+| drive | PROBE authored by X2 under **(c2)** T2 → child(T2) and **(g2)** T2 → child(T2) → child(child(T2)); PROBE authored by X1 under **(c1)** T1 → child(T1) |
+| expect | **(d2)** dcd(T2) = 1. **(d1)** dcd(T1) = 0. **(c2)** `200`, witness equal. **(g2)**, **(c1)**: `403 capability_denied` |
+| negative control | dcd(T0) absent, and PROBE authored by X0 under T0 → child(T0) → child(child(T0)) → `200`, witness equal. Only the leaf's caveat differs |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_request_carries_the_depth_that_remains` |
+
+#### `CORE-MINT-CAVEAT-DEPTH-ANCESTOR-1` — a `max_delegation_depth` on a link above the leaf bounds the mint by the hops from that link
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §5.7: *"Each link of the presented chain is its parent at the depth it would have in the chain `[minted, leaf, ...]`"*; `mint_caveats`: *"depth = MIN_DEFINED(depth, c.max_delegation_depth - (j + 1))"*. §6.2 rule 4: *"the least, over the chain, of each link's `max_delegation_depth` less the hops from that link to what is minted."* §5.7: *"a depth exhausted at any link"*. **Suite §8:** none |
+| binding | any |
+| setup | PROBE antecedent. Fresh X and Xb. **M(v)** = child(G) granted by S to S with `grants` `[E_req, E0]` and DC(v); **Lm** = child(M(…)) granted by S, `grantee` X (or Xb), `grants` `[E_req, E0]`, no `delegation_caveats` |
+| drive | **(a)** Ask(X, Lm) under G → M(`{max_delegation_depth: 2}`) → Lm. **(b)** Ask(Xb, Lm) under G → M(`{max_delegation_depth: 1}`) → Lm, and PROBE authored by Xb under the same chain |
+| expect | **(a)** `200` and dcd of the issued token = 0 (2 − 2). **(b)** the PROBE `200`, witness equal (the chain is admitted), and the Ask `403 capability_denied` (1 − 2 is exhausted) |
+| negative control | Ask(X0, …) under G → M with no `delegation_caveats` → Lm′ (X0 fresh) → `200`, dcd absent |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_request_depth_from_an_ancestor` |
+
+#### `CORE-MINT-CAVEAT-DEPTH-ANCESTOR-2` — the same, where the ancestor's depth leaves a hop to carry
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | as `CORE-MINT-CAVEAT-DEPTH-ANCESTOR-1`. With the ancestor at `max_delegation_depth: 3` the term is 3 − 2 = 1, which a count of `D − j` (2) or `D − (j + 2)` (0) would not give; the text's term is `c.max_delegation_depth - (j + 1)` at j = 1 |
+| binding | any |
+| setup | as `CORE-MINT-CAVEAT-DEPTH-ANCESTOR-1` |
+| drive | **(a)** Ask(X, Lm) under G → M(`{max_delegation_depth: 3}`) → Lm. **(b)** as `CORE-MINT-CAVEAT-DEPTH-ANCESTOR-1` (b) |
+| expect | **(a)** `200` and dcd of the issued token = 1. **(b)** as there |
+| negative control | as `CORE-MINT-CAVEAT-DEPTH-ANCESTOR-1` |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_request_depth_from_an_ancestor_above_the_floor` |
+
+#### `CORE-MINT-CAVEAT-TTL-CLAMP-1` — under a leaf carrying `max_delegation_ttl`, a `request` is clamped to it, never refused, and the token does not carry the ttl
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §6.2 rule 4: *"Its `expires_at` is no later than its `created_at` (the mint time) plus the least `max_delegation_ttl` in force. The peer clamps it, as rule 2 does."* §6.2 `request` step 4: *"created_at + ttl_in_force)             ; rule 4's least max_delegation_ttl"*, and *"The mint **succeeds**"*. §5.7 `mint_caveats`: *"return {denied: false, ttl: ttl,                 ; ttl clamps the lifetime; not carried"*. **Suite §8:** none |
+| binding | any |
+| setup | fresh X and X0. **Lt** = L(X, [E_req, E0]; `{max_delegation_ttl: 60000}`); **L0** = L(X0, [E_req, E0]) |
+| drive | **(t)** Ask(X, Lt; 600000) |
+| expect | **(t)** `200`; the issued token's `expires_at` equals its `created_at` + 60,000 exactly; its `delegation_caveats`, if present, carries no `max_delegation_ttl`. A refusal is FAIL |
+| negative control | Ask(X0, L0; 600000) → `200` with `expires_at` later than `created_at` + 60,000. Only the caveat differs |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_request_lifetime_within_the_ttl` |
+
+#### `CORE-MINT-CAVEAT-TTL-EXPIRED-1` — a `request` the ttl clamp leaves with no lifetime is `403 capability_expired` and mints nothing
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §6.2 rule 2: *"A mint whose `expires_at` would not be later than its `created_at` (the mint time) is refused, **403 `capability_expired`**; a peer never stores a grant that is already empty."* Rule 4: *"The peer clamps it, as rule 2 does."* §5.7: *"The ttl test passes by construction, since the peer sets the lifetime"*. **Suite §8:** none |
+| binding | any |
+| setup | fresh X and X6. **Lz** = L(X, [E_req, E0]; `{max_delegation_ttl: 0}`); **L6** = L(X6, [E_req, E0]; `{max_delegation_ttl: 60000}`) |
+| drive | **(z)** Ask(X, Lz) |
+| expect | **(z)** `403 capability_expired`. **(zr)** Named(X) is empty after it. `403 capability_denied` is FAIL: no caveat of the chain denies a child |
+| negative control | Ask(X6, L6) → `200`, the issued token's `expires_at` no later than its `created_at` + 60,000 |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_request_left_with_no_lifetime_is_capability_expired` |
+
+#### `CORE-MINT-CAVEAT-HANDSHAKE-DEPTH-1` — a handshake under an entry configured beneath a `max_delegation_depth` carries the depth that remains, and the entry carries nothing new
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §4.4: *"**A handshake mint is bounded by the caveats of the chain its live policy entry was minted under `[MUST]`** (§6.2 *Mints at a caller's request*, rule 4), `renew` included: the token carries the `max_delegation_depth` §5.7's `mint_caveats` gives that chain with the token in the child's place"*. §6.2 rule 4: *"A policy entry is not held (below); it is bounded by its `expires_at` (rule 2), and each token minted from it is clamped at its own mint (§4.4)."* **Suite §8:** none |
+| binding | any |
+| setup | fresh X and X0. **Ld** = L(S, [E_conf, E0]; `{max_delegation_depth: 2}`); **L0** = L(S, [E_conf, E0]). configure under G → Ld of an entry for X with `grants` `[E0]` → `200`; the same for X0 under G → L0. Else SKIP |
+| drive | X authenticates on a session of its own |
+| expect | **(h)** dcd of X's handshake token = 1. **(e)** the read of X's policy path under G returns an entry with no `delegation_caveats` member |
+| negative control | X0 authenticates: dcd of its handshake token absent. Only the configuring leaf's caveat differs |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_handshake_under_a_configured_entry_carries_its_depth` |
+
+#### `CORE-MINT-CAVEAT-HANDSHAKE-DENIED-1` — an empty entry configured under a denying chain is written, and the handshake under it carries `max_delegation_depth: 0` and is not refused
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §6.2 rule 4: *"**A mint whose `grants` is empty passes nothing on, and this rule does not refuse it.** Where the chain denies, a token such a mint creates carries `max_delegation_depth: 0`, as a handshake token does (§4.4)"*. §4.4: *"Where `mint_caveats` denies for that chain (reachable only for an entry whose `grants` is empty, which rule 4 does not refuse at `configure`), the handshake does not refuse: the token carries `max_delegation_depth: 0`"*. §6.2: *"`configure` MUST accept a `policy-entry` whose `grants` array is empty and MUST write it"*. **Suite §8:** none |
+| binding | any |
+| setup | fresh X and X0. **Ln** = L(S, [E_conf, E0]; `{no_delegation: true}`) |
+| drive | **(w)** configure under G → Ln of an entry for X with `grants` `[]`. Then X authenticates on a session of its own |
+| expect | **(w)** `200`, and the read of X's policy path under G returns the entry with `grants` `[]`. **(h)** X's handshake is established. **(z)** dcd of X's handshake token = 0 |
+| negative control | X0, for whom nothing is configured, authenticates: its handshake token's dcd is absent. Only the entry differs |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_handshake_under_a_denying_chain_carries_depth_zero` |
+
+#### `CORE-MINT-CAVEAT-HELD-ONLY-1` — a `max_delegation_ttl` clamps what is held, a handler's grant and a handshake token, and not the policy entry
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §6.2 rule 4: *"The clamp binds what is held: a token, and a handler's grant. A policy entry is not held (below); it is bounded by its `expires_at` (rule 2), and each token minted from it is clamped at its own mint (§4.4)."* §4.4: *"its lifetime is clamped within the chain's least `max_delegation_ttl`."* §6.2 *Grant issuance contract*: *"`expires_at` is no later than its, clamped by rule 4"*. **Suite §8:** none |
+| binding | any |
+| setup | install paths n1, n0 fresh; fresh X and X0. **Lt** = L(S, [E_reg, E_conf, E0]; `{max_delegation_ttl: 60000}`); **L0** = L(S, [E_reg, E_conf, E0]) |
+| drive | **(r)** reg(n1, Lt) with `requested_scope` `[E0]`. **(e)** configure under G → Lt of an entry for X with `grants` `[E0]`. Then X authenticates on a session of its own |
+| expect | **(r)** `200`, and the `grant` its result carries has `expires_at` no later than its `created_at` + 60,000. **(e)** `200`, and the entry read back under G has no `expires_at`, or one later than the configure's send time + 60,000 + W's allowance (§3.13 *W*). **(h)** X's handshake token has `expires_at` no later than its `created_at` + 60,000 |
+| negative control | the same drives under L0, with n0 and X0: the registered grant's `expires_at` is absent or later than its `created_at` + 60,000, and so is X0's handshake token's. Only the caveat differs |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_ttl_clamp_binds_what_is_held_never_the_entry` |
+
 ---
 
 ### 3.13 The capability handler: `request`, `delegate`, `configure`, `revoke`
@@ -4734,7 +4913,7 @@ This section scores the capability handler's four operations as operations: what
 |---|---|
 | level | MUST |
 | class | behavioural (wire) |
-| drives | §6.2 step 4: *"expires_at = MIN_DEFINED("* over `caller_capability.expires_at`, `created_at + policy_entry.ttl_ms` and `created_at + request.ttl_ms`, *"taking only the **defined** values into the minimum (the §5.6 construction)."*; *"**A minted token MUST NOT outlive the capability that authorized the request, nor the `ttl_ms` declared by the policy entry that ceilinged it.** The mint **succeeds** — an over-long request from a bounded caller returns `200` with the clamped `expires_at`, **not** an authorization failure; rejecting it is non-conformant."* §5.6 rule 1: *"`parent.expires_at` and `caller_capability.expires_at` are **absolute** wall-clock ms timestamps and enter the minimum directly."* **Suite §8:** none |
+| drives | §6.2 step 4: *"expires_at = MIN_DEFINED("* over `caller_capability.expires_at`, `created_at + policy_entry.ttl_ms`, `created_at + request.ttl_ms` and `created_at + ttl_in_force` (*"rule 4's least max_delegation_ttl"*, absent when none is in force, as here: no link of the caller's chain carries `delegation_caveats`), *"taking only the **defined** values into the minimum (the §5.6 construction)."*; *"**A minted token MUST NOT outlive the capability that authorized the request, nor the `ttl_ms` declared by the policy entry that ceilinged it.**"* … *"The mint **succeeds** — an over-long request from a bounded caller returns `200` with the clamped `expires_at`, **not** an authorization failure; rejecting it is non-conformant."* §5.6 rule 1: *"`parent.expires_at` and `caller_capability.expires_at` are **absolute** wall-clock ms timestamps and enter the minimum directly."* **Suite §8:** none |
 | binding | any |
 | setup | B2 fresh. Pol(B2, `{grants: [E_get]}`) (no `ttl_ms`); the entry-expiry precondition, against Cb(B2)'s `expires_at` E (= LIVE_L) |
 | drive | **(o)** Ask(B2, `[E_get]`, 2,592,000,000) (30 days, longer than E is from t0) |
@@ -4872,7 +5051,7 @@ constructible over the wire, so the zero-parent rule itself is not claimed here.
 |---|---|
 | level | MUST |
 | class | behavioural (wire) |
-| drives | §6.2: *"**`configure` MUST refuse a `peer_pattern` that is none of the three forms `400 invalid_request` `[MUST]`** — a partial prefix, a value carrying a `/`, the empty string, or a lowercase hex string that is not `00` followed by 64 hex digits"*; *"A *partial prefix* is a value ending in `*` (the `00abc*` form below), in either encoding."*; *"No other code is defined for these refusals; an implementation MUST NOT mint one."* *Classification order*, step 3: *"`p` is non-empty and every character is a lowercase hex digit → the hex form if it is `00` followed by 64 hex digits, otherwise `400 invalid_request`;"* step 5: *"anything else → `400 invalid_request`."* The order: *"**Order:** classification's refusals (*Classification order* above: `400 invalid_request`, `400 unsupported_key_type`) come first, then this `403`, then *Mints at a caller's request*'s `403 scope_exceeds_authority`. A pattern that classification refuses names no path, and it is the caller's own bytes, so §5.2 puts it before authority."* **Suite §8:** none |
+| drives | §6.2: *"**`configure` MUST refuse a `peer_pattern` that is none of the three forms `400 invalid_request` `[MUST]`** — a partial prefix, a value carrying a `/`, the empty string, or a lowercase hex string that is not `00` followed by 64 hex digits"*; *"A *partial prefix* is a value ending in `*` (the `00abc*` form below), in either encoding."*; *"No other code is defined for these refusals; an implementation MUST NOT mint one."* *Classification order*, step 3: *"`p` is non-empty and every character is a lowercase hex digit → the hex form if it is `00` followed by 64 hex digits, otherwise `400 invalid_request`;"* step 5: *"anything else → `400 invalid_request`."* The order: *"**Order:** classification's refusals (*Classification order* above: `400 invalid_request`, `400 unsupported_key_type`) come first, then this `403`, then *Mints at a caller's request*'s rule 4 (`403 capability_denied`), then its `403 scope_exceeds_authority`. A pattern that classification refuses names no path, and it is the caller's own bytes, so §5.2 puts it before authority."* **Suite §8:** none |
 | binding | any |
 | setup | PROBE antecedent. A fresh Z per arm. Every `configure` here carries `grants: []`, so the subset bound can refuse none of them. **Cn** = child(G) whose one grant is `{handlers: {include: ["system/capability"]}, resources: {include: ["/{p}/system/capability/policy/{hex(Zn)}"]}, operations: {include: ["configure"]}}` |
 | drive | `system/capability:configure` authored by S under G, `peer_pattern`: **(a)** `00abc*`; **(b)** the first 12 characters of b58(Z) followed by `*`; **(c)** `*`; **(d)** hex(Z) followed by `/x`; **(e)** the empty string; **(f)** `00` followed by 62 lowercase hex digits; **(g)** `01` followed by 64 lowercase hex digits; **(h)** hex(Z) in uppercase; **(y1)** hex(Z), Z fresh; **(y2)** b58(Z), complete, Z fresh and so unknown to p. **(o)** (a)'s value under Cn. After (f), (g), (h), Read of `system/capability/policy/` followed by the value |
@@ -4917,7 +5096,7 @@ constructible over the wire, so the zero-parent rule itself is not claimed here.
 |---|---|
 | level | MUST |
 | class | behavioural (wire) |
-| drives | §6.2 *Mints at a caller's request*, rule 2: *"It carries `expires_at` no later than the presented capability's; the peer sets it, the caller does not."* Rule 3: *"It records the presented capability's content hash as **`minted_under`**"*. §6.2: *"**`configure`** obeys 1–3: the entry carries `expires_at` and `minted_under` (§3.6)."* §3.6 `policy-entry.minted_under`: *"; The configuring caller's presented"* capability, *"set by configure only"*. **Suite §8:** none |
+| drives | §6.2 *Mints at a caller's request*, rule 2: *"It carries `expires_at` no later than the presented capability's; the peer sets it, the caller does not."* Rule 3: *"It records the presented capability's content hash as **`minted_under`**"*. §6.2: *"**`configure`** obeys 1–4: the entry carries `expires_at` and `minted_under` (§3.6)."* §3.6 `policy-entry.minted_under`: *"; The configuring caller's presented"* capability, *"set by configure only"*. **Suite §8:** none |
 | binding | any |
 | setup | PROBE antecedent; fresh Z1, Z2. **C1**, **C2** = two children of G, each covering `configure` at `/{p}/system/capability/policy/*` and E_get, each with `expires_at` = LIVE_L |
 | drive | **(a)** `configure` under C1 for hex(Z1), `grants: [E_get]`, and in the entry `minted_under` = G's hash and `expires_at` = C1's `expires_at` + 1 day. **(b)** the same under C2 for hex(Z2). Read each entry |
@@ -5687,11 +5866,11 @@ is the hash of what is bound, and finds the hash through a wrapper where a peer 
 | drives | `ENTITY-CORE-CONFORMANCE-SUITE.md` §7 `CORE-TREE-DELETE-1`: *"`system/tree:put` with `entity` absent or null at a bound path → 200; a subsequent `get` → 404; a listing omits the path; emit fires `deleted`. The same `put` at an unbound path → 404 `not_found`."* §6.3: *"When `entity` is absent or null: removes the binding at the path."*, *"When a binding is at the path, it is removed and `put` answers `200`, the same success a write answers. When no binding is at the path, `put` answers **`404 not_found`** and changes nothing."*, and a listing is *"one level of entries under the path used as a prefix"*. §6.10: *"`"deleted"` if `new_hash` is null/absent"*. The vector's *"a subsequent `get` → 404"* is stated by no section of the core (§4.17) |
 | binding | any |
 | setup | S-WRITE; L, and E1 bound also at `{L}/c`; UNBOUND(U) |
-| drive | **put** — REMOVE(`{L}/a`) (`entity` absent), and PUT(`{L}/b`, null) (`entity` present and null); **get** — GET(`{L}/a`) and GET(`{L}/b`); **listing** — GET(`{L}/`); **unbound** — REMOVE(U) |
-| expect | Scored per input: `entity` absent (**put**, **get**, **listing**) and `entity: null` (**put_null**, **get_null**, **listing_null**), since §3.9 and §6.3 name both (*"absent or null"*). **put** / **put_null** — `200`. **get** / **get_null** — `404`, the code recorded; a `200` returning the entity that was bound is FAIL, and so is any other status. **listing** — `200`, a `system/tree/listing` whose entries name `c` and not the removed path (`a` for **listing**, `b` for **listing_null**). **unbound** — `404 not_found` |
+| drive | **put** — REMOVE(`{L}/a`) (`entity` absent), and PUT(`{L}/b`, null) (`entity` present and null); **get** — GET(`{L}/a`) and GET(`{L}/b`); **listing** — GET(`{L}/`); **unbound** — REMOVE(U); **unbound_null** — PUT(U2, null), U2 a second unbound path |
+| expect | Scored per input: `entity` absent (**put**, **get**, **listing**) and `entity: null` (**put_null**, **get_null**, **listing_null**), since §3.9 and §6.3 name both (*"absent or null"*). **put** / **put_null** — `200`. **get** / **get_null** — `404`, the code recorded; a `200` returning the entity that was bound is FAIL, and so is any other status. **listing** — `200`, a `system/tree/listing` whose entries name `c` and not the removed path (`a` for **listing**, `b` for **listing_null**). **unbound** / **unbound_null** — `404 not_found` (§6.3: *"When no binding is at the path, `put` answers **`404 not_found`** and changes nothing."*, for `entity` *"absent or null"* alike) |
 | negative control | before the drive, the same listing names `a`, `b` and `c`, and GET(`{L}/a`) is `200` with E1: the binding the drive removes was there |
 | satisfaction mode | wire. The vector's *"emit fires `deleted`"* is not driven: no core operation lets a caller observe a tree-change event (§6.13(c) asks that the consumer-registration primitive be reachable, not that it be a wire operation), so it is a host-seam check and has no arm here |
-| oracle_check | `tree_operations/core_tree_delete_1` (arms put, get, listing, unbound) |
+| oracle_check | `tree_operations/core_tree_delete_1` (arms put, get, listing, unbound), `tree_operations/put_remove_null_entity_bound_200` (arms put_null, get_null), `tree_operations/put_remove_null_entity_unbound_404_not_found` (arm unbound_null) |
 
 **Restated in check set 0.10.** Against 0.8.4 the vector put a `system/deletion-marker` at the path, expected the
 `get` to return it, and the listing to omit the path (CSF-116). 0.8.4.14's vector removes the binding instead, and
@@ -5822,7 +6001,7 @@ for these, so every id is new.
 |---|---|
 | level | MUST (floor) |
 | class | behavioural |
-| drives | §1.2a: *"Every peer supports SHA-256 (`content_hash_format = 0x00`) on the wire and includes `ecfv1-sha256` in its `hash_formats`. Every peer verifies Ed25519 and includes `ed25519` in its `key_types`. A floor peer's identity key is Ed25519."* The level is the floor's: *"a peer that omits SHA-256 or Ed25519 is conformant and not floor-conformant"*; §1.2a marks the rule *"the floor `[MUST · reach]`"* |
+| drives | §1.2a: *"Every peer supports SHA-256 (`content_hash_format = 0x00`) on the wire and includes `ecfv1-sha256` in its `hash_formats`. Every peer verifies Ed25519 and includes `ed25519` in its `key_types`. A floor peer's identity key is Ed25519."* The level is the floor's: *"omit SHA-256, or omit verifying Ed25519 — conformant and not floor-conformant"* (at 0.8.4.17 the sentence separates verifying Ed25519 from the identity key's type, which *"fixes no deployment's choice"*; what this item drives, the offered sets, is unchanged); §1.2a marks the rule *"the floor `[MUST · reach]`"* |
 | binding | any |
 | setup | the responder's first frame on a fresh connection |
 | drive | none beyond the opening: the `hello` and the identity entity the first frame carries are read |

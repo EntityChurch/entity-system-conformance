@@ -279,7 +279,7 @@ def tree_put_cas2(ctx):
 @item("CORE-TREE-DELETE-1", SEC, "tree_operations/core_tree_delete_1")
 def tree_delete(ctx):
     """Check set 0.10, the suite §7 vector at 0.8.4.14: `put` with `entity` absent or null at a bound path → 200; a
-    subsequent `get` → 404; a listing omits the path; the same `put` at an unbound path → 404 not_found. The
+    subsequent `get` → 404; a listing omits the path; the same `put` at an unbound path, absent or null, → 404 not_found. The
     vector's "emit fires `deleted`" has no wire arm (host-seam; §4.17)."""
     t = Tree(ctx)
     try:
@@ -295,13 +295,14 @@ def tree_delete(ctx):
         rga, rgb = t.get(L + "/a"), t.get(L + "/b")
         rl = t.get(L + "/")
         ru = t.put(U)
+        ru2 = t.put(t.fresh(), None)      # entity present and null, at a second unbound path
         ent = _data(rl).get("entries")
         keys = sorted(ent) if isinstance(ent, dict) else None
 
         def gone(r, e):
             return isinstance(r, S.Response) and r.status == 404 and not _is_entity(r, e)
         # `entity` absent (put/get/listing, joined) and `entity: null` (the _null arms, the text's "absent or null",
-        # §3.9 and §6.3; unjoined: validate-peer drives the absent form only) are separate inputs, scored apart.
+        # §3.9 and §6.3) are separate inputs, scored apart, each joined to the check that drives it.
         arms = [_arm("put", S.answered_ok(ra), absent=_s(ra)),
                 _arm("get", gone(rga, t.E1), a=_s(rga)),
                 _arm("listing", _is_listing(rl) and isinstance(ent, dict) and "c" in ent and "a" not in ent,
@@ -310,7 +311,8 @@ def tree_delete(ctx):
                 _arm("get_null", gone(rgb, t.E2), b=_s(rgb)),
                 _arm("listing_null", _is_listing(rl) and isinstance(ent, dict) and "c" in ent and "b" not in ent,
                      keys=keys),
-                _arm("unbound", _code(ru, 404, "not_found"), answer=_s(ru))]
+                _arm("unbound", _code(ru, 404, "not_found"), answer=_s(ru)),
+                _arm("unbound_null", _code(ru2, 404, "not_found"), answer=_s(ru2))]
         control = ctl(True, isinstance(before, dict) and {"a", "b", "c"} <= set(before) and _is_entity(ga0, t.E1),
                       {"listing_before": sorted(before) if isinstance(before, dict) else None, "get_before": _s(ga0)})
         return arms_result(arms, control, "a put with no entity removed the binding: get 404, the listing omits it")

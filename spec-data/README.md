@@ -14,7 +14,7 @@ corpus, the suites and the tooling — not this directory.
 
 | Snapshot | Covers | State |
 |---|---|---|
-| `entity-core-protocol/v0.8.4.15` | the whole `specs/` tree at core 0.8.4.15: the three core documents, `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4, the three channel-binding documents the core makes normative, and three vector corpora | **current.** The check set reads it, pinned by digest. Taken 2026-12-09; it replaced `v0.8.4.14` (taken the same day, one file different), which nothing read any longer and was removed in the same change |
+| `entity-core-protocol/v0.8.4.18` | the whole `specs/` tree at core 0.8.4.18: the three core documents, `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4, the three channel-binding documents the core makes normative, and three vector corpora | **current.** The check set reads it, pinned by digest. Taken 2026-12-21; it replaced `v0.8.4.15` (one file different, the core), which nothing read any longer and was removed in the same change |
 | `entity-core-protocol/v0.8.3.19` | the three core normative documents + the encoding-vector corpus | **retained because something reads it:** three files of the superseded requirement corpus cite it, and the prototype suite's tests load its corpus. It goes with that corpus |
 | `entity-core-protocol/v0.8.2.26` | the same documents, previous pin | **retained because something reads it:** three requirement files cite it and both older suites declare it. It goes with the requirement corpus |
 | `entity-core-protocol/v0.8.2.21` | the same six files at `0.8.2.21` / `1.6` / `4.2.1` | **retained because something reads it:** 44 of the 50 requirement files cite it, the id index is computed from it, and the prototype suite's tests load its corpus. It goes with the requirement corpus |
@@ -60,7 +60,7 @@ and it means a 27th extension adds one directory rather than one per version.
 > name.** The mirror between `requirements/<spec>/` and `spec-data/<spec>/` is now enforced by
 > `tools/requirement-gate.py`, which is the only part of this a reader does not have to remember.
 
-`entity-core-protocol/v0.8.4` pins the three core normative documents in one directory because
+`entity-core-protocol/v0.8.4.18` pins the core normative documents in one directory because
 they version together and a core requirement cites across all three; `MANIFEST.md` stays
 authoritative for the per-document versions, which the directory name deliberately does not carry.
 An extension pins separately (`extension-content/v3.7/`, `extension-tree/v4.11/`) because it versions

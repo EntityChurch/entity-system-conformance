@@ -11,6 +11,7 @@ CORE-PREADMISSION-REFUSAL-1 scores the two separately (§9.5a).
 
 import secrets
 import socket
+import time
 
 from .. import cbor, model, plain, session as S
 from ..chain import covers
@@ -227,6 +228,91 @@ def in_flight(b, refused, status):
     return "PASS", fo
 
 
+def held_in_flight(b, refused, status):
+    """(f) for one member, with the in-flight request HELD: SLOW, a `dispatch-outbound` whose reentrant `echo` comes
+    back to the suite (as CORE-CONCURRENT-NO-HEAD-OF-LINE-1's), is admitted and its call held unanswered; the member's
+    frame is then written on the same session, and the refusal awaited while SLOW's handler still waits on the suite;
+    then the call is released, SLOW is answered 200 relaying V, and R2 is answered 200 named R2. SLOW is in flight when
+    the refused frame is read by construction, whatever the peer's read and dispatch timing. (outcome, observed)."""
+    from .s321 import _dispatch, _echo_reply, _is_echo, _reentry_cred, _relayed
+    s, me = b.s, b.ctx.ident
+    v = {"cnf": secrets.token_hex(8)}
+    ns = s.send(_dispatch(s, me, v, _reentry_cred(s, me)))
+    held, slow, evs = None, None, []
+    end = time.monotonic() + S.T_RESPONSE * 2
+    while held is None and slow is None and time.monotonic() < end:
+        ev = s.next(max(0.01, end - time.monotonic()))
+        evs.append(ev)
+        if ev[0] != "response":
+            if ev[0] in ("eof", "close", "undecodable"):
+                break
+            continue
+        if _is_echo(ev[1].env, me)[0]:
+            held = ev[1].env
+        elif ev[1].is_response and ev[1].request == ns:
+            slow = ev[1]
+    fo = {"slow_reached_suite": held is not None}
+    if held is None:
+        if S.refused_as(slow, 404, "handler_not_found"):
+            return "inconclusive", dict(fo, note="the §7a test handlers are not installed (posture): no request can be "
+                                                 "held in flight", slow=S.ev_summary(slow))
+        return "inconclusive", dict(fo, note="SLOW's reentrant call did not reach the suite, so nothing was held in "
+                                             "flight", events=describe(evs))
+    s.ch.conn.read_while_sending = True
+    s.ch.conn.send(wire_bytes(s, refused))
+    refusal, ended, evs = None, None, []
+    end = time.monotonic() + max(S.T_RESPONSE * 6, 60.0)
+    while refusal is None and slow is None and time.monotonic() < end:
+        ev = s.next(max(0.01, end - time.monotonic()))
+        evs.append(ev)
+        if ev[0] == "response" and ev[1].is_response and ev[1].request == ns:
+            slow = ev[1]
+        elif ev[0] == "response" and ev[1].is_response and ev[1].request != ns and ev[1].status == status:
+            refusal = ev[1]
+        elif ev[0] in ("eof", "close", "undecodable"):
+            ended = ev[0]
+            break
+    fo.update(while_held=describe(evs), refusal_while_held=refusal is not None)
+    if slow is not None:
+        return "inconclusive", dict(fo, note="SLOW was answered while its call was held (its handler stopped waiting "
+                                             "on the outbound dispatch) before the refusal: not in flight when read")
+    if refusal is None:
+        if ended:
+            return "FAIL", dict(fo, note="the session ended (%s) with SLOW admitted and held: SLOW cannot now receive "
+                                         "its response" % ended)
+        return "inconclusive", dict(fo, note="no refusal at the member's status came while SLOW was held")
+    s.ch.send_frame(S.encode_env(_echo_reply(held, me)))
+    evs = []
+    end = time.monotonic() + S.T_RESPONSE * 2
+    while slow is None and time.monotonic() < end:
+        ev = s.next(max(0.01, end - time.monotonic()))
+        evs.append(ev)
+        if ev[0] == "response" and ev[1].is_response and ev[1].request == ns:
+            slow = ev[1]
+        elif ev[0] in ("eof", "close", "undecodable"):
+            break
+    st, data = _relayed(slow)
+    fo["slow"] = S.ev_summary(slow) if slow is not None else describe(evs)
+    if not (S.answered_ok(slow) and st == 200 and data == v):
+        return "FAIL", dict(fo, note="SLOW, admitted and in flight when the refused frame was read, did not receive "
+                                     "its 200 relaying V", slow_inner_status=st)
+    R2 = b.R()
+    r2 = s.call(R2)
+    fo["after"] = S.ev_summary(r2)
+    if not b.ok(r2, R2):
+        return "FAIL", dict(fo, note="the peer did not continue: a request after the refusal was not answered 200")
+    return "PASS", fo
+
+
+def both_drives(pipelined, held):
+    """One (f) arm from its two drives of the same obligation: a measured FAIL in either fails it; otherwise a measured
+    PASS in either passes it; neither measuring leaves it inconclusive."""
+    outs = (pipelined[0], held[0])
+    out = "FAIL" if "FAIL" in outs else "PASS" if "PASS" in outs else "inconclusive"
+    return out, {"pipelined": {"outcome": pipelined[0], "observed": pipelined[1]},
+                 "held": {"outcome": held[0], "observed": held[1]}}
+
+
 def serving(ctx):
     """After an arm that may have ended the session: a fresh session's probe answered 200. A peer that crashed on
     the arm's input does not pass the arm by having closed."""
@@ -322,8 +408,12 @@ def preadmission_refusal(ctx):
         if over is not None:
             members.append(("f-c", cbor.encode(oversized_R(b, over)), 413))
         members.append(("f-d", cbor.encode(dict(_miskeyed(ctx, b))["iv_unreferenced"]()), 400))
+        # each member is driven twice: R pipelined ahead of the frame, which measures only if R is still in flight
+        # when the frame is read; and SLOW held in flight by its reentrant call, which is in flight by construction
         for name, fb, status in members:
-            arms.append((name,) + in_flight(b, fb, status))
+            pipelined = in_flight(b, fb, status)
+            b.fresh()
+            arms.append((name,) + both_drives(pipelined, held_in_flight(b, fb, status)))
             b.fresh()
         # controls: each arm's frame corrected to R -> 200 named R; for (f): R alone, then the refused frame alone
         R = b.R()

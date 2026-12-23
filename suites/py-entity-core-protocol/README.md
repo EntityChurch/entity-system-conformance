@@ -1,12 +1,13 @@
 # py-entity-core-protocol
 
-**Suite version 0.3.0.** An independent conformance suite for
-`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` **version 0.7** (the core profile), which reads
+**Suite version 0.4.0.** An independent conformance suite for
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` **version 0.8** (the core profile), which reads
 `ENTITY-CORE-PROTOCOL.md` **0.8.4** (sha256 `79f84bb1b76d3e05dfbba9690b745bda845f9965eab1fa6cb2d9e35157548668`) pinned
 under `spec-data/entity-core-protocol/v0.8.4/`. The runner refuses to run (exit 2) unless the pinned text has that
-digest and the check-set document's own header names version 0.7 and that digest; every verdict names both.
-(Round 1 read check set 0.1 at 0.8.3.40; round 2, 0.4 at 0.8.3.41; round 3, this one, re-pinned to 0.7 at 0.8.4,
-re-read every implemented item against its 0.7 text, and added §3.9 and the rest of §3.5 and §3.6.) Built from the
+digest and the check-set document's own header names version 0.8 and that digest; every verdict names both.
+(Round 1 read check set 0.1 at 0.8.3.40; round 2, 0.4 at 0.8.3.41; round 3, 0.7 at 0.8.4, added §3.9 and the rest of
+§3.5 and §3.6; round 4, this one, re-pinned to 0.8, brought every implemented item to its 0.8 text, and added
+§3.10–§3.14.) Built from the
 check-set document, the pinned specification and the documents `docs/RECIPE-SUITE.md` §1 lists, and nothing else.
 Python 3.12, standard library only.
 
@@ -53,6 +54,8 @@ No peer's code and no other suite's code is used, and nothing is imported from `
 | the `plain` binding, transport messages, framing | `ecp/plain.py` | `ENTITY-CHANNEL-PLAIN.md` 1.2 §1–§4; core §1.6, §4.0 | `plain-binding-vectors.json` (sha256 `7dc8943c…dea1e`) — also CORE-PLAIN-KAT-1 |
 | the session as initiator, A0, authored requests, response acceptance | `ecp/session.py` | core §3.1–§3.3, §3.8, §4.1–§4.7; check-set §2, §3.2 head | the live sessions (both development peers) |
 | capability links, roots, the §3.9 terms; the suite's reading of coverage and attenuation (setup checks only) | `ecp/chain.py` | core §3.6, §5.1, §5.2, §5.4, §5.5, §5.5a, §5.6, §6.2; check-set §3.9 head | unit tests `ChainReading` (a wider child, a foreign-frame child, a peers-widening child and an infinite child under a finite parent are each refused; a Reserved key_type is not a peer-id) |
+| the §3.10–§3.14 terms: σ(X, Y), ptr(Y, X), s + L, E(H; g; ttl), keep-request records, fresh identities, a seat opened as another identity | `ecp/chain.py`, `ecp/items/s310.py`–`s314.py` | core §3.5, §3.6, §6.2, §7.3; check-set §3.10–§3.14 heads | the live sessions |
+| deliberate Ed25519 edge signatures (CORE-SIGNATURE-STRICT-1): the neutral point, a point of order 8, a mixed-order key, k as RFC 8032 §5.1.7 states it, a second valid signature with another nonce point | `ecp/ed25519.py` (constructions section) | RFC 8032 §5.1; core §7.3 | unit test `StrictConstructions`: the suite's own §7.3 verifier refuses (sl), (rs), (as), (cf) and accepts (mo) |
 
 Known corpus defect the tests special-case: `signature.1`–`.3` of the ECF corpus sign `ECF({type, data})`
 rather than the content hash (its CHANGELOG, 2026-09-16, records them as known-divergent). The tests show the
@@ -71,6 +74,7 @@ wire the suite signs per §7.3. See `FINDINGS.diag` F-SUB-1 and F-SUB-2.
 | CORE-CARRY-REPLAY-1's control | `expires_at` + S + 3 s, S = `hello.skew_ms` if declared, else 300 s |
 | CORE-AUTHZ-EXPIRED-1 (r), CORE-AUTHZ-RECORD-ORDER-1 (e): a `ttl_ms: 1` root presented after | S + 10 s from its mint, S as above (the item) |
 | CORE-CONNECT-REFUSED-DEADLINE-1's allowance A (only when the posture declares D) | 5.0 |
+| the window W of §3.13 (CORE-CAP-HANDLER-TIMESTAMPS-1): the suite's allowance either side of its estimate t0 of p's clock | 60.0 |
 
 "Closed with no byte" is scored as the check-set §3.1 head says: end of stream with zero bytes received →
 the peer closed (PASS); any byte → FAIL; still open at W → the probe is sent, and if it is unanswered the
@@ -84,14 +88,18 @@ The suite holds four Ed25519 identities from fixed seeds (`sha256("py-entity-cor
 S (the session's identity), a second key (K2, used for "another key" arms, as the second identity of
 CORE-GRANT-GRANTEE-1, and as B of §3.5 and §3.9), A (the third-party author of carried requests, §3.4), and D
 (§3.9's identity that never authors). Some §3.5 arms generate a fresh identity per run where the item asks the
-suite to vary a key until a signature's key sorts before or after another. `UP.diag` carries no
+suite to vary a key until a signature's key sorts before or after another. Items of §3.10–§3.14 generate
+further identities per item and per arm (`chain.fresh`, random seeds, never reused), each with a session of its own
+where the item says so; E of §3.14 is `identity/3`; B0, Bm (CORE-SIGNATURE-STRICT-1) and D3 (`ml-dsa-65`, the keep
+items) are identities whose public key the suite chose as a point or as random bytes. `UP.diag` carries no
 peer-id, so each run's first connection is a discovery dial (§4.7, trust on first use) and every later
 connection is judged against the peer-id learnt there; the verdict says so (`peer_id_source`). FINDINGS F-32-1.
 
 ## Scope this round, and what is deliberately not implemented
 
-`IMPLEMENTS` lists the 158 items run, in the document's order: every `plain` and binding-independent item of
-§3.1–§3.9 except those below. Not implemented, with the reason:
+`IMPLEMENTS` lists the 259 items run (of the 275 item ids the 0.8 document defines), in the document's order: every
+`plain` and binding-independent item of §3.1–§3.14 except the 16 below. All 101 items of §3.10–§3.14 are
+implemented. Not implemented, with the reason:
 
 | items | reason |
 |---|---|
@@ -105,7 +113,19 @@ and the suite has no listener), `CORE-CONNECT-REFUSED-DEADLINE-1` (the posture d
 F-33-4), `CORE-CARRY-OWN-CAPABILITY-1` and `CORE-ORDER-DEADLINE-BEFORE-CHAIN-1` (a) and (c) (FINDINGS F-34-1),
 `CORE-NEGOTIATE-KEY-TYPES-2` (the suite holds only Ed25519), `CORE-PREADMISSION-REFUSAL-1` (c) (no declared maximum
 envelope size), `CORE-BOUNDARY-AUTHOR-FORMAT-1` (h), (i) (FINDINGS F-38-3). `CORE-CHAIN-SIGNATURE-FROM-STORE-1` (b)
-is `inconclusive`, as the item says.
+was `inconclusive` at 0.7; at 0.8 it is SKIP naming the co-signing seam, and the item is `not-applicable` where G does
+not cover `keep` and `inconclusive` (CSF-87) where `keep` answers `404 handler_not_found`, as its 0.8 text says.
+
+Added at 0.8, reported `SKIP` or `inconclusive` by construction: `CORE-HANDSHAKE-DIALER-GRANT-1` and
+`CORE-HANDSHAKE-DIALER-REPLACED-1` (declared exclusion: no core operation makes a peer dial, CSF-91);
+`CORE-CAVEAT-UNKNOWN-1` (l) (`inconclusive` on `200` or `403 capability_denied` until CSF-99 is ruled, as the item
+says). **Every §3.14 arm that needs p's co-signature is SKIP, "co-signing seam not declared"** (CSF-109, FINDINGS
+F-314-1): no posture declares one. The suite reads `co_signing_seam` from the peer's posture record (`{kind: "k",
+seed: <p's 32-byte identity seed>}`, seam (k)); seam (o) is not implemented. The deny arms that need no co-signature
+(CORE-MULTISIG-FORM-ORDER-1 (f) with its control (f′), CORE-MULTISIG-LOCAL-LISTED-1 (nl), CORE-MULTISIG-LOCAL-SIGNED-1
+(ls), (fg)) run every time; an item whose control needs the co-signature is SKIP unless one of its deny arms fails.
+§3.11's N is the posture's `max_chain_depth` (or `capability_chain_depth`, `chain_depth`) where its posture record
+carries one, else 64 (FINDINGS F-311-1); the result names its source.
 
 ## What changed at check set 0.7 (round 3)
 
@@ -131,6 +151,24 @@ round 2 did not implement, the seven §3.6 items (with C-NARROW's absolute patte
 paths) and the suite's own reading of §5.2/§5.4/§5.6 coverage, used only to decide whether an item's declared setup
 holds (a SKIP), never an expected value. B is `identity/2`, D is `identity/4` (both fixed seeds).
 
+## What changed at check set 0.8 (round 4)
+
+The suite's version moved from 0.3.0 to 0.4.0: it implements a different definition (0.8) and 101 more items. The
+item tables of 0.7 and 0.8 were diffed by item id: 24 items changed text, none was removed. Of the 24, 22 changed only
+their `oracle_check` field. The two whose obligations changed: `CORE-ORDER-DEADLINE-BEFORE-CHAIN-1` (c) now builds N+1
+delegations, N+2 links (still SKIP: no posture declares N for it) and `CORE-CHAIN-SIGNATURE-FROM-STORE-1` (see the
+section above). **`oracle_check` is now copied from the document at load** (`ecp/runner.py`): every `<category>/<name>`
+the item's `oracle_check` field lists, in its order, comma-joined, or `none` when the field begins with `none`; an id
+written as two entries (CORE-PREADMISSION-REFUSAL-1 and its arm (d)) carries the union. The strings in the item modules
+are no longer the source, so the field cannot drift from the document; a unit test asserts the registry equals it.
+
+Added: §3.10 (`ecp/items/s310.py`, 23 items), §3.11 (`s311.py`, 21), §3.12 (`s312.py`, 22), §3.13 (`s313.py`, 26),
+§3.14 (`s314.py`, 9). `Seat` (`ecp/chain.py`) can now be opened as another identity, with or without LIVE_L (a fresh
+identity's token may expire before t0 + 30 min), and carries a request with signatures the item builds in place of
+the author's (`sig_fn`). The runner's conversion of `*_s` members to milliseconds now converts only numbers (a member
+whose name ends `_s` and holds anything else is left as it is). Readings this round chose are in FINDINGS F-310-1 to
+F-314-1.
+
 ## How results are scored
 
 - Outcomes are `GUIDE-CONFORMANCE` §3.6a's five. An arm list scores the worst arm (FAIL > inconclusive > SKIP > PASS).
@@ -143,6 +181,9 @@ holds (a SKIP), never an expected value. B is `identity/2`, D is `identity/4` (b
   entity (the candidate that passed §4.7) verifies, and its `request` equals the envelope name the suite
   computed over what it sent.
 - An exception inside an item is a suite defect and scores `inconclusive`, never PASS.
+- "Stored nothing" (§3.10 terms) compares the pointer read just before the keep with the same read after it (FINDINGS
+  F-310-2). "Returns no X" (a read of an unbound path) is any signed, named answer that carries no entity: a `404`,
+  or a `200` with no entity. A refusal of the read is neither, and is recorded.
 
 ## What was read
 
@@ -166,6 +207,17 @@ the 0.8.4 `MANIFEST.md` and the diff of the corpus `CHANGELOG.md`/`README.md` ag
 `GUIDE-CONFORMANCE` §2.4a–c, §3.6a, §5.2b, §5.2b.1, §5.2d, §7.0 and `SPECIFICATION-FORMAT` §7, §8.5, §8.5a;
 `docs/DESIGN-THE-SUITE-CONTRACT.md`; `postures/open.diag`; `output/peers/{core-go,go,core-rust,ocaml}/UP.diag`.
 
+Round 4 (check set 0.8): the recipe again and this round's brief; the check-set document 0.8's §1, §2, the §3.9 terms,
+§3.10–§3.14 in full, the head of §4 and §4.10–§4.14 in full, and `CORE-GRANT-RECORD-1`; the 0.7 text through `git show`
+only, to diff the item tables by id (the diff was read for every changed item); the 0.8.4 text's §3.5 (whole), §7.3
+(whole), §6.2 (the signature handler, `keep-request`, `keep-result`, the handler list), §3.6 (`policy-entry`,
+`token`, `multi-granter`, `revoke-request`), §3.9 (`listing`), §3.12 (`register-request`, `register-result`), §4.2
+(whole), §6.3 (`get`, `put`, removal, the path check, `put` admission, the capability model), §6.5 (the dispatch chain's
+address gate), and the lines a search for `audience`, `unexpected_params` and `policy-entry` returned (§3.2, §3.3's
+400 row, §4.7's table, §5.2a, §9.1); `docs/DESIGN-THE-SUITE-CONTRACT.md` (its `oracle_check` rule);
+`tools/peer-run.py --help` and its docstring; `postures/open.diag`; `output/peers/{go,core-rust}/UP.diag`. No proposal
+was opened.
+
 ## What was not read
 
 No peer's source, no reference-oracle source, no recorded result (other than this suite's own runs and
@@ -183,3 +235,13 @@ absolute"; none names a per-item result). Listing the parent directory showed si
 `output/peers/go/UP.diag` names a dirty path in the keystone tree (a file name, no content). No other suite's
 source, peer source, oracle source, recorded result, `docs/status/`, `docs/outbox/`, `docs/agents/`, or git log
 body or diff was opened.
+Round 4 declares: the harness again injected `AGENTS.md`, `AGENTS-STANDARD.md` and `CLAUDE.md` (and the parent
+directories' `CLAUDE.md` shims) before the first instruction, and its context carried this repository's five most
+recent commit subjects; one reads "check set 0.8: group 2 complete, 101 items from the 0.8.4 text, findings CSF-87..112",
+one "authz through the whole loop: suite 0.3.0 on five peers, the open posture states peers, four packets". None names
+a per-item result, and `AGENTS.md` was found to carry none. Git was used only for `git show` of the 0.7 check-set text,
+as the brief directs; no `git log` was read. Listing `output/peers/` showed peer directory names. No other suite's
+source, peer source, oracle source, recorded result, `docs/status/`, `docs/outbox/`, `docs/agents/`, or proposal was
+opened. Running `make lint` (to check the
+tree's gates, which pass) printed the gates' summaries over the superseded `requirements/` corpus (counts, and one
+requirement id named "fit for bring-up"); it names no check-set item and no peer answer, and nothing in it was used.

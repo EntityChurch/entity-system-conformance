@@ -40,15 +40,20 @@ class Registry(unittest.TestCase):
     def test_oracle_check_is_copied_from_the_item(self):
         with open(paths.CHECK_SET, encoding="utf-8") as f:
             text = f.read()
+        text = text.split("\n## 4. ")[0]
         for r in I.REGISTRY:
-            block = text[text.index("#### `%s`" % r["id"]):]
-            block = block[:block.index("\n#### ", 5)] if "\n#### " in block[5:] else block
-            row = [ln for ln in block.splitlines() if ln.startswith("| oracle_check |")][0]
-            cited = re.findall(r"`([a-z_]+/[a-z0-9_]+|none)`", row) or (["none"] if re.search(r"\|\s*none\b", row) else [])
+            cited = []
+            # every entry under the id (an arm may be written as an entry of its own): the union of their names
+            for m in re.finditer(r"^#### `%s`" % re.escape(r["id"]), text, re.M):
+                block = text[m.start():]
+                block = block[:block.index("\n#### ", 5)] if "\n#### " in block[5:] else block
+                row = [ln for ln in block.splitlines() if ln.startswith("| oracle_check |")][0]
+                field = row[len("| oracle_check |"):].strip()
+                if re.match(r"`?none\b", field):
+                    continue      # `none`, then commentary naming a check that is NOT the item's (the row says so)
+                cited += [x for x in re.findall(r"`([a-z_]+/[A-Za-z0-9_]+)`", field) if x not in cited]
             ours = [x.strip() for x in r["oracle_check"].split(",")]
-            if cited[:1] == ["none"]:
-                cited = ["none"]          # `none`, then commentary naming a check that is NOT the item's (the row says so)
-            self.assertEqual(ours, cited, r["id"])
+            self.assertEqual(ours, cited or ["none"], r["id"])
 
 
 class Transport(unittest.TestCase):
@@ -126,6 +131,30 @@ class Contract(unittest.TestCase):
         o = runner.parse_args(["--addr", "h:1", "-items=CORE-PLAIN-KAT-1", "--list-items"])
         self.assertEqual(o["addr"], "h:1")
         self.assertTrue(o["list-items"])
+
+
+class StrictConstructions(unittest.TestCase):
+    """CORE-SIGNATURE-STRICT-1's arms, judged by the suite's own §7.3 verifier: each refused arm is refused and (mo)
+    verifies, so the constructions are what the item names."""
+
+    def test_arms(self):
+        import secrets
+        from ecp import chain, ed25519 as E
+        from ecp.items import s310
+        L = E.L
+        Sx = model.Identity(secrets.token_bytes(32))
+        M = model.content_hash("test/x", {"n": 1})
+        good = Sx.sign_hash(M)
+        self.assertTrue(E.verify(Sx.public, M, good))
+        self.assertFalse(E.verify(Sx.public, M, chain.s_plus_l(good)))
+        a = E.secret_scalar(Sx.seed)
+        k = E.k_full(E.IDENTITY_ENC, Sx.public, M) % L
+        self.assertFalse(E.verify(Sx.public, M, E.IDENTITY_ENC + (k * a % L).to_bytes(32, "little")))
+        r = 12345
+        self.assertFalse(E.verify(E.IDENTITY_ENC, M, E.base_mul(r) + r.to_bytes(32, "little")))
+        B0, Bm = s310._strict_parts(None, None)
+        self.assertFalse(E.verify(Bm.public, M, s310._mixed_sig(Bm, M, False)))
+        self.assertTrue(E.verify(Bm.public, M, s310._mixed_sig(Bm, M, True)))
 
 
 if __name__ == "__main__":

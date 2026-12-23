@@ -452,7 +452,8 @@ def order_deadline_before_chain(ctx):
                 cobs["b_live"] = S.ev_summary(r)
                 differed = S.refused_as(r, 401, "unresolvable_grantee")
         arms.append(("c_chain_beyond_max_depth", "SKIP",
-                     {"precondition": "the posture declares no maximum capability-chain depth for the peer"}))
+                     {"precondition": "the posture declares no maximum capability-chain depth N for the peer, so the "
+                                      "N+1-delegation chain (N+2 links, §5.5: a root alone is depth 0) cannot be built"}))
     finally:
         s.close()
     return arms_result(arms, ctl(True, differed, cobs), "each 403 request_expired")

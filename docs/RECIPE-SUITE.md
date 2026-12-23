@@ -186,6 +186,11 @@ what your suite does meanwhile. Then:
 
 Do not split an item that is really two, and do not drop one you cannot construct. Report it.
 
+**A finding states readings, never what a peer answered.** `FINDINGS.diag` ships with the suite and is
+read by every later author of it; *"observed on one peer: 403, on another: 200"* is an answer key handed
+to the next one, however anonymous. What peers answered belongs in the run's report, beside the run. If
+an observation is what made you see the second reading, state the reading, not the observation.
+
 ## 8. Running against peers
 
 Peers are started by `tools/peer-run.py`, each in its own pod with no network. Inside the pod the peer

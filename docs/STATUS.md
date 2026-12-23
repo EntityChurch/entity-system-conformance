@@ -3,7 +3,7 @@
 **The rolling status of the instrument.** One file, kept current, written for someone deciding
 whether to rely on it. **Every number here is measured, and the ones that flatter us are marked.**
 
-*Current as of 2026-12-03. First public release: `0.8.3`, cut 2026-09-22; the next is prepared as `0.8.4`.*
+*Current as of 2026-12-06. First public release: `0.8.3`, cut 2026-09-22; the next is prepared as `0.8.4`.*
 
 ⚠ **A version number here is not a coverage claim.** It tracks the public surface named in the
 contributor guide, and coverage figures move independently of it.
@@ -16,13 +16,14 @@ contributor guide, and coverage figures move independently of it.
 The first is **a check-set document for the core protocol**: an implementation-agnostic statement of every
 check a core peer must pass, written in the specification corpus's own conformance-item format, with each
 item naming the rule it drives, its expected outcome and its negative control.
-`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.7, draft) holds **174 items**,
-read from `ENTITY-CORE-PROTOCOL.md` 0.8.4: the channel and the session, and the first category of authorization.
-It lists **47 places where the specification did not decide an item**: the first 37 were answered by the
-specification's authors and 0.8.4 decides all but seven of them; ten are new and open. The second is **a repeatable
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.8, draft) holds **275 items**,
+read from `ENTITY-CORE-PROTOCOL.md` 0.8.4: the channel and the session, and the whole of authorization — signatures,
+capability chains, revocation, the capability handler and multi-granter roots.
+It lists **73 places where the specification did not decide an item**: the first 37 were answered by the
+specification's authors and 0.8.4 decides all but seven of them; 36 are new and open. The second is **a repeatable
 way to build an independent test suite from that document alone**, in any language (`docs/RECIPE-SUITE.md`). **One
-suite has been built that way** and extended twice, each time by an author given only the recipe. It implements 158
-of the 174 items and has run beside the reference oracle on five peers spanning four implementation lineages. Every
+suite has been built that way** and extended three times, each time by an author given only the recipe. It implements 259
+of the 275 items and has run beside the reference oracle on eight peers spanning four implementation lineages. Every
 disagreement between the two instruments was triaged and sent to the owner of whichever side was wrong.
 **That is one suite lineage**, so its agreement with the oracle is not yet independent confirmation of
 anything (see *What is deliberately not claimed*). The requirement format this repository used before is
@@ -56,11 +57,11 @@ anything (see *What is deliberately not claimed*). The requirement format this r
 
 | | | |
 |---|---|---|
-| Check-set items written | **174** | the channel, the bindings and the session (152); authorization (22) |
-| Items implemented by a suite built from the check set | **158** | one suite. Two independent suites per item is the bar, and no item has met it yet |
-| Peers that suite has run against | **5** | three ground-up implementations and two generated peers (one lineage between them), at the 0.8.4 tips |
+| Check-set items written | **275** | the channel, the bindings and the session (152); authorization, signatures, chains, revocation, the capability handler and multi-granter roots (123) |
+| Items implemented by a suite built from the check set | **259** | one suite. Two independent suites per item is the bar, and no item has met it yet |
+| Peers that suite has run against | **8** | three ground-up implementations and five generated peers (one lineage between them), at the 0.8.4 tips |
 | Reference-oracle checks in the core profile, executed | **965** in 17 categories | the target. Parametric checks are counted as executed; one item may cover a whole parametric family |
-| Of those, in categories the check set covers | **136** | `connectivity` 18, `session_layer` 87, `authz` 31 |
+| Of those, in categories the check set covers | **294** | `connectivity` 18, `session_layer` 87, `authz` 31, `security` 122, `capability` 20, `multisig` 16 |
 | Superseded requirement files | **50** | re-read once against the current specification; to be archived. Their ids are retired, never reissued |
 | Spec snapshot pinned | `v0.8.4` | the released core revision, and the one released text vendored as current. The superseded requirement files cite three older texts until they are archived; `spec-data/README.md` lists each and why |
 
@@ -96,15 +97,15 @@ internal run artifact.
 
 ## Next, in order
 
-Done: the current specification is pinned, the first group and the first authorization category are
-written, and the recipe exists with one suite built from it, run beside the oracle on five peers with every
-divergence triaged.
+Done: the current specification is pinned, the first two groups are written, and the recipe exists with one
+suite built from it, run beside the oracle on eight peers with every divergence triaged.
 
-1. **The remaining authorization and capability categories** (`security`, `capability`, `multisig`), each
-   written, implemented and run before the next.
+1. **A co-signing seam for multi-granter roots.** No core operation makes a peer sign a root a client built, so
+   neither this suite nor the reference oracle can reach that path over the wire today. A declared operator key
+   would; whether a result through it counts as conformance is a question for the specification's authors.
 2. **Close the first group at 0.8.4**: items for the rules 0.8.4 added before establishment.
 3. **Archive the superseded requirement corpus** and the two suites written for it.
-4. **The remaining category groups**, each run before the next is written.
+4. **The remaining category groups** (tree operations, handlers and the type system next), each run before the next is written.
 5. **A second suite in another language from the recipe alone.** The recipe is finished when doing
    this is routine.
 

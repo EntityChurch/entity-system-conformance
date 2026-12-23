@@ -59,7 +59,10 @@ def strip_parens(s: str) -> str:
     return "".join(out)
 
 
-PARTIAL = re.compile(r"\s*\([^)]*\b(part|half)\b", re.IGNORECASE)
+# `(arm l)`, `(arms a1, a2)`, `(the controls a, x)` say the same as `(part: …)`: the check drives some arms of a
+# multi-arm item. Before 2026-12-06 they were read as full joins, so a FAIL on an arm the check never drives showed as
+# DISAGREE (RUN-2026-12-06-a).
+PARTIAL = re.compile(r"\s*\([^)]*\b(part|half|arms?|controls?)\b", re.IGNORECASE)
 
 
 def parse_oracle_cell(cell: str) -> list[str]:
@@ -154,7 +157,9 @@ def self_test() -> int:
         " none (searched (nested `a/b`) and more) |": [],
     }
     for cell, want in {" `a/b`, `c/d` (its repetition half) |": {"c/d"}, " `a/b` (part) |": {"a/b"},
-                       " `a/b` (the row's name covers presence) |": set(), " `a/b`, `c/d` |": set()}.items():
+                       " `a/b` (the row's name covers presence) |": set(), " `a/b`, `c/d` |": set(),
+                       " `a/b` (arm l) |": {"a/b"}, " `a/b` (arms a1, a2), `c/d` |": {"a/b"},
+                       " `a/b` (the controls a, x) |": {"a/b"}}.items():
         if partial_joins(cell) != want:
             print(f"  FAIL partial {cell!r}: {partial_joins(cell)} != {want}")
             ok = False

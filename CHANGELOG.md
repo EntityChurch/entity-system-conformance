@@ -5,7 +5,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Check set
+
+- **0.8**: group 2 completed. Five new sections, 101 items written from the 0.8.4 text: §3.10 signatures, handshake
+  tokens, token form and `audience`; §3.11 chains; §3.12 revocation, restrictions, mint authority and the granter's
+  frame; §3.13 the capability handler; §3.14 multi-granter roots. 275 items in all. Findings CSF-87 to CSF-112.
+- An existing item, `CORE-ORDER-DEADLINE-BEFORE-CHAIN-1` (c), built a chain one delegation short of the depth bound it
+  meant to exceed; corrected.
+- `oracle_check` join keys added to 23 existing items, for checks in `security` and `capability` that score them.
+- **Breaking?** No. No item id was removed or renamed. Two arms of one existing item now score an unmet precondition the way the
+  new sections do (`CORE-CHAIN-SIGNATURE-FROM-STORE-1`).
 
 ## [0.8.4] — 2026-12-03
 

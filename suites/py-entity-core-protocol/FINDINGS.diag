@@ -1,9 +1,9 @@
 {
   "header": [
     "FINDINGS of suite py-entity-core-protocol (recipe docs/RECIPE-SUITE.md §7).",
-    "Round 3 (suite 0.3.0) reads check set CHECK-SET-ENTITY-CORE-PROTOCOL.md 0.7 and ENTITY-CORE-PROTOCOL.md 0.8.4 (sha256 79f84bb1…548668). Earlier rounds read check set 0.1 at 0.8.3.40 (round 1) and 0.4 at 0.8.3.41 (round 2).",
-    "Each entry: the item, the text that is unclear (check set and specification), the readings, and what the suite does meanwhile. Each earlier entry now carries `state_at_0_7`: whether check set 0.7 resolved it.",
-    "Observations cited as evidence are the suite's own runs; they are evidence about an item, not a verdict on a peer."
+    "Round 4 (suite 0.4.0) reads check set CHECK-SET-ENTITY-CORE-PROTOCOL.md 0.8 and ENTITY-CORE-PROTOCOL.md 0.8.4 (sha256 79f84bb1…548668). Earlier rounds read check set 0.1 at 0.8.3.40 (round 1), 0.4 at 0.8.3.41 (round 2) and 0.7 at 0.8.4 (round 3).",
+    "Each entry: the item, the text that is unclear (check set and specification), the readings, and what the suite does meanwhile. Earlier entries carry `state_at_0_7`; at 0.8 the item text of every earlier entry is unchanged except where an entry carries `state_at_0_8`. Entries F-310-* to F-314-* are new in round 4.",
+    "An entry states readings, never what a peer answered (recipe §7)."
   ],
   "findings": [
     {
@@ -50,7 +50,7 @@
         "The control must come out exactly as CORE-TRANSPORT-MALFORMED-1 expects; a peer that fails MALFORMED-1 (sends a CLOSE) makes EMPTY-DATA-1 inconclusive too, so one defect is counted twice.",
         "The control only has to differ from the arms (the session does not continue); whether it ends with no byte is MALFORMED-1's to score."
       ],
-      "suite_does": "Second reading: the control 'differed' when the probe after the type-0x00 message was not answered (session closed, silent, or only a CLOSE sent). Observed: one development peer sends a CLOSE message here.",
+      "suite_does": "Second reading: the control 'differed' when the probe after the type-0x00 message was not answered (session closed, silent, or only a CLOSE sent).",
       "state_at_0_7": "open, unchanged at 0.7"
     },
     {
@@ -68,7 +68,7 @@
         "Before authenticate the connection has no token, so (a) must carry a token from an earlier session of the identity; the pipelined authenticate in the control then mints afresh and revokes it, so the control's (a) is answered 403 capability_revoked at a peer that mints afresh and 200 at one that reuses, and 'the probe's answer' is not one value.",
         "'Answered' means any signed, named response, whatever its status."
       ],
-      "suite_does": "Second reading: control (a) passes on any signed response naming the frame. Observed on the development peers: 403 capability_revoked at one, 200 at the other.",
+      "suite_does": "Second reading: control (a) passes on any signed response naming the frame.",
       "state_at_0_7": "open, unchanged at 0.7 (CORE-CHANNEL-PREAUTH-FRAME-1's control (a) still passes on any signed, named response)"
     },
     {
@@ -119,7 +119,7 @@
         "'Contains the suite's own' is not needed for a single-dimension failure: the other half is the responder's set containing the suite's key type, which key_types does not touch. key_types = [\"ed448\"] fails only this half."
       ],
       "suite_does": "Second reading: key_types = [\"ed448\"] (from scratch, the suite holds Ed25519 only); recorded in the result's observed note.",
-      "state_at_0_7": "open at 0.7: the item now adds 'or a value §8.1 does not allocate beside the suite's own', but with the suite's own key type equal to the responder's (ed25519 at every development peer) 'omits the responder's' and 'contains the suite's own' still contradict. The suite keeps key_types = [\"ed448\"]"
+      "state_at_0_7": "open at 0.7: the item now adds 'or a value §8.1 does not allocate beside the suite's own', but with the suite's own key type equal to the responder's (both ed25519, the only key type the suite holds) 'omits the responder's' and 'contains the suite's own' still contradict. The suite keeps key_types = [\"ed448\"]"
     },
     {
       "id": "F-33-2",
@@ -134,8 +134,8 @@
         "postures/open.diag has no member that names an extension, so not-applicable can never be declared and a peer that serves ping lands outside both arms.",
         "A peer serving ping is FAIL (the expect is 501)."
       ],
-      "suite_does": "Scores inconclusive with the observed answer when ping is served (200). Observed: one development peer serves ping. A posture member listing the extensions a peer runs is wanted.",
-      "state_at_0_7": "open; widened at 0.7: one development peer now answers ping 400 invalid_params (its ping handler judging the empty params), another 501. The suite scores a 200 or a 400 invalid_params as the item's undeclared not-applicable condition (inconclusive), 400 invalid_request FAIL"
+      "suite_does": "Scores inconclusive with the observed answer when ping is served (200). A posture member listing the extensions a peer runs is wanted.",
+      "state_at_0_7": "open; widened at 0.7: a peer that serves an extension ping handler may judge the empty params and answer 400 invalid_params, and one that does not may answer 501; neither reading is excluded by the item. The suite scores a 200 or a 400 invalid_params as the item's undeclared not-applicable condition (inconclusive), 400 invalid_request FAIL"
     },
     {
       "id": "F-34-1",
@@ -149,6 +149,7 @@
         "The only posture declared (open) gives every identity one grant over everything, and the posture format has no member for a per-identity entry or a chain-depth bound, so these setups cannot hold on any peer this round."
       ],
       "suite_does": "SKIP with the precondition named (OWN-CAPABILITY-1 whole; DEADLINE-BEFORE-CHAIN-1 arms (a) and (c); its arm (b) runs). Needs a second posture.",
+      "state_at_0_8": "open. 0.8 corrects (c) to N+1 delegations (N+2 links) and keeps its SKIP where no N is declared; see F-311-1 for the two dispositions of an undeclared N in one document",
       "state_at_0_7": "open: the posture still has no member for a per-identity policy entry or a chain-depth bound"
     },
     {
@@ -366,7 +367,7 @@
         "§5.6 grant_subset: child_peers ⊆ parent_peers, the absent parent default being {include: [local_peer_id]}"
       ],
       "readings": [
-        "(c′) is a child of G, so it must be attenuated from G. Where G's grant carries no peers (one development peer delivers the open grant with no peers; another with peers [\"*\"]), {include: [p, q]} is not a subset of {include: [p]} and (c′) is refused at the chain step whatever the readability rule says, so the mirror cannot come out 200.",
+        "(c′) is a child of G, so it must be attenuated from G. Where G's grant carries no peers (an absent peers is {include: [local_peer_id]}, §3.6, and a posture need not state peers), {include: [p, q]} is not a subset of {include: [p]} and (c′) is refused at the chain step whatever the readability rule says, so the mirror cannot come out 200.",
         "The item assumes the open posture's grant carries peers [\"*\"] (or covers q); the posture file names no peers dimension."
       ],
       "suite_does": "Builds (c′) only when the suite's §5.6 reading says it is a child of G; otherwise arm (c) is SKIP naming this finding, and arms (a), (b), (d) are scored with (a′) as their control. The posture should name a peers dimension, or (c′) should be built under a root p mints with peers covering q."
@@ -386,7 +387,8 @@
         "No operation a client can reach makes the responder co-sign a root, so (h), (i) and FROM-STORE (b) are not constructible over the wire by any suite.",
         "FROM-STORE-1 states that disposition (inconclusive); AUTHOR-FORMAT-1 states none for (h)-(i), so two items with the same unconstructible setup are scored differently."
       ],
-      "suite_does": "AUTHOR-FORMAT-1 (h), (i): SKIP naming the setup (recipe §6a: a setup the posture cannot express). FROM-STORE-1 (b): inconclusive, as that item says. AUTHOR-FORMAT-1 should state the satisfaction mode of (h)-(i) (GUIDE-CONFORMANCE §5.2b.1)."
+      "suite_does": "AUTHOR-FORMAT-1 (h), (i): SKIP naming the setup (recipe §6a: a setup the posture cannot express). FROM-STORE-1 (b): inconclusive, as that item says. AUTHOR-FORMAT-1 should state the satisfaction mode of (h)-(i) (GUIDE-CONFORMANCE §5.2b.1).",
+      "state_at_0_8": "resolved for FROM-STORE-1: at 0.8 its arm (b) is SKIP naming the co-signing seam (CSF-109), as AUTHOR-FORMAT-1 (h)-(i) already were; the suite follows. The seam's posture form is F-314-1"
     },
     {
       "id": "F-33-4",
@@ -455,7 +457,82 @@
         "Any well-formed system/hash, ZERO_HASH included: a present `capability` member is refused whatever it holds.",
         "ZERO_HASH is set apart (\"never a content hash\"), so a suite should not use it where the item means a hash of something."
       ],
-      "suite_does": "Round 2 sent ZERO_HASH (0x00 followed by 32 zero bytes) for row (3). Round 3 sends the content hash of an entity. One development peer established the authenticate under the ZERO_HASH spelling and refused the content-hash spelling 400 invalid_request, so the choice decides that peer's result: the item should say whether ZERO_HASH is in the row's domain."
+      "suite_does": "Round 2 sent ZERO_HASH (0x00 followed by 32 zero bytes) for row (3). Round 3 sends the content hash of an entity. The two spellings are different inputs and a peer may treat them differently, so the choice can decide a result: the item should say whether ZERO_HASH is in the row's domain."
+    },
+    {
+      "id": "F-310-1",
+      "items": ["CORE-SIGNATURE-STRICT-1"],
+      "check_set": [
+        "setup: \"k = SHA-512(R ‖ A ‖ M) mod L, as RFC 8032 §5.1.7 computes it\"",
+        "drive (cf): \"r chosen so that k is not ≡ 0 (mod 8)\"; (mo): \"r re-drawn until k ≡ 0 (mod 8) … (the cofactorless equation holds; A is mixed-order)\""
+      ],
+      "spec": [
+        "§7.3: \"a signature for which the cofactorless equation [S]B = R + [k]A does not hold\" (k is not defined in the section)",
+        "RFC 8032 §5.1.7 step 2: \"Compute SHA512(dom2(F, C) || R || A || PH(M)), and interpret the 64-octet digest as a little-endian integer k.\" (no reduction mod L; §5.1.6 reduces only S). RFC 8032 is not pinned in this repository beyond its §7.1 vectors; quoted from its published text"
+      ],
+      "readings": [
+        "k is the digest reduced mod L, as the item writes.",
+        "k is the unreduced 512-bit integer, as RFC 8032 §5.1.7 writes. For an A with an order-8 component T8, [k]A differs between the two by [mL]T8 with L ≡ 5 (mod 8), so whether the cofactorless equation holds for (cf) and (mo) can depend on which k a verifier computes; the item's \"as RFC 8032 §5.1.7 computes it\" names the second while its formula states the first."
+      ],
+      "suite_does": "Draws r until the condition holds under both readings at once (both k ≡ 0 (mod 8) for (mo), neither for (cf)), so the arms' expected outcomes do not depend on the reading. The item should state k as RFC 8032 does, or say that the arms are drawn so that the reduction does not matter."
+    },
+    {
+      "id": "F-310-2",
+      "items": ["CORE-KEEP-HELD-1", "CORE-KEEP-REQUEST-1", "CORE-KEEP-VERIFY-1", "CORE-KEEP-AUTHORITY-1", "CORE-KEEP-ORDER-1"],
+      "check_set": [
+        "§3.10 terms: \"Stored nothing: a system/tree:get under G of the pointer the keep would have written returns what it returned before the keep (only \\\"no entity\\\" or \\\"the same entity\\\" is asserted, as CORE-MINT-FRAME-CONFIGURE-1 reads an unbound path)\"",
+        "CORE-KEEP-HELD-1 (rc): \"S configures, under the chain G → L, an entry …\" then \"keep(σ(L, S), P)\"; expect: \"404 target_not_held, stored nothing\""
+      ],
+      "spec": [
+        "§6.5: \"a handler that stores authority for later persists exactly what verifying it later needs — each link, each link's verified signature\"",
+        "§6.2: the peer's own keep, and retention of \"the authority register and configure store for later\""
+      ],
+      "readings": [
+        "Stored nothing compares the pointer after the keep with the same pointer read just before it (the terms' first clause).",
+        "Stored nothing means the pointer returns no entity (the parenthesis read alone). In (rc) and (rr) the configure or register that set the arm up may itself have kept σ(L, S) at ptr(S, L) as the peer's own effect (§6.5), so this reading would fail a peer for its own conformant retention."
+      ],
+      "suite_does": "First reading, in every CORE-KEEP-* arm that asserts stored nothing: the pointer is read before and after the keep, and the two must agree (each a no-entity or an entity answer). The terms could drop the parenthesis, or say \"returns what it returned before: no entity, or the same entity\"."
+    },
+    {
+      "id": "F-311-1",
+      "items": ["CORE-CHAIN-DEPTH-1", "CORE-CHAIN-STEP-ORDER-1", "CORE-CHAIN-CARRIED-ONLY-1", "CORE-ORDER-DEADLINE-BEFORE-CHAIN-1"],
+      "check_set": [
+        "§3.11 terms: \"N — p's maximum capability-chain depth (§4.10 (b)): the value the declared posture states, and 64 where it states none\"",
+        "CORE-ORDER-DEADLINE-BEFORE-CHAIN-1 setup (c): \"T's declared maximum capability-chain depth N (… declared posture data — SKIP if T declares none)\""
+      ],
+      "spec": ["§5.5: \"Implementations MUST enforce the default of 64 unless they can demonstrate validation cost remains bounded at their chosen limit.\""],
+      "readings": [
+        "One quantity, two dispositions in one document: §3.11 runs with N = 64 where the posture states none, and §3.4's DEADLINE-BEFORE-CHAIN-1 (c) is SKIP in the same case.",
+        "Separately, no posture member is named for N (the posture format has none), so \"the value the declared posture states\" has no place to be stated (CSF-95 asks where a peer declares it; this is where a posture would)."
+      ],
+      "suite_does": "Follows each item: N = 64 in §3.11 (reported in each result as N_source), SKIP for DEADLINE-BEFORE-CHAIN-1 (c). The suite reads `max_chain_depth` (or `capability_chain_depth`, `chain_depth`) from the peer's posture record if present, a name it chose; the posture schema should name the member."
+    },
+    {
+      "id": "F-313-1",
+      "items": ["CORE-CAP-CONFIGURE-PATTERN-INVALID-1", "CORE-CAP-CONFIGURE-PATTERN-KEYTYPE-1", "CORE-CAP-MINT-GRANTS-FORM-1", "CORE-CAP-CONFIGURE-WRITES-1", "CORE-CAP-CONFIGURE-EMPTY-1"],
+      "check_set": [
+        "§3.13 terms: \"Pol(X, e) = system/capability:configure, authored by S under G, with a system/capability/policy-entry whose peer_pattern = hex(X) …\" (no mention of resource)",
+        "§3.12 CORE-CONFIGURE-AUTHZ-POLICY-PATH-1 drive: \"authored by S under Cp, resource absent\""
+      ],
+      "spec": ["§6.2: configure is authorized on P = policy/{params.peer_pattern} \"whatever EXECUTE.resource carries\""],
+      "readings": [
+        "resource absent, as §3.12 states for configure.",
+        "resource naming the policy path the entry would be written at. For arms whose peer_pattern is not a usable path segment (PATTERN-INVALID-1 (c) \"*\", (d) a value carrying \"/x\", (e) the empty string), that resource would itself be refused before classification, at the address gate or as a malformed resource, so the reading can decide the code."
+      ],
+      "suite_does": "First reading: every configure in §3.13 is sent with no resource. The terms should say which."
+    },
+    {
+      "id": "F-314-1",
+      "items": ["CORE-MULTISIG-ACCEPT-1", "CORE-MULTISIG-FORM-1", "CORE-MULTISIG-ROOT-ONLY-1", "CORE-MULTISIG-FORM-ORDER-1", "CORE-MULTISIG-THRESHOLD-1", "CORE-MULTISIG-LOCAL-LISTED-1", "CORE-MULTISIG-LOCAL-SIGNED-1", "CORE-ROOT-OFF-PROTOCOL-RECORD-1", "CORE-MULTISIG-FRAME-1", "CORE-CHAIN-SIGNATURE-FROM-STORE-1"],
+      "check_set": [
+        "§3.14 terms: \"The posture therefore declares, as data, one of two seams: (k) p is launched with an identity key the suite holds as p's operator; or (o) the suite hands p's operator a root entity, and the operator … returns the system/signature.\""
+      ],
+      "spec": ["§5.1 and §7.3 as CSF-109 quotes them"],
+      "readings": [
+        "The posture format (postures/*.diag, UP.diag) has no member for either seam, so a suite cannot tell a declared seam from an undeclared one except by a member name it chooses.",
+        "Seam (o) is an exchange with an operator during the run, which a posture can name but a suite cannot perform without an interface for it."
+      ],
+      "suite_does": "Reads `co_signing_seam` from the peer's posture record: {kind: \"k\", seed: <32-byte Ed25519 seed of p's identity key>} is seam (k), checked against p's identity hash before use. Seam (o) is not implemented. With no usable seam every arm that needs sig_p is SKIP naming \"co-signing seam not declared\"; the deny arms that need none (FORM-ORDER-1 (f), LOCAL-LISTED-1 (nl), LOCAL-SIGNED-1 (ls), (fg)) run and are recorded, and an item whose controls need sig_p is SKIP unless a deny arm fails. The posture schema should name the member and its form."
     }
   ]
 }

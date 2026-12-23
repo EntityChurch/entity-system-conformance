@@ -137,3 +137,43 @@ def verify(public, msg, signature):
         return False
     k = int.from_bytes(_sha512(Rb + bytes(public) + msg), "little") % L
     return _equal(_mul(S, G), _add(R, _mul(k, A)))
+
+
+# ---- constructions the suite needs to build deliberately non-conformant or edge signatures (check-set §3.10
+# CORE-SIGNATURE-STRICT-1); every one is computed here from RFC 8032 §5.1, never copied.
+
+IDENTITY_ENC = b"\x01" + bytes(31)          # the neutral point (0, 1), encoded
+
+
+def secret_scalar(secret):
+    """a: the clamped scalar of an RFC 8032 secret key (§5.1.5)."""
+    return _expand(secret)[0]
+
+
+def k_full(Rb, Ab, msg):
+    """k as RFC 8032 §5.1.7 step 2 states it: the 64-octet SHA-512 digest as an integer, not reduced."""
+    return int.from_bytes(_sha512(Rb + Ab + msg), "little")
+
+
+def base_mul(s):
+    return point_compress(_mul(s, G))
+
+
+def order8_point():
+    """A point of order exactly 8: [L]P for a curve point P lies in the 8-torsion; keep one whose [4] is not the
+    identity."""
+    y = 2
+    while True:
+        y += 1
+        for sign in (0, 1):
+            x = _recover_x(y, sign)
+            if x is None:
+                continue
+            P = (x, y, 1, x * y % p)
+            T = _mul(L, P)
+            if not _is_identity(_mul(4, T)) and _is_identity(_mul(8, T)):
+                return T
+
+
+def add_enc(Pb, Q):
+    return point_compress(_add(point_decompress(Pb), Q))

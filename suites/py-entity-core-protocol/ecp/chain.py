@@ -198,17 +198,20 @@ def respell(h_or_entity, code=0x02):
 class Seat:
     """check-set §3.9 terms: S's one session to p, G, t0, and the links and requests every item builds."""
 
-    def __init__(self, ctx, need=()):
+    def __init__(self, ctx, need=(), ident=None, need_live=True):
+        """`ident` opens the seat as another identity (check-set §3.10 terms: H, a fresh identity with a session of
+        its own); by default it is S."""
         from .items import established, Skip
         self.ctx = ctx
         self.Skip = Skip
-        self.s = established(ctx, probe=False)
-        self.S = ctx.ident
+        self.s = established(ctx, ident=ident, probe=False)
+        self.S = ident or ctx.ident
         self.G = self.s.token
         self.G_inc = list(self.s.grant)                 # G, p's identity, p's signature over G
         self.p = self.s.responder_peer_id
         self.p_entity = self.s.responder
-        self.q = ctx.ident.peer_id
+        self.q = self.S.peer_id
+        self.known = {}                                 # identity hash -> peer-id, for identities generated per item
         t0 = self.s.t0()
         if t0 is None:
             self.close()
@@ -218,7 +221,7 @@ class Seat:
         live = t0 + 45 * MIN
         if isinstance(ge, int):
             live = min(live, ge)
-        if live < t0 + 30 * MIN:
+        if live < t0 + 30 * MIN and need_live:
             self.close()
             raise Skip("precondition: G expires before t0 + 30 min, so LIVE_L (§3.9 terms) does not exist")
         self.LIVE_L = live
@@ -281,16 +284,22 @@ class Seat:
         g = tok["data"].get("granter")
         if g == self.p_entity["content_hash"]:
             return self.p
-        for ident in (self.ctx.ident, self.ctx.ident2, self.ctx.ident3, self.ctx.ident4):
+        for ident in (self.ctx.ident, self.ctx.ident2, self.ctx.ident3, self.ctx.ident4, self.S):
             if g == ident.hash:
                 return ident.peer_id
-        return None
+        return self.known.get(g)
+
+    def know(self, *idents):
+        for i in idents:
+            self.known[i.hash] = i.peer_id
 
     # -- requests
     def authored(self, cap, inc, *, author=None, uri="system/tree", operation="get", targets=None, params=None,
-                 expires_at="default", sign=True, sig_bytes=None, data_over=None, data_del=(), drop=(), extra=()):
+                 expires_at="default", sign=True, sig_bytes=None, data_over=None, data_del=(), drop=(), extra=(),
+                 sig_fn=None, resource=None):
         """An authored request (§3.9 terms): author, capability, audience = p, the author's signature over the
-        root, and every link of the chain with its granter identity and signature in `included`."""
+        root, and every link of the chain with its granter identity and signature in `included`. `sig_fn(root_hash)`
+        returns the entities carried in place of the author's signature; `resource` replaces the whole member."""
         author = author or self.S
         d = {"request_id": S.new_request_id(), "uri": uri, "operation": operation,
              "params": params if params is not None else model.entity("system/tree/get-request", {}),
@@ -298,6 +307,8 @@ class Seat:
              "audience": self.p}
         if targets is not None:
             d["resource"] = {"targets": list(targets)}
+        if resource is not None:
+            d["resource"] = resource
         if expires_at == "default":
             d["expires_at"] = self.exp()
         elif expires_at is not None:
@@ -308,7 +319,9 @@ class Seat:
             d.pop(k, None)
         root = model.entity(S.EXECUTE, d)
         ents = [author.peer] + list(inc) + list(extra)
-        if sign:
+        if sig_fn is not None:
+            ents += list(sig_fn(root["content_hash"]))
+        elif sign:
             ents.append(author.signature_entity(root["content_hash"], sig=sig_bytes))
         ents = [e for e in ents if e["content_hash"] not in drop]
         return model.make_envelope(root, ents)
@@ -416,3 +429,80 @@ def code(r):
     if isinstance(r, S.Response):
         return [r.status, r.code]
     return [r[0] if isinstance(r, tuple) else repr(r), None]
+
+
+# ---------------------------------------------------------------- check-set §3.10 terms
+
+def fresh():
+    """A fresh identity the suite generates (H, F, Z, … of the §3.10 terms); never reused across items."""
+    return model.Identity(secrets.token_bytes(32))
+
+
+def ptr(signer_peer_id, h):
+    """ptr(Y, X): the invariant pointer /{peer-id of Y}/system/signature/{hex(X)} (§3.5), lowercase hex with the
+    format code."""
+    return "/%s/system/signature/%s" % (signer_peer_id, h.hex())
+
+
+def sig(target_hash, signer, sig_bytes=None, signer_hash=None, **extra_data):
+    """σ(X, Y) as a system/signature entity (§7.3): Y's signature over X's content hash; the `signer` member, the
+    bytes and further data members may be overridden for mutations (the entity is re-keyed: its hash is computed)."""
+    d = {"target": target_hash, "signer": signer_hash if signer_hash is not None else signer.hash,
+         "signature": sig_bytes if sig_bytes is not None else signer.sign_hash(target_hash)}
+    d.update(extra_data)
+    return model.entity("system/signature", d)
+
+
+def s_plus_l(sig_bytes):
+    """The same signature with its scalar s replaced by s + L (§7.3's first refusal)."""
+    from . import ed25519
+    s_ = int.from_bytes(sig_bytes[32:], "little") + ed25519.L
+    return sig_bytes[:32] + s_.to_bytes(32, "little")
+
+
+def test_entity(tag):
+    """A fresh entity of a type p admits at put, carrying 16 random bytes in its data (K, E, J of the terms)."""
+    return model.entity("test/py-entity-core-protocol", {"tag": tag, "nonce": secrets.token_bytes(16)})
+
+
+def read_state(r):
+    """What a tree:get answered, as the items compare it: ('entity', content_hash) when it returned an entity;
+    ('none', [status, code]) when it answered, signed and named, with no entity (404, or 200 with no entity);
+    ('other', summary) otherwise (a refusal of the read, or no answer)."""
+    if isinstance(r, S.Response) and r.signed and r.names_sent:
+        res = r.result
+        if r.status == 200 and isinstance(res, dict) and isinstance(res.get("content_hash"), bytes) \
+                and isinstance(res.get("type"), str) and res.get("type") != "system/tree/listing":
+            return ("entity", res["content_hash"])
+        if r.status == 404 or (r.status == 200 and not res):
+            return ("none", [r.status, r.code])
+    return ("other", S.ev_summary(r))
+
+
+def entry_path(ident_hash):
+    return "system/capability/policy/" + ident_hash.hex()
+
+
+def configure_entry(st, ident_hash, grants, ttl_ms=None, cap=None, inc=None):
+    """E(H; g; ttl) of the §3.10 terms: S's system/capability:configure under G (or `cap`) of an exact-match policy
+    entry for H (peer_pattern = hex(H)). Returns (ok, response, the entry read back under G or None)."""
+    hx = ident_hash.hex()
+    d = {"peer_pattern": hx, "grants": grants}
+    if ttl_ms is not None:
+        d["ttl_ms"] = ttl_ms
+    entry = model.entity("system/capability/policy-entry", d)
+    r = st.call(st.authored(cap or st.G, inc if inc is not None else st.G_inc, uri="system/capability",
+                            operation="configure", targets=[entry_path(ident_hash)], params=entry))
+    rb = st.tree_get(entry_path(ident_hash))
+    rd = rb.result.get("data") if isinstance(rb, S.Response) and S.answered_ok(rb) else None
+    found = isinstance(rd, dict) and rd.get("peer_pattern") == hx and rd.get("grants") == grants
+    return (S.answered_ok(r) and found), r, (rd if found else None)
+
+
+def keep_params(signature, identity, drop=()):
+    """system/signature/keep-request: `signature` and `identity` written as the bare records their type_refs name."""
+    d = {"signature": signature["data"] if isinstance(signature, dict) and "data" in signature else signature,
+         "identity": identity}
+    for k in drop:
+        d.pop(k, None)
+    return model.entity("system/signature/keep-request", d)

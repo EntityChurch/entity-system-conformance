@@ -24,6 +24,10 @@ class Skip(Exception):
     """A declared precondition did not hold (§3.6a rule 3)."""
 
 
+class Inconclusive(Exception):
+    """The item says its outcome is `inconclusive` here (a finding it names holds the arm), before any arm ran."""
+
+
 class Result:
     def __init__(self, outcome, message, observed=None, control=None):
         self.outcome = outcome

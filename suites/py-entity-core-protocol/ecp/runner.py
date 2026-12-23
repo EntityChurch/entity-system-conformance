@@ -8,25 +8,47 @@ import traceback
 from . import cbor, diag, paths
 from .context import Ctx
 from . import items as I
-from .items import s31, s32, s33, s34, s35, s35b, s36, s37, s38, s39  # noqa: F401  (registration)
+from .items import s31, s32, s33, s34, s35, s35b, s36, s37, s38, s39, s310, s311, s312, s313, s314  # noqa: F401  (registration)
 
 
 def _document_order():
-    """Run and list items in the check-set document's order (its `#### `CORE-…`` headings)."""
+    """Run and list items in the check-set document's order (its `#### `CORE-…`` headings), and copy each item's
+    `oracle_check` field from the document: the `<category>/<name>` names it lists, in its order, comma-joined, or
+    `none` (docs/DESIGN-THE-SUITE-CONTRACT.md §2: copied from the item, never computed). The string an item module
+    carries is used only for an item the document does not list."""
     import re
     with open(paths.CHECK_SET, encoding="utf-8") as f:
-        order = []
-        for m in re.finditer(r"^#### `(CORE-[A-Z0-9-]+)`", f.read(), re.M):
-            if m.group(1) not in order:
-                order.append(m.group(1))
+        text = f.read()
+    order = []
+    for m in re.finditer(r"^#### `(CORE-[A-Z0-9-]+)`", text, re.M):
+        if m.group(1) not in order:
+            order.append(m.group(1))
     pos = {k: i for i, k in enumerate(order)}
     I.REGISTRY.sort(key=lambda r: pos.get(r["id"], len(pos)))
+    items_text = text.split("\n## 4. ")[0]
+    oracle = {}
+    for block in re.split(r"\n(?=#### `CORE-)", items_text)[1:]:
+        iid = re.match(r"#### `(CORE-[A-Z0-9-]+)`", block).group(1)
+        m = re.search(r"^\| oracle_check \| (.*) \|$", block, re.M)
+        field = m.group(1).strip() if m else ""
+        names = []
+        if re.match(r"`?none\b", field):
+            field = ""          # `none`, then commentary that may name a check that is NOT the item's
+        for x in re.findall(r"`([a-z_]+/[A-Za-z0-9_]+)`", field):
+            if x not in names:
+                names.append(x)
+        # an id with two entries (an arm written as an entry of its own) carries the union of their names
+        have = oracle.setdefault(iid, [])
+        have += [x for x in names if x not in have]
+    for r in I.REGISTRY:
+        if r["id"] in oracle:
+            r["oracle_check"] = ", ".join(oracle[r["id"]]) or "none"
 
 
 _document_order()
 
 SUITE_NAME = "py-entity-core-protocol"
-SUITE_VERSION = "0.3.0"
+SUITE_VERSION = "0.4.0"
 FLAGS_WITH_VALUE = {"addr", "channel", "profile", "posture", "out", "items", "section", "peer"}
 FLAGS_BOOL = {"list-items", "h", "help"}
 
@@ -84,6 +106,8 @@ def run_item(ctx, reg):
         res = reg["fn"](ctx)
     except I.Skip as e:
         res = I.Result("SKIP", str(e), {}, {"ran": False, "outcome": "not-run", "observed": {}})
+    except I.Inconclusive as e:
+        res = I.Result("inconclusive", str(e), {}, {"ran": False, "outcome": "not-run", "observed": {}})
     except Exception as e:  # a suite defect: never a PASS
         res = I.Result("inconclusive", "suite error: %s: %s" % (type(e).__name__, e),
                        {"traceback": traceback.format_exc()[-1500:]},
@@ -117,7 +141,7 @@ def _ms(v):
     if isinstance(v, dict):
         out = {}
         for k, x in v.items():
-            if isinstance(k, str) and k.endswith("_s") and isinstance(x, (int, float, dict)) and not isinstance(x, bool):
+            if isinstance(k, str) and k.endswith("_s") and _seconds(x):
                 out[k[:-2] + "_ms"] = _ms_value(x)
             else:
                 out[k] = _ms(x)
@@ -127,6 +151,15 @@ def _ms(v):
     if isinstance(v, float):
         return int(round(v * 1000))   # an unnamed float is a duration in seconds in this suite; there is no other kind
     return v
+
+
+def _seconds(x):
+    """A value held in seconds: a number, or a map whose values are all such values."""
+    if isinstance(x, bool):
+        return False
+    if isinstance(x, (int, float)):
+        return True
+    return isinstance(x, dict) and bool(x) and all(_seconds(y) for y in x.values())
 
 
 def _ms_value(x):

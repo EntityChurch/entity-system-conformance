@@ -9,7 +9,7 @@ their own are scored by CORE-RESPONSE-REQUEST-ID-1, CORE-CARRY-REPLAY-1 (a) and 
 import secrets
 
 from .. import model, session as S
-from ..chain import Seat, respell
+from ..chain import Seat, covers, respell
 from . import Result, Skip, arms_result, ctl, established, item, observe_close, ready
 from .s34 import clock_ok, known_target
 from .s35 import Delegated, boundary_frame, call_raw, response_frame, rid_obs, summ, unnamed_hash_mismatch
@@ -247,10 +247,13 @@ def dispatch_masking_scope(ctx):
 def chain_signature_from_store(ctx):
     B = ctx.ident2
     st = Seat(ctx, need=[("system/tree", "get", "system/type/primitive/string"),
-                         ("system/tree", "put", "local/py-entity-core-protocol/x"),
-                         ("system/signature", "keep", "local/py-entity-core-protocol/x")])
+                         ("system/tree", "put", "local/py-entity-core-protocol/x")])
     sb = None
     try:
+        if not covers(st.G["data"], st.p, st.p, "system/signature", "keep", "local/py-entity-core-protocol/x"):
+            return Result("not-applicable", "the posture does not grant system/signature:keep (G does not cover it); "
+                          "the item: not applicable where the posture does not grant keep",
+                          {"G_grants": st.G["data"].get("grants")})
         st.antecedent()
         # A (= S here) delegates C to B under its session capability, binds C at P and keeps its signature over C
         C, ic = st.child(st.G, [st.C0()], grantee=B.hash)
@@ -260,6 +263,10 @@ def chain_signature_from_store(ctx):
         keep = model.entity("system/signature/keep-request", {"signature": sig["data"], "identity": ctx.ident.peer["data"]})
         rkeep = st.call(st.authored(st.G, st.G_inc, uri="system/signature", operation="keep", targets=[P], params=keep))
         setup = {"bind_C_at_P": S.ev_summary(rput), "keep": S.ev_summary(rkeep)}
+        if isinstance(rkeep, S.Response) and rkeep.status == 404 and rkeep.code == "handler_not_found":
+            return Result("inconclusive", "keep answered 404 handler_not_found: the peer does not host system/signature, "
+                          "and whether a core peer may omit it is not settled (the item: inconclusive, naming CSF-87)",
+                          setup, {"ran": False, "outcome": "not-run", "observed": {}})
         if not (S.answered_ok(rput) and S.answered_ok(rkeep)):
             raise Skip("setup: binding C at P and keeping A's signature over C did not both answer success (the item's "
                        "setup needs the posture to grant system/signature:keep): %r" % (setup,))
@@ -283,9 +290,9 @@ def chain_signature_from_store(ctx):
         if S.answered_ok(ra):
             o["note"] = "200 is FAIL: the store read in place of the request (§5.1, §5.8)"
     arms = [("a_chain_signature_omitted", out, o),
-            ("b_multi_signature_kept_cosignature_omitted", "inconclusive",
-             {"why": "a 2-of-3 multi-granter root the responder has signed and recorded is not constructible over "
-                     "the wire by this suite (no operation makes the responder co-sign a root); the item: arm (b) is "
-                     "inconclusive and says why, never not-applicable"})]
+            ("b_multi_signature_kept_cosignature_omitted", "SKIP",
+             {"precondition": "co-signing seam not declared: arm (b) needs a multi-granter root the responder has "
+                              "signed and recorded, and the posture declares no seam by which p co-signs one (§3.14 "
+                              "terms, CSF-109); the item: SKIP naming that precondition, never not-applicable"})]
     return arms_result(arms, ctl(True, st.probe_ok(rc), {"signature_carried": S.ev_summary(rc), "setup": setup}),
                        "a chain signature the request does not carry is not presented, whatever the store holds")

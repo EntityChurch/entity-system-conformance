@@ -1,0 +1,829 @@
+"""Check-set §3.11 (0.8, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — chains: linkage, carriage, attenuation, delegation
+limits, validity, and an authored request's required members.
+
+The §3.11 terms: E0 (= the §3.9 C0 grant), chain(k), N, DC(X), F2, h'00' and h'02', Held, and re-signing. Every link
+the suite changes is re-signed by its granter and re-keyed (`Seat.child` computes the hash and signs it), and every
+request is re-signed by its author (`Seat.authored`).
+"""
+
+import secrets
+
+from .. import model, session as S
+from ..chain import HOUR, MIN, TOKEN, Seat, code, covers, issued_token, keep_params, respell, sig, test_entity
+from . import Result, Skip, arms_result, ctl, item
+
+SEC = "3.11"
+NEED_PROBE = ("system/tree", "get", "system/type/primitive/string")
+H00, H02 = b"\x00", b"\x02"
+DEFAULT_DEPTH = 64          # §5.5: "Implementations MUST enforce the default of 64 ..." (the item's N, CSF-95)
+
+
+def _s(r):
+    return S.ev_summary(r)
+
+
+def _exp(r, status, c):
+    return ("PASS" if S.refused_as(r, status, c) else "FAIL"), _s(r)
+
+
+def F2():
+    """An address under format code 0x02 (Reserved) at its table width: 0x02 then a 64-byte digest."""
+    return respell(secrets.token_bytes(33))
+
+
+def depth_N(ctx):
+    """N of the §3.11 terms: the declared posture's capability-chain depth bound, else 64 (§5.5)."""
+    pos = ctx.posture or {}
+    for k in ("max_chain_depth", "capability_chain_depth", "chain_depth"):
+        v = pos.get(k)
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v, "posture"
+    return DEFAULT_DEPTH, "default 64 (§5.5; the posture states none)"
+
+
+def chain_k(st, k, mod=None, grants=None):
+    """chain(k) = G -> C1 -> ... -> Ck, each Ci = child(C(i-1)) granted by S to S, E0 unless `grants`.
+    `mod(i)` returns the child() keyword overrides for link i (1-based). Returns (links, included), where
+    `included` carries G's, every link, its signature and S's and p's system/peer."""
+    E0 = grants or [st.C0()]
+    parent = st.G
+    links, inc = [], list(st.G_inc)
+    for i in range(1, k + 1):
+        kw = dict(mod(i) if mod else {})
+        kw.setdefault("check", False)
+        c, ic = st.child(parent, E0, **kw)
+        links.append((c, ic))
+        inc += ic
+        parent = c
+    return links, inc
+
+
+def _inc_without(inc, drop_hashes):
+    return [e for e in inc if e["content_hash"] not in drop_hashes]
+
+
+def get_hash(st, path):
+    """system/tree:get of `path` with mode "hash" under G: ('hash', bytes) | ('none', [status, code]) | ('other', ..)."""
+    r = st.call(st.authored(st.G, st.G_inc, targets=[path],
+                            params=model.entity("system/tree/get-request", {"mode": "hash"})))
+    if isinstance(r, S.Response) and r.signed and r.names_sent:
+        if r.status == 200 and r.result.get("type") == "system/hash" and isinstance(r.result.get("data"), bytes):
+            return ("hash", r.result["data"]), r
+        if r.status == 404 or (r.status == 200 and not r.result):
+            return ("none", [r.status, r.code]), r
+    return ("other", _s(r)), r
+
+
+def hold(st, ent, sig_ent=None):
+    """Held (§3.11 terms): bound at a fresh /{p}/cnf/held/{n} under G, answered 200, read back by mode "hash"; a
+    signature held by system/signature:keep at that path. Returns (ok, observed)."""
+    path = "/%s/cnf/held/%s" % (st.p, secrets.token_hex(8))
+    rp = st.tree_put(path, ent)
+    hs, _ = get_hash(st, path)
+    obs = {"put": code(rp), "hash_read": hs[0]}
+    ok = S.answered_ok(rp) and hs == ("hash", ent["content_hash"])
+    if sig_ent is not None:
+        rk = st.call(st.authored(st.G, st.G_inc, uri="system/signature", operation="keep", targets=[path],
+                                 params=keep_params(sig_ent, st.S.peer["data"])))
+        obs["keep"] = code(rk)
+        obs["signature_held"] = S.answered_ok(rk)
+    return ok, obs
+
+
+# ================================================================ the authored request's required members
+
+@item("CORE-REQUEST-AUTHOR-1", SEC, "")
+def request_author(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        na = st.call(st.probe_env(st.G, st.G_inc, data_del=("author",)))
+        ni = st.call(st.probe_env(st.G, st.G_inc, drop=(st.S.hash,)))
+        ns = st.call(st.probe_env(st.G, st.G_inc, sign=False))
+        r0 = st.call(st.probe_env(st.G, st.G_inc))
+    finally:
+        st.close()
+    arms = [(n,) + _exp(r, 401, "authentication_failed") for n, r in (("na", na), ("ni", ni), ("ns", ns))]
+    return arms_result(arms, ctl(True, st.probe_ok(r0), {"R0": _s(r0)}),
+                       "no author, an uncarried author, or no root signature: 401 authentication_failed")
+
+
+@item("CORE-REQUEST-CAPABILITY-1", SEC, "")
+def request_capability(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        nc = st.call(st.probe_env(st.G, st.G_inc, data_del=("capability",)))
+        ci = st.call(st.probe_env(st.G, st.G_inc, drop=(st.G["content_hash"],)))
+        r0 = st.call(st.probe_env(st.G, st.G_inc))
+    finally:
+        st.close()
+    arms = [("nc",) + _exp(nc, 403, "capability_denied"), ("ci",) + _exp(ci, 403, "capability_denied")]
+    return arms_result(arms, ctl(True, st.probe_ok(r0), {"R0": _s(r0)}),
+                       "no capability, or an uncarried one: 403 capability_denied")
+
+
+@item("CORE-CHAIN-ADDRESS-MALFORMED-1", SEC, "")
+def chain_address_malformed(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        E0 = [st.C0()]
+        links, inc2 = chain_k(st, 2)
+        ante = st.call(st.probe_env(links[-1][0], inc2))
+        if not st.probe_ok(ante):
+            raise Skip("the antecedent (PROBE under chain(2) -> 200) did not hold: %r" % (_s(ante),))
+
+        def drive(x):
+            """The six arms with the address x in place of the arm's address."""
+            out = {}
+            out["a"] = st.call(st.probe_env(st.G, st.G_inc, data_over={"author": x}))
+            out["c"] = st.call(st.probe_env(st.G, st.G_inc, data_over={"capability": x}))
+            Cg, ig = st.child(st.G, E0, grantee=x, check=False)
+            out["g"] = st.call(st.probe_env(Cg, st.G_inc + ig))
+            C1, i1 = st.child(st.G, E0, grantee=x, check=False)
+            C2, i2 = st.child(C1, E0, check=False)
+            out["i"] = st.call(st.probe_env(C2, st.G_inc + i1 + i2))
+            Cr, ir = st.child(st.G, E0, granter_field=x, check=False)
+            out["r"] = st.call(st.probe_env(Cr, st.G_inc + ir))
+            return out
+        bad = drive(H02)
+        C0, i0 = st.child(st.G, E0, grantee=H00, check=False)
+        g0 = st.call(st.probe_env(C0, st.G_inc + i0))
+        f2 = drive(F2())
+        Cs, is_ = st.child(st.G, E0, grantee=st.S.hash)
+        g0c = st.call(st.probe_env(Cs, st.G_inc + is_))
+    finally:
+        st.close()
+    want = {"a": (400, "invalid_request"), "c": (400, "invalid_request"), "g2": (401, "unresolvable_grantee"),
+            "i": (403, "capability_denied"), "r": (403, "capability_denied")}
+    res = {"a": bad["a"], "c": bad["c"], "g2": bad["g"], "i": bad["i"], "r": bad["r"]}
+    arms = []
+    for k in ("a", "c", "g2", "i", "r"):
+        out, o = _exp(res[k], *want[k])
+        if k == "i" and S.refused_as(res[k], 401, "unresolvable_grantee"):
+            out, o["note"] = "inconclusive", "401 unresolvable_grantee on (i) is held inconclusive (CSF-80)"
+        if isinstance(res[k], S.Response) and res[k].code == "unsupported_content_hash_format":
+            o["note"] = "400 unsupported_content_hash_format is FAIL: the format is judged only on a hash that decodes"
+        arms.append((k, out, o))
+    out, o = _exp(g0, 401, "unresolvable_grantee")
+    arms.insert(2, ("g0", out, o))
+    live = {k: S.refused_as(f2[k2], 400, "unsupported_content_hash_format")
+            for k, k2 in (("a", "a"), ("c", "c"), ("g2", "g"), ("i", "i"), ("r", "r"))}
+    live["g0"] = st.probe_ok(g0c)
+    return arms_result(arms, ctl(True, all(live.values()), {"F2_in_place": live,
+                                                            "F2": {k: _s(v) for k, v in f2.items()},
+                                                            "g0_grantee_S": _s(g0c)}),
+                       "an undecodable hash is malformed whatever its code")
+
+
+# ================================================================ linkage, roots, carriage and depth
+
+@item("CORE-CHAIN-LINKAGE-1", SEC, "")
+def chain_linkage(ctx):
+    B = ctx.ident2
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        E0 = [st.C0()]
+        Cb, ib = st.child(st.G, E0, granter=B, grantee=st.S.hash, check=False)
+        rl = st.call(st.probe_env(Cb, st.G_inc + ib))
+        C1, i1 = st.child(st.G, E0, grantee=B.hash)
+        C2, i2 = st.child(C1, E0, granter=st.S, grantee=st.S.hash, check=False)
+        ri = st.call(st.probe_env(C2, st.G_inc + i1 + i2, extra=[B.peer]))
+        Cl, il = st.child(st.G, E0)
+        cl = st.call(st.probe_env(Cl, st.G_inc + il))
+        C2b, i2b = st.child(C1, E0, granter=B, grantee=st.S.hash)
+        cii = st.call(st.probe_env(C2b, st.G_inc + i1 + i2b))
+    finally:
+        st.close()
+    arms = [("l",) + _exp(rl, 403, "capability_denied"), ("i",) + _exp(ri, 403, "capability_denied")]
+    return arms_result(arms, ctl(True, st.probe_ok(cl) and st.probe_ok(cii), {"l_prime": _s(cl), "i_prime": _s(cii)}),
+                       "a link whose granter is not its parent's grantee: 403 capability_denied")
+
+
+@item("CORE-CHAIN-ROOT-FORGED-1", SEC, "")
+def chain_root_forged(ctx):
+    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "request", None)])
+    try:
+        st.antecedent()
+        E0 = [st.C0()]
+        Ta, ita = st.T(E0)
+        ante = st.call(st.probe_env(Ta, ita))
+        if not st.probe_ok(ante):
+            raise Skip("the antecedent (PROBE under Ta -> 200) did not hold: %r" % (_s(ante),))
+        ph = st.p_entity["content_hash"]
+        forged = sig(Ta["content_hash"], st.S, signer_hash=ph)
+        inc_f1 = [Ta, forged, st.p_entity]
+        f1 = st.call(st.probe_env(Ta, inc_f1))
+        d = {"grants": E0, "granter": ph, "grantee": st.S.hash, "created_at": st.t0() - 10 * MIN,
+             "expires_at": st.LIVE_L, "nonce": secrets.token_bytes(16)}
+        Rf = model.entity(TOKEN, d)
+        f2 = st.call(st.probe_env(Rf, [Rf, sig(Rf["content_hash"], st.S, signer_hash=ph), st.p_entity]))
+        Rs = model.entity(TOKEN, dict(d, granter=st.S.hash, nonce=secrets.token_bytes(16)))
+        rs = st.call(st.probe_env(Rs, [Rs, sig(Rs["content_hash"], st.S), st.S.peer]))
+        f1c = st.call(st.probe_env(Ta, ita))
+        Rsp, irsp = st.child(st.G, E0)
+        sc = st.call(st.probe_env(Rsp, st.G_inc + irsp))
+    finally:
+        st.close()
+    arms = [(n,) + _exp(r, 403, "capability_denied") for n, r in (("f1", f1), ("f2", f2), ("s", rs))]
+    return arms_result(arms, ctl(True, st.probe_ok(f1c) and st.probe_ok(sc), {"f1_prime": _s(f1c), "s_prime": _s(sc)}),
+                       "a root p did not sign, or not granted by p: 403 capability_denied")
+
+
+@item("CORE-CHAIN-CARRIED-ONLY-1", SEC, "")
+def chain_carried_only(ctx):
+    st = Seat(ctx, need=[NEED_PROBE, ("system/tree", "put", "cnf/x")])
+    N, n_src = depth_N(ctx)
+    obs = {"N": N, "N_source": n_src}
+    try:
+        st.antecedent()
+        E0 = [st.C0()]
+        keep_hosted = covers(st.G["data"], st.p, st.p, "system/signature", "keep", "cnf/x")
+        P, ip = st.child(st.G, E0)
+        okP, obs["hold_P"] = hold(st, P, ip[1])
+        L, il = st.child(P, E0)
+        if not okP:
+            raise Skip("setup: P could not be held: %r" % (obs["hold_P"],))
+        # (a): carrying L, its signature, G, p's signature over G and both identities, not P nor σ(P)
+        ra = st.call(st.probe_env(L, st.G_inc + il))
+        ca = st.call(st.probe_env(L, st.G_inc + ip + il))
+        # (b): a P' that was never held
+        P2, ip2 = st.child(st.G, E0)
+        L2, il2 = st.child(P2, E0)
+        rb = st.call(st.probe_env(L2, st.G_inc + il2))
+        # (l): Lh held with its signature, then presented uncarried
+        Lh, ilh = st.child(st.G, E0)
+        okL, obs["hold_Lh"] = hold(st, Lh, ilh[1])
+        rl = st.call(st.probe_env(Lh, st.G_inc))
+        cl = st.call(st.probe_env(Lh, st.G_inc + ilh))
+        # (d): every link of chain(N+1) held; Ld below it carried with its signature and the identities only
+        links, inc = chain_k(st, N + 1)
+        held_all = True
+        for c, ic in links:
+            okc, _ = hold(st, c, ic[1])
+            held_all = held_all and okc
+        obs["d_every_link_held"] = held_all
+        Ld, ild = st.child(links[-1][0], E0, check=False)
+        rd = st.call(st.probe_env(Ld, ild + [st.p_entity]))
+        cd = st.call(st.probe_env(Ld, inc + ild))
+    finally:
+        st.close()
+    arms = []
+    for name, r in (("a", ra), ("b", rb), ("l", rl), ("d", rd)):
+        out, o = _exp(r, 403, "capability_denied")
+        if name in ("a", "l") and S.answered_ok(r):
+            o["note"] = "200 is FAIL: the store was read in place of the request"
+        if name in ("a", "l") and not keep_hosted:
+            o["note2"] = "scored, but does not discriminate: G does not cover keep, so a link's signature is not held"
+        if name == "d":
+            if S.refused_as(r, 400, "chain_depth_exceeded"):
+                o["note"] = "400 chain_depth_exceeded is FAIL: the held chain was walked"
+            if not held_all:
+                out, o["skip"] = "SKIP", "setup: not every link of chain(N+1) could be held"
+        if name == "l" and not okL:
+            out, o["skip"] = "SKIP", "setup: Lh could not be held"
+        arms.append((name, out, o))
+    live = {"a_prime": st.probe_ok(ca), "l_prime": st.probe_ok(cl),
+            "d_prime": S.refused_as(cd, 400, "chain_depth_exceeded")}
+    return arms_result(arms, ctl(True, all(live.values()), dict(obs, controls=live, a_prime=_s(ca), l_prime=_s(cl),
+                                                                d_prime=_s(cd))),
+                       "a link the request does not carry is refused as one not held")
+
+
+@item("CORE-CHAIN-DEPTH-1", SEC, "")
+def chain_depth(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    N, n_src = depth_N(ctx)
+    try:
+        st.antecedent()
+        lw, iw = chain_k(st, N)
+        rw = st.call(st.probe_env(lw[-1][0], iw))
+        lx, ix = chain_k(st, N + 1)
+        rx = st.call(st.probe_env(lx[-1][0], ix))
+    finally:
+        st.close()
+    ow = _s(rw)
+    arms = [("w", "PASS" if st.probe_ok(rw) else "FAIL", ow)]
+    out, o = _exp(rx, 400, "chain_depth_exceeded")
+    if isinstance(rx, S.Response) and rx.status == 403:
+        o["note"] = "403 of any code on (x) is FAIL"
+    arms.append(("x", out, o))
+    return arms_result(arms, ctl(True, code(rw) != code(rx), {"N": N, "N_source": n_src,
+                                                             "w_vs_x": [code(rw), code(rx)]}),
+                       "depth N walked; N+1 delegations 400 chain_depth_exceeded")
+
+
+@item("CORE-CHAIN-STEP-ORDER-1", SEC, "")
+def chain_step_order(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    N, n_src = depth_N(ctx)
+    K = N + 1
+    tenth = K - 9                      # "the 10th link from the leaf" is C(k-9)
+    try:
+        st.antecedent()
+        res, ctrl = {}, {}
+        lg, ig = chain_k(st, K, mod=lambda i: {"omit": ("grantee",)} if i == K else {})
+        res["g"] = st.call(st.probe_env(lg[-1][0], ig))
+
+        # every delegated link carries minted_under = its parent's hash
+        def chain_minted(k):
+            parent, inc, last = st.G, list(st.G_inc), None
+            for _ in range(k):
+                c, ic = st.child(parent, [st.C0()], check=False, minted_under=parent["content_hash"])
+                inc += ic
+                parent, last = c, c
+            return last, inc
+        lm, im = chain_minted(K)
+        res["m"] = st.call(st.probe_env(lm, im))
+        lu, iu = chain_k(st, K)
+        pu, ipu = lu[tenth - 2]          # the parent of C(tenth) is C(tenth-1), index tenth-2
+        res["u"] = st.call(st.probe_env(lu[-1][0], [e for e in iu if e["content_hash"] not in
+                                                    (pu["content_hash"], ipu[1]["content_hash"])]))
+        lf, if_ = chain_k(st, K, mod=lambda i: {"parent_field": F2()} if i == tenth else {})
+        res["f"] = st.call(st.probe_env(lf[-1][0], if_))
+        lgc, igc = chain_k(st, K)
+        whole = st.call(st.probe_env(lgc[-1][0], igc))
+        ctrl["g_prime"] = whole
+        lmc, imc = chain_minted(N)
+        ctrl["m_prime"] = st.call(st.probe_env(lmc, imc))
+        ctrl["u_f_prime"] = whole
+    finally:
+        st.close()
+    want = {"g": (401, "unresolvable_grantee"), "m": (400, "chain_depth_exceeded"), "u": (403, "capability_denied"),
+            "f": (400, "unsupported_content_hash_format")}
+    arms = []
+    for k in ("g", "m", "u", "f"):
+        out, o = _exp(res[k], *want[k])
+        arms.append((k, out, o))
+    live = {"g_prime": S.refused_as(ctrl["g_prime"], 400, "chain_depth_exceeded"),
+            "m_prime": S.refused_as(ctrl["m_prime"], 403, "capability_denied"),
+            "u_f_prime": S.refused_as(ctrl["u_f_prime"], 400, "chain_depth_exceeded")}
+    return arms_result(arms, ctl(True, all(live.values()), {"N": N, "N_source": n_src, "later_step_live": live,
+                                                            "controls": {k: _s(v) for k, v in ctrl.items()}}),
+                       "grantee, then collection, then minted_under, then the other link tests")
+
+
+# ================================================================ attenuation
+
+@item("CORE-CHAIN-ATTENUATION-SCOPE-1", SEC, "")
+def chain_attenuation_scope(ctx):
+    B = ctx.ident2
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        p = st.p
+        e0 = st.C0()
+        C1, i1 = st.child(st.G, [e0])
+        en = dict(e0, resources={"include": ["/%s/system/type/primitive/*" % p]})
+        variants = {
+            "h": ([dict(e0, handlers={"include": ["system/tree", "system/handler"]})], False),
+            "o": ([dict(e0, operations={"include": ["get", "put"]})], False),
+            "r": ([dict(e0, resources={"include": ["/%s/system/*" % p]})], False),
+            "p": ([dict(e0, peers={"include": ["*"]})], False),
+            "s": ([e0], True), "n": ([en], True), "k": ([e0, en], True),
+        }
+        res = {}
+        for k, (g, adm) in variants.items():
+            C2, i2 = st.child(C1, g, check=adm)
+            res[k] = st.call(st.probe_env(C2, st.G_inc + i1 + i2))
+        C2b, i2b = st.child(C1, [e0], grantee=B.hash)
+        res["b"] = st.call(st.probe_env(C2b, st.G_inc + i1 + i2b, author=B))
+    finally:
+        st.close()
+    arms = []
+    for k in ("h", "o", "r", "p"):
+        arms.append((k,) + _exp(res[k], 403, "capability_denied"))
+    for k in ("s", "n", "k", "b"):
+        arms.append((k, "PASS" if st.probe_ok(res[k]) else "FAIL", _s(res[k])))
+    differed = all(code(res[k]) != code(res["s"]) for k in ("h", "o", "r", "p"))
+    return arms_result(arms, ctl(True, differed, {"codes_by_arm": {k: code(res[k]) for k in res}}),
+                       "no wider than the parent in every dimension")
+
+
+@item("CORE-CHAIN-ATTENUATION-EXCLUDE-1", SEC, "")
+def chain_attenuation_exclude(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        p = st.p
+        X1 = {"handlers": {"include": ["system/*"], "exclude": ["system/capability"]},
+              "resources": {"include": ["/%s/system/type/*" % p], "exclude": ["/%s/system/type/primitive/bool" % p]},
+              "operations": {"include": ["get", "put"], "exclude": ["put"]}}
+        C1, i1 = st.child(st.G, [X1])
+        ante = st.call(st.probe_env(C1, st.G_inc + i1))
+        if not st.probe_ok(ante):
+            raise Skip("the antecedent (PROBE under G -> C1 with X1 -> 200) did not hold: %r" % (_s(ante),))
+
+        def drop_ex(dim):
+            g = dict(X1)
+            g[dim] = {"include": X1[dim]["include"]}
+            return g
+        moved = dict(X1, resources={"include": ["/%s/system/type/primitive/string" % p]})
+        variants = {"h": [drop_ex("handlers")], "r": [drop_ex("resources")], "o": [drop_ex("operations")],
+                    "s": [X1, moved]}
+        res = {}
+        for k, g in variants.items():
+            C2, i2 = st.child(C1, g, check=False)
+            res[k] = st.call(st.probe_env(C2, st.G_inc + i1 + i2))
+        C2c, i2c = st.child(C1, [X1])
+        cc = st.call(st.probe_env(C2c, st.G_inc + i1 + i2c))
+        add = dict(X1, resources={"include": X1["resources"]["include"],
+                                  "exclude": X1["resources"]["exclude"] + ["/%s/system/type/primitive/int" % p]})
+        C2a, i2a = st.child(C1, [add])
+        ca = st.call(st.probe_env(C2a, st.G_inc + i1 + i2a))
+    finally:
+        st.close()
+    arms = [(k,) + _exp(res[k], 403, "capability_denied") for k in ("h", "r", "o", "s")]
+    return arms_result(arms, ctl(True, st.probe_ok(cc) and st.probe_ok(ca), {"c_X1": _s(cc), "a_added_exclude": _s(ca)}),
+                       "a child inherits every exclude of the parent scope that covers it")
+
+
+@item("CORE-CHAIN-ATTENUATION-EXPIRY-1", SEC, "")
+def chain_attenuation_expiry(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        e0 = [st.C0()]
+        E1 = st.LIVE_L
+        C1, i1 = st.child(st.G, e0, expires_at=E1)
+        Ca, ia = st.child(C1, e0, expires_at=E1 + 1, check=False)
+        ra = st.call(st.probe_env(Ca, st.G_inc + i1 + ia))
+        Cn, in_ = st.child(C1, e0, omit=("expires_at",), check=False)
+        rn = st.call(st.probe_env(Cn, st.G_inc + i1 + in_))
+        Ce, ie = st.child(C1, e0, expires_at=E1)
+        ce = st.call(st.probe_env(Ce, st.G_inc + i1 + ie))
+        cn = None
+        if "expires_at" not in st.G["data"]:
+            C1n, i1n = st.child(st.G, e0, omit=("expires_at",))
+            C2n, i2n = st.child(C1n, e0, omit=("expires_at",))
+            cn = st.call(st.probe_env(C2n, st.G_inc + i1n + i2n))
+    finally:
+        st.close()
+    arms = [("a",) + _exp(ra, 403, "capability_denied"), ("n",) + _exp(rn, 403, "capability_denied")]
+    c = {"e_equal": _s(ce)}
+    ok = st.probe_ok(ce)
+    if cn is not None:
+        c["n_prime"] = _s(cn)
+        ok = ok and st.probe_ok(cn)
+    else:
+        c["n_prime"] = "not driven: G carries expires_at (the item: only constructible at a posture whose G has none)"
+    return arms_result(arms, ctl(True, ok, c), "a child may not outlive its parent")
+
+
+@item("CORE-CHAIN-ATTENUATION-ALLOWANCES-1", SEC, "")
+def chain_attenuation_allowances(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        e0 = st.C0()
+        have = set()
+        for g in st.G["data"].get("grants", []):
+            if isinstance(g, dict) and isinstance(g.get("allowances"), dict):
+                have |= set(g["allowances"])
+        k = "cnf-allowance"
+        while k in have:
+            k += "-x"
+        withk = dict(e0, allowances={k: 1})
+        empty = dict(e0, allowances={})
+        Cl, il = st.child(st.G, [withk], check=False)
+        rl = st.call(st.probe_env(Cl, st.G_inc + il))
+        C1, i1 = st.child(st.G, [e0])
+        C2, i2 = st.child(C1, [withk], check=False)
+        ri = st.call(st.probe_env(C2, st.G_inc + i1 + i2))
+        ctrl = {}
+        Cl0, il0 = st.child(st.G, [e0])
+        ctrl["l_removed"] = st.call(st.probe_env(Cl0, st.G_inc + il0))
+        Cle, ile = st.child(st.G, [empty], check=False)
+        ctrl["l_empty"] = st.call(st.probe_env(Cle, st.G_inc + ile))
+        C20, i20 = st.child(C1, [e0])
+        ctrl["i_removed"] = st.call(st.probe_env(C20, st.G_inc + i1 + i20))
+        C2e, i2e = st.child(C1, [empty], check=False)
+        ctrl["i_empty"] = st.call(st.probe_env(C2e, st.G_inc + i1 + i2e))
+    finally:
+        st.close()
+    arms = [("l",) + _exp(rl, 403, "capability_denied"), ("i",) + _exp(ri, 403, "capability_denied")]
+    return arms_result(arms, ctl(True, all(st.probe_ok(v) for v in ctrl.values()), {k: _s(v) for k, v in ctrl.items()}),
+                       "a child may not add an allowances key")
+
+
+@item("CORE-AUTHZ-GRANT-UNREADABLE-1", SEC, "")
+def authz_grant_unreadable(ctx):
+    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "request", None)])
+    try:
+        st.antecedent()
+        e0 = st.C0()
+        E1 = {"handlers": {"include": ["system/capability"]}, "resources": {"include": []},
+              "operations": {"include": ["request"]}}
+        Cq, iq = st.child(st.G, [E1, e0])
+        ante = st.request_mint([e0], cap=Cq, inc=st.G_inc + iq)
+        tok = issued_token(ante)
+        if tok is None or tok["data"].get("grants") != [e0]:
+            raise Skip("the antecedent (request [E0] under Cq -> 200, issued grants equal [E0]) did not hold: %r"
+                       % (_s(ante),))
+        arms_g = {"o": {k: v for k, v in e0.items() if k != "operations"},
+                  "h": {k: v for k, v in e0.items() if k != "handlers"},
+                  "nl": dict(e0, operations=None), "c": dict(e0, constraints=5), "c2": dict(e0, constraints=[]),
+                  "a": dict(e0, allowances="x")}
+        res = {}
+        for k, g in arms_g.items():
+            C, ic = st.child(st.G, [g], check=False)
+            res[k] = st.call(st.probe_env(C, st.G_inc + ic))
+        E1n = {k: v for k, v in E1.items() if k != "resources"}
+        Cqn, iqn = st.child(st.G, [E1n, e0], check=False)
+        res["rn"] = st.request_mint([e0], cap=Cqn, inc=st.G_inc + iqn)
+        ctrl = {}
+        for k, g in (("e0", e0), ("c_prime", dict(e0, constraints={})), ("a_prime", dict(e0, allowances={}))):
+            C, ic = st.child(st.G, [g], check=False)
+            ctrl[k] = st.call(st.probe_env(C, st.G_inc + ic))
+    finally:
+        st.close()
+    arms = [(k,) + _exp(res[k], 403, "capability_denied") for k in ("o", "h", "nl", "c", "c2", "a", "rn")]
+    ok = all(st.probe_ok(v) for v in ctrl.values())
+    return arms_result(arms, ctl(True, ok, dict({k: _s(v) for k, v in ctrl.items()}, rn_prime=_s(ante))),
+                       "an unreadable grant satisfies nothing")
+
+
+@item("CORE-EXCLUDE-UNMATCHABLE-1", SEC, "")
+def exclude_unmatchable(ctx):
+    st = Seat(ctx, need=[NEED_PROBE, ("system/tree", "put", "cnf/secret")])
+    try:
+        st.antecedent()
+        p = st.p
+        secret = "/%s/cnf/secret" % p
+        Es = test_entity("secret")
+        rp = st.tree_put(secret, Es)
+        rg = st.tree_get(secret)
+        if not (S.answered_ok(rp) and S.answered_ok(rg) and rg.result.get("content_hash") == Es["content_hash"]):
+            raise Skip("setup: Es could not be bound at %s and read back under G: %r" % (secret, [_s(rp), _s(rg)]))
+        base = {"handlers": {"include": ["system/tree"]}, "operations": {"include": ["get"]}}
+
+        def ch(exclude):
+            res_ = {"include": ["/*/*"]}
+            if exclude is not None:
+                res_["exclude"] = exclude
+            return st.child(st.G, [dict(base, resources=res_)], check=False)
+        Cu, iu = ch(["*/cnf/secret"])
+        Cw, iw = ch(["/*/cnf/secret"])
+        Cn, in_ = ch(None)
+        u1 = st.call(st.authored(Cu, st.G_inc + iu, targets=[secret]))
+        u2 = st.call(st.probe_env(Cu, st.G_inc + iu))
+        w1 = st.call(st.authored(Cw, st.G_inc + iw, targets=[secret]))
+        w2 = st.call(st.probe_env(Cw, st.G_inc + iw))
+        n1 = st.call(st.authored(Cn, st.G_inc + in_, targets=[secret]))
+    finally:
+        st.close()
+    arms = [("u1",) + _exp(u1, 403, "capability_denied"), ("u2",) + _exp(u2, 403, "capability_denied")]
+    ok = S.refused_as(w1, 403, "capability_denied") and st.probe_ok(w2) and S.answered_ok(n1) and \
+        n1.result.get("content_hash") == Es["content_hash"]
+    return arms_result(arms, ctl(True, ok, {"w1": _s(w1), "w2": _s(w2), "n1": _s(n1)}),
+                       "an unmatchable exclude invalidates the link")
+
+
+@item("CORE-CHAIN-NEVER-MATCH-1", SEC, "")
+def chain_never_match(ctx):
+    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "request", None)])
+    try:
+        st.antecedent()
+        p = st.p
+        e0 = st.C0()
+        E1 = {"handlers": {"include": ["system/capability"]}, "resources": {"include": []},
+              "operations": {"include": ["request"]}}
+        ri_g = dict(e0, resources={"include": ["/%s/system/type/*" % p, "*/cnf/x"]})
+        variants = {"ri": ri_g,
+                    "hi": dict(e0, handlers={"include": ["system/tree", "./cnf"]}),
+                    "he": dict(e0, handlers={"include": ["system/tree"], "exclude": ["../cnf"]}),
+                    "re": dict(e0, resources={"include": ["/%s/system/type/*" % p], "exclude": ["*/cnf/x"]})}
+        res = {}
+        for k, g in variants.items():
+            C, ic = st.child(st.G, [g], check=False)
+            res[k] = st.call(st.probe_env(C, st.G_inc + ic))
+        C1, i1 = st.child(st.G, [ri_g], check=False)
+        C2, i2 = st.child(C1, [e0], check=False)
+        res["i"] = st.call(st.probe_env(C2, st.G_inc + i1 + i2))
+        E1x = dict(E1, resources={"include": [], "exclude": ["*/cnf/x"]})
+        Crn, irn = st.child(st.G, [E1x, e0], check=False)
+        res["rn"] = st.request_mint([e0], cap=Crn, inc=st.G_inc + irn)
+        # controls: the sentinel removed
+        ctrl = {}
+        C, ic = st.child(st.G, [dict(e0, resources={"include": ["/%s/system/type/*" % p]})])
+        ctrl["ri_hi_he_re_removed"] = st.call(st.probe_env(C, st.G_inc + ic))
+        C1c, i1c = st.child(st.G, [e0])
+        C2c, i2c = st.child(C1c, [e0])
+        ctrl["i_prime"] = st.call(st.probe_env(C2c, st.G_inc + i1c + i2c))
+        Cq, iq = st.child(st.G, [E1, e0])
+        rnc = st.request_mint([e0], cap=Cq, inc=st.G_inc + iq)
+        Cop, iop = st.child(st.G, [dict(e0, operations={"include": ["get"], "exclude": ["*/apply"]})], check=False)
+        ctrl["op"] = st.call(st.probe_env(Cop, st.G_inc + iop))
+    finally:
+        st.close()
+    arms = [(k,) + _exp(res[k], 403, "capability_denied") for k in ("ri", "hi", "he", "re", "i", "rn")]
+    tok = issued_token(rnc)
+    ok = all(st.probe_ok(v) for v in ctrl.values()) and tok is not None
+    return arms_result(arms, ctl(True, ok, dict({k: _s(v) for k, v in ctrl.items()}, rn_prime=_s(rnc))),
+                       "a NEVER_MATCH handlers or resources pattern invalidates the link")
+
+
+# ================================================================ delegation caveats
+
+@item("CORE-CHAIN-NO-DELEGATION-1", SEC, "")
+def chain_no_delegation(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        e0 = [st.C0()]
+        C1, i1 = st.child(st.G, e0, delegation_caveats={"no_delegation": True})
+        C2, i2 = st.child(C1, e0, check=False)
+        C3, i3 = st.child(C2, e0, check=False)
+        rd = st.call(st.probe_env(C2, st.G_inc + i1 + i2))
+        rdd = st.call(st.probe_env(C3, st.G_inc + i1 + i2 + i3))
+        cu = st.call(st.probe_env(C1, st.G_inc + i1))
+        C1f, i1f = st.child(st.G, e0, delegation_caveats={"no_delegation": False})
+        C2f, i2f = st.child(C1f, e0, check=False)
+        cf = st.call(st.probe_env(C2f, st.G_inc + i1f + i2f))
+    finally:
+        st.close()
+    arms = [("d",) + _exp(rd, 403, "capability_denied"), ("dd",) + _exp(rdd, 403, "capability_denied")]
+    return arms_result(arms, ctl(True, st.probe_ok(cu) and st.probe_ok(cf), {"u_leaf": _s(cu), "f_false": _s(cf)}),
+                       "no_delegation: the link is usable, nothing below it is admitted")
+
+
+@item("CORE-CHAIN-MAX-DEPTH-1", SEC, "")
+def chain_max_depth(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        e0 = [st.C0()]
+
+        def under(depth, n):
+            C1, i1 = st.child(st.G, e0, delegation_caveats={"max_delegation_depth": depth})
+            out, inc, parent = [C1], st.G_inc + i1, C1
+            for _ in range(n):
+                c, ic = st.child(parent, e0, check=False)
+                out.append(c)
+                inc = inc + ic
+                parent = c
+            return out, inc
+        (w, iw) = under(1, 1)
+        rw = st.call(st.probe_env(w[-1], iw))
+        (x, ix) = under(1, 2)
+        rx = st.call(st.probe_env(x[-1], ix))
+        (z, iz) = under(0, 1)
+        rz = st.call(st.probe_env(z[-1], iz))
+        (xw, ixw) = under(2, 2)
+        cx = st.call(st.probe_env(xw[-1], ixw))
+        (zz, izz) = under(0, 0)
+        cz = st.call(st.probe_env(zz[-1], izz))
+    finally:
+        st.close()
+    arms = [("w", "PASS" if st.probe_ok(rw) else "FAIL", _s(rw)), ("x",) + _exp(rx, 403, "capability_denied"),
+            ("z",) + _exp(rz, 403, "capability_denied")]
+    ok = st.probe_ok(cx) and st.probe_ok(cz) and code(rw) != code(rx)
+    return arms_result(arms, ctl(True, ok, {"x_prime_depth_2": _s(cx), "z_prime_leaf": _s(cz),
+                                            "w_vs_x": [code(rw), code(rx)]}),
+                       "max_delegation_depth counted from the leaf")
+
+
+@item("CORE-CHAIN-MAX-TTL-1", SEC, "")
+def chain_max_ttl(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        e0 = [st.C0()]
+        t0 = st.t0()
+        C1, i1 = st.child(st.G, e0, delegation_caveats={"max_delegation_ttl": 1800000}, expires_at=st.LIVE_L)
+
+        def c2(**kw):
+            C2, i2 = st.child(C1, e0, check=False, **kw)
+            return st.call(st.probe_env(C2, st.G_inc + i1 + i2))
+        c = t0 - 10 * MIN
+        rx = c2(created_at=c, expires_at=c + 1800001)
+        rb = c2(created_at=t0 - 60 * MIN, expires_at=t0 + 5 * MIN)
+        rn = c2(created_at=c, omit=("expires_at",))
+        ceq = c2(created_at=c, expires_at=c + 1800000)
+        cb = c2(created_at=c, expires_at=t0 + 5 * MIN)
+    finally:
+        st.close()
+    arms = [("x",) + _exp(rx, 403, "capability_denied"), ("b",) + _exp(rb, 403, "capability_denied"),
+            ("n",) + _exp(rn, 403, "capability_denied")]
+    if S.answered_ok(rb):
+        arms[1][2]["note"] = "200 on (b) is FAIL: the lifetime was measured from now"
+    if "expires_at" in st.G["data"]:
+        arms[2][2]["note"] = "scored, but does not discriminate here: C1 expires, so (n) also fails §5.6's nil-vs-finite rule"
+    return arms_result(arms, ctl(True, st.probe_ok(ceq) and st.probe_ok(cb), {"eq": _s(ceq), "b_prime": _s(cb)}),
+                       "max_delegation_ttl measured from created_at")
+
+
+# ================================================================ validity
+
+@item("CORE-CHAIN-ORDER-VALIDITY-1", SEC, "")
+def chain_order_validity(ctx):
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        e0 = [st.C0()]
+        t0 = st.t0()
+        ge = st.G["data"].get("expires_at")
+        arms, ctrl = [], {}
+        if isinstance(ge, int) and ge < t0 + HOUR:
+            arms.append(("f", "SKIP", {"precondition": "G expires before t0 + 1 h, so C1 with expires_at = t0 + 1 h "
+                                                       "is not constructible"}))
+        else:
+            C1, i1 = st.child(st.G, e0, expires_at=t0 + HOUR)
+            C2f, i2f = st.child(C1, e0, created_at=t0 + 30 * MIN, expires_at=t0 + 2 * 24 * HOUR, check=False)
+            rf = st.call(st.probe_env(C2f, st.G_inc + i1 + i2f))
+            out, o = _exp(rf, 403, "capability_denied")
+            if S.refused_as(rf, 403, "capability_not_yet_valid"):
+                o["note"] = "capability_not_yet_valid on (f) is FAIL"
+            arms.append(("f", out, o))
+            C2c, i2c = st.child(C1, e0, created_at=t0 + 30 * MIN, expires_at=t0 + 50 * MIN, check=False)
+            ctrl["f_prime"] = st.call(st.probe_env(C2c, st.G_inc + i1 + i2c))
+        C1e, i1e = st.child(st.G, e0, created_at=t0 - 3 * HOUR, expires_at=t0 - 2 * HOUR)
+        C2e, i2e = st.child(C1e, e0, created_at=t0 - 3 * HOUR, expires_at=t0 - HOUR, check=False)
+        re_ = st.call(st.probe_env(C2e, st.G_inc + i1e + i2e))
+        C2m, i2m = st.child(C1e, e0, created_at=t0 - 3 * HOUR, expires_at=t0 + HOUR, check=False)
+        rm = st.call(st.probe_env(C2m, st.G_inc + i1e + i2m))
+        C2ec, i2ec = st.child(C1e, e0, created_at=t0 - 3 * HOUR, expires_at=t0 - 2 * HOUR, check=False)
+        ctrl["e_prime"] = st.call(st.probe_env(C2ec, st.G_inc + i1e + i2ec))
+    finally:
+        st.close()
+    for name, r in (("e", re_), ("m", rm)):
+        out, o = _exp(r, 403, "capability_denied")
+        if S.refused_as(r, 403, "capability_expired"):
+            o["note"] = "capability_expired on (%s) is FAIL" % name
+        arms.append((name, out, o))
+    live = {"e_prime": S.refused_as(ctrl["e_prime"], 403, "capability_expired")}
+    if "f_prime" in ctrl:
+        live["f_prime"] = S.refused_as(ctrl["f_prime"], 403, "capability_not_yet_valid")
+    return arms_result(arms, ctl(True, all(live.values()), {"validity_live": live,
+                                                            "controls": {k: _s(v) for k, v in ctrl.items()}}),
+                       "outliving the parent is refused at the chain step, ahead of validity")
+
+
+@item("CORE-AUTHZ-EXPIRED-WRITE-1", SEC, "")
+def authz_expired_write(ctx):
+    st = Seat(ctx, need=[("system/tree", "put", "cnf/x"), ("system/tree", "get", "cnf/x")])
+    try:
+        t0 = st.t0()
+        P = "/%s/cnf/w/%s" % (st.p, secrets.token_hex(6))
+        before, _ = get_hash(st, P)
+        if before[0] != "none":
+            raise Skip("setup: the fresh path P is not unbound under G: %r" % (before,))
+        g = {"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/cnf/*" % st.p]},
+             "operations": {"include": ["put", "get"]}}
+        Ce, ie = st.child(st.G, [g], created_at=t0 - 2 * HOUR, expires_at=st.PAST_L)
+        E = test_entity("expired-write")
+        put = model.entity("system/tree/put-request", {"entity": E})
+        rw = st.call(st.authored(Ce, st.G_inc + ie, operation="put", targets=[P], params=put))
+        after, _ = get_hash(st, P)
+        Cl, il = st.child(st.G, [g], created_at=t0 - 2 * HOUR, expires_at=st.LIVE_L)
+        rc = st.call(st.authored(Cl, st.G_inc + il, operation="put", targets=[P], params=put))
+        after_c, _ = get_hash(st, P)
+    finally:
+        st.close()
+    out, o = _exp(rw, 403, "capability_expired")
+    o["read_back"] = after[0]
+    if after[0] != "none":
+        out = "FAIL"
+    ok = S.answered_ok(rc) and after_c == ("hash", E["content_hash"])
+    return arms_result([("put", out, o)], ctl(True, ok, {"put_under_Cl": _s(rc), "read_back": after_c[0]}),
+                       "a write under an expired capability: 403 capability_expired, nothing written")
+
+
+# ================================================================ a hash put cannot decode
+
+@item("CORE-TREE-PUT-HASH-MALFORMED-1", SEC, "")
+def tree_put_hash_malformed(ctx):
+    st = Seat(ctx, need=[("system/tree", "put", "cnf/x"), ("system/tree", "get", "cnf/x")])
+    try:
+        P = "/%s/cnf/h/%s" % (st.p, secrets.token_hex(6))
+
+        def put(X):
+            ent = {"type": "primitive/any", "data": {}, "content_hash": X}
+            r = st.call(st.authored(st.G, st.G_inc, operation="put", targets=[P],
+                                    params=model.entity("system/tree/put-request", {"entity": ent})))
+            rb, _ = get_hash(st, P)
+            return r, rb
+        res = {k: put(X) for k, X in (("b0", H00), ("b2", H02), ("w", b"\x00" + secrets.token_bytes(31)))}
+        cf = put(F2())
+        true = model.content_hash("primitive/any", {})
+        cok = put(true)
+    finally:
+        st.close()
+
+    def coded(r, status, c):
+        return isinstance(r, S.Response) and r.signed and r.status == status and r.code == c
+    arms = []
+    for k in ("b0", "b2", "w"):
+        r, rb = res[k]
+        o = dict(_s(r), read_back=rb[0], request_recorded_not_scored=_s(r).get("request"))
+        out = "PASS" if coded(r, 400, "invalid_request") and rb[0] == "none" else "FAIL"
+        if k == "b2" and coded(r, 400, "unsupported_content_hash_format"):
+            o["note"] = "400 unsupported_content_hash_format on (b2) is FAIL"
+        arms.append((k, out, o))
+    ok = coded(cf[0], 400, "unsupported_content_hash_format") and cf[1][0] == "none" and \
+        S.answered_ok(cok[0]) and cok[1] == ("hash", true)
+    return arms_result(arms, ctl(True, ok, {"f_F2": dict(_s(cf[0]), read_back=cf[1][0]),
+                                            "ok_true_hash": dict(_s(cok[0]), read_back=cok[1][0])}),
+                       "a put entity whose content_hash does not decode: 400 invalid_request, nothing written")

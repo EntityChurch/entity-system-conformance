@@ -1,6 +1,6 @@
 # Entity Core Protocol — Normative Specification
 
-**Version**: 0.8.4.14
+**Version**: 0.8.4.15
 
 **Status**: Active
 **Supersedes**: ENTITY-CORE-PROTOCOL-V4.md
@@ -933,7 +933,7 @@ Status codes:
 | 500 | Internal error. Default `code` = **`internal_error`** — an internal step failed and no more-specific defined code applies. More-specific 500 codes where one applies: `io_error` — an operating-system I/O operation failed (`stat`, `read`, `write`, `mkdir`, `readdir`, `delete`); `storage_error` — a content-store or tree bind, unbind or read failed. A store failure is this code, never an answer of absence (`404`), and never a listing missing what the store could not read. The two are distinct conditions and are not interchangeable: a filesystem failure in a local-files handler is `io_error`, a store failure anywhere is `storage_error`. |
 | 501 | Not supported. Default `code` = **`unsupported_operation`** — a handler IS registered at the path and does not implement the named operation (§6.2) — **including a handler that resolves with no runnable body** (§6.1). **`unknown_operation` is a synonym and MUST NOT be emitted**. **Reachable only after `check_permission` passes — an unauthorized operation is `403` whether or not it is implemented (§6.5, §6.7).** |
 | 502 | Bad gateway. Default `code` = **`bad_gateway`**; more-specific: §6.12's `protocol_error`. |
-| 503 | Service unavailable. Default `code` = **`service_unavailable`**; more-specific: `too_many_connections` (§4.10(c)), `session_closing` (§4.0), the caller-side `recv_timeout`, `connection_broken` and `no_open_connection` (§6.12), and any code a spec code set defines at 503. |
+| 503 | Service unavailable. Default `code` = **`service_unavailable`**; more-specific: `too_many_connections` (§4.10(c)), `session_closing` (§4.0), the caller-side `recv_timeout` and `connection_broken` (§6.12), and any code a spec code set defines at 503. |
 | 507 | Insufficient storage. Default `code` = **`storage_full`**. |
 
 **This table is the complete set of `EXECUTE_RESPONSE` statuses `[MUST]`.** A specification that assigns another is the defect; a document proposing one brings its row. A transport binding's own HTTP status on its route is not an `EXECUTE_RESPONSE` status. §8.3 restates it.
@@ -5116,8 +5116,6 @@ Extensions that record execution context (e.g., EXTENSION-HISTORY) record the ca
 - **Handler grant**: Freshly resolved for the child handler from `system/capability/grants/{pattern}`. Each handler in the chain gets its own grant.
 - **chain_id**: From bounds context, correlating all writes in the chain regardless of which capability authorized individual writes.
 
-**`open_connection_only` — a dispatch that may not begin a session `[MUST]`.** The execution context MAY carry `open_connection_only`, set by whoever starts a dispatch on this peer, or added by a handler to a sub-request it dispatches. While it is set, an outbound dispatch made under the context MUST NOT begin a session (§4), or dial a transport, to reach its target: it is carried by a session already established with the target, in either direction, or it fails `503 no_open_connection` (§6.12). A send over such a session that fails answers as any send does (§6.12: `connection_broken` or `recv_timeout`, its outcome unknown), and the mark adds no resend (§6.11(c)). **Every internal sub-request a handler dispatches under the context inherits the field, and no handler removes it**, because a pass is many dispatches and a restriction one child could drop restricts none of them. The delivery of the marked dispatch's own result to its `deliver_to` carries the mark too: that dispatch alone causes it, and it has no declaration of its own to withdraw. **It is never placed on the wire**: an inbound EXECUTE starts a context without it, so the sessions a remote peer opens to serve the request are its own. A dispatch that is not a sub-request of the marked one — a continuation or a subscription firing later — starts its own context.
-
 For autonomous operations (no external caller), the author is the local peer identity and the caller capability is absent. The handler grant is the sole authority.
 
 **Propagated caller capability is not a dispatch gate (normative).** The authorization decision for an internal sub-request is made on the **executing handler's grant** (§6.5), never on the propagated caller capability. The propagated `caller_capability` exists for exactly two purposes: (a) the caller-specified-path authorization check a handler performs **`[MUST]`** when it acts on a path the caller named (§6.7), and (b) history attribution via the emit pathway (EXTENSION-HISTORY.md §2.1).
@@ -5385,7 +5383,6 @@ The transport layer constructs a `system/protocol/error` shape (§3.3) with the 
 |---|---|---|
 | `recv_timeout` | 503 | Per-request deadline (§6.11(c)) fired before any **valid** response received — a response that fails §3.3's tests (signature, `request`, closed wrapper) is discarded and does not stop this deadline. The deadline is the request-layer timer required by §6.11(c); connection-wide deadline primitives that would race across concurrent in-flight requests MUST NOT be used. |
 | `connection_broken` | 503 | Transport closed before response. Includes: peer closed the connection, local close due to error, reader-task exit while pending responses awaited resolution (per §6.11 informative teardown contract). |
-| `no_open_connection` | 503 | An outbound EXECUTE made under `open_connection_only` (§6.8) found no session established with its target. No frame was sent and no session was begun. Distinct from `connection_broken`, where the transport closed under a request, and from any code meaning the target could not be reached, since no attempt to reach it was made. |
 | `protocol_error` | 502 | Response received, accepted by §3.3's tests, and malformed. Includes: missing required fields per §3.3; **AND**: an error response (`status >= 400`) without a required `code` field — that is a protocol violation by the responding handler and surfaces here at the transport layer because the consumer has no other code to record. A response that fails §3.3's tests — its wrapper, its signature, its `request` — is not this row: it is discarded, and the request ends as `recv_timeout` if nothing valid arrives. |
 
 Additional per-request transport codes MAY be reserved by future spec amendments. Impls MAY emit non-reserved codes for impl-specific transport-layer conditions (e.g., TLS handshake mid-stream failures); consumers MUST treat unknown codes as informational (no reactive behavior beyond what the consuming layer specifies).

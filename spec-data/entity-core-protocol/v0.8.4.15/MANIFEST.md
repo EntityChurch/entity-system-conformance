@@ -1,18 +1,16 @@
-# SNAPSHOT `entity-core-protocol/v0.8.4.14`
+# SNAPSHOT `entity-core-protocol/v0.8.4.15`
 
 **Taken:** 2026-12-09 · **Source:** `entity-core-protocol` `specs/`, the whole tree, copied unchanged (exported from
-the commit, not from a worktree). `ENTITY-CORE-PROTOCOL.md` at this text is **0.8.4.14**, and the conformance-suite
+the commit, not from a worktree). `ENTITY-CORE-PROTOCOL.md` at this text is **0.8.4.15**, and the conformance-suite
 document it makes binding, `ENTITY-CORE-CONFORMANCE-SUITE.md`, is **1.4**.
 
 **This is a pin, not a track.** Nothing here is edited, and nothing is re-synced in place. When upstream moves, a new
 version directory is taken and the pin moves to it; an older copy stays only while something in this repository still
 reads it (`spec-data/README.md`, rule 2).
 
-**Why this one:** it is the first text after the three amendments the check set was waiting on were folded (0.8.4.10),
-with the four smaller cuts since (0.8.4.11 – 0.8.4.14), which every ground-up implementation is built to. Against
-`v0.8.4`: two files are new (`ENTITY-CORE-CONFORMANCE-SUITE.md`, `test-vectors/channel-bindings/ecs-session-vectors.json`);
-the core, the type system (4.15), the encoding (1.18, wording and history only), and two channel documents (`ecs` 1.3,
-`plain` 1.7) moved; no ECF or agility vector file moved.
+**Why this one:** it is the text the reference implementations build to as of this date. Against `v0.8.4.14`, one file
+moved: `ENTITY-CORE-PROTOCOL.md` withdraws §6.8's `open_connection_only` paragraph and its §6.12 transport code
+`no_open_connection` (and that code's mention in §3.3's `503` row). Every other file is byte-identical.
 
 | File | Version header | sha256 |
 |---|---|---|
@@ -21,7 +19,7 @@ the core, the type system (4.15), the encoding (1.18, wording and history only),
 | `channels/ENTITY-CHANNEL-TLS13.md` | 1.3 | `3b2cf07b5215aa664338ce8249a1b71d6f2197e263244a863e4c6075286c1e7f` |
 | `ENTITY-CBOR-ENCODING.md` | 1.18 | `16107fd79dd7c21f47f81e729f38cd18a9add171d2ebe83a9001983f99c05f0b` |
 | `ENTITY-CORE-CONFORMANCE-SUITE.md` | 1.4 | `002d6fe1e14eebc144bc75251fadc4e063fa5d1f85a153f7de4b970dcba544ef` |
-| `ENTITY-CORE-PROTOCOL.md` | 0.8.4.14 | `c4ca2977b8661bdb33fc08b1205eeead217010a4c8d174c8b2b9a82d5b5926c1` |
+| `ENTITY-CORE-PROTOCOL.md` | 0.8.4.15 | `9f2e95fda52c98cf315721bcb34cd38d7870f2c359e18f3dd203e6fe09b55fac` |
 | `ENTITY-NATIVE-TYPE-SYSTEM.md` | 4.15 | `e91e96a0cc8f3f0355f935c86b7ab7424c158abb053f21308e4da8467a476acc` |
 | `test-vectors/channel-bindings/CHANGELOG.md` | — | `5725e6caf64cbda4582727ae9d4781980db5b4cd41540d7458a9c2f3c227a10d` |
 | `test-vectors/channel-bindings/ecs-session-vectors.json` | — | `9039a18e24a9e549966259c2d77cefcb524b0782b0427bb8c3f8a20d028bf3a6` |

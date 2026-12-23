@@ -100,6 +100,16 @@ HELD = {
     "tree_operations/put_answers_the_bound_hash_as_a_system_hash": ("draft", "core `-M` DRAFT 1 M4, row PUT-RESULT-1"),
     "tree_operations/put_removal_answers_zero_hash": ("draft", "core `-M` DRAFT 1 M4, row PUT-RESULT-2"),
     "capability/chain_unrepresentable_time_is_pass_1_after_collection": ("draft", "core `-C` DRAFT 1 Am. 5 row 60"),
+    # added to validate-peer after run o (oracle e76822a4, run p): core `-M` Am. 1 rows, ruled and not folded, and `-N`.
+    "security/refusal_to_another_author_carries_the_responders_identity": ("draft",
+        "core `-M` DRAFT 1 M2 as amended (Am. 1), row RESP-IDENT-2"),
+    "security/renew_served_by_the_dialing_end": ("draft", "core `-M` DRAFT 1 M1 as amended (Am. 1), row RENEW-DIALER-1"),
+    "security/renew_of_an_empty_assembly_is_an_empty_grant": ("draft",
+        "core `-M` DRAFT 1 M1 as amended (Am. 1), row RENEW-EMPTY-1"),
+    **{f"capability/caveat_mint_{n}": ("draft", f"core `-N` DRAFT 1 N1, row CAVEAT-MINT-{r}") for n, r in (
+        ("request_under_no_delegation_refused", 1), ("configure_under_no_delegation_refused", 2),
+        ("request_carries_the_depth_that_remains", 3), ("request_lifetime_within_the_ttl", 4),
+        ("request_depth_from_an_ancestor", 5), ("handshake_under_a_configured_entry_carries_its_depth", 6))},
 }
 
 ADJUDICATE = {

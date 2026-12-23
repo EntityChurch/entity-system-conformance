@@ -1,13 +1,14 @@
 # py-entity-core-protocol
 
-**Suite version 0.4.1.** An independent conformance suite for
-`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` **version 0.8.1** (the core profile), which reads
-`ENTITY-CORE-PROTOCOL.md` **0.8.4.14** (sha256 `c4ca2977b8661bdb33fc08b1205eeead217010a4c8d174c8b2b9a82d5b5926c1`) pinned
-under `spec-data/entity-core-protocol/v0.8.4.14/`. The runner refuses to run (exit 2) unless the pinned text has that
-digest and the check-set document's own header names version 0.8.1 and that digest; every verdict names both.
+**Suite version 0.5.0.** An independent conformance suite for
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` **version 0.10** (the core profile), which reads
+`ENTITY-CORE-PROTOCOL.md` **0.8.4.15** (sha256 `9f2e95fda52c98cf315721bcb34cd38d7870f2c359e18f3dd203e6fe09b55fac`) pinned
+under `spec-data/entity-core-protocol/v0.8.4.15/`. The runner refuses to run (exit 2) unless the pinned text has that
+digest and the check-set document's own header names version 0.10 and that digest; every verdict names both.
 (Round 1 read check set 0.1 at 0.8.3.40; round 2, 0.4 at 0.8.3.41; round 3, 0.7 at 0.8.4, added §3.9 and the rest of
-§3.5 and §3.6; round 4, this one, re-pinned to 0.8, brought every implemented item to its 0.8 text, and added
-§3.10–§3.14; 0.4.1 follows check set 0.8.1, which split two items so each asserts what its `validate-peer` check asserts.) Built from the
+§3.5 and §3.6; round 4 re-pinned to 0.8, brought every implemented item to its 0.8 text, and added §3.10–§3.14;
+0.4.1 followed check set 0.8.1, which split two items so each asserts what its `validate-peer` check asserts; 0.5.0
+follows check set 0.10, at 0.8.4.14 and then 0.8.4.15.) Built from the
 check-set document, the pinned specification and the documents `docs/RECIPE-SUITE.md` §1 lists, and nothing else.
 Python 3.12, standard library only.
 

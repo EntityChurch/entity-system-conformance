@@ -7,6 +7,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Check set
 
+- **0.10**: the document reads `ENTITY-CORE-PROTOCOL.md` 0.8.4.15 and `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4, and
+  takes its item rules from `GUIDE-CONFORMANCE` 1.0, named by version and sha256. Every item was restated against
+  that text; 0.8.4.15 differs from 0.8.4.14 only by withdrawing `open_connection_only`, which no item cites.
+  - An item's `drives` cites the section that is the rule's home, and the conformance-suite document's §8 entry
+    where one states the drive; it no longer quotes the core's §9.1 inventory, which at this text lists no rows.
+  - **A mint revokes nothing** (core §4.2). Six items asserted the rule this text withdraws, that a fresh handshake
+    mint revokes the token it replaces: `CORE-GRANT-REPLACED-1` to `-5` and `CORE-HANDSHAKE-DIALER-REPLACED-1`. They
+    are retired, each with a note saying why, and their ids are not reissued. Two new items test what the text says
+    instead: `CORE-GRANT-EARLIER-LIVE-1` (a fresh `authenticate`) and `CORE-GRANT-EARLIER-LIVE-2` (a `renew`) leave
+    the earlier token live.
+  - A peer may drop an issuance record at any time (§5.1). Items that failed a peer for refusing a token whose
+    record it had dropped now score that answer `inconclusive`.
+  - `CORE-TREE-DELETE-1` scores an absent `entity` and `entity: null` as separate arms, since §3.9 and §6.3 name
+    both. `CORE-HANDLER-BOOTSTRAP-1` scores two obligations as separate arms: the interface matches §6.2's manifest,
+    and every type it names is published. `CORE-MEMBER-EXTENSION-NOT-CORE-1`'s negative control no longer depends on
+    whether member types judges `deliver_token`, which the text leaves open (CSF-130).
+  - §4's findings are restated at this text, with CSF-120 to CSF-130 new.
+- **Breaking?** Yes. Six item ids are retired, so a result keyed to one of them is not produced again; it still
+  means what it meant at the text it read.
 - **0.9**: four sections of group 3.
   - §3.15, type publication — three items over the 54 types of the core's type floor (§9.5): the `system/type/`
     listing, each floor type published at its path, and each the definition the text gives. One arm per type.

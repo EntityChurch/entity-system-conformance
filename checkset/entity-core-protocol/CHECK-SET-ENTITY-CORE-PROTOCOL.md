@@ -3,12 +3,15 @@
 **Version**: 0.10 (DRAFT — §3.1–§3.21: the channel and the session; authorization, signatures, chains, revocation, the capability handler and multi-granter roots; type publication, handlers, the tree handler, declarations, bounds and namespaces, the frames' algorithm agility, and many requests on one session)
 **Status**: Draft. Results of suites built from this document are reported beside each run, never in it: this
 document is what a suite author is handed, and a recorded result in it would be an answer key.
-**Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.4.14**, sha256
-`c4ca2977b8661bdb33fc08b1205eeead217010a4c8d174c8b2b9a82d5b5926c1`, with `ENTITY-CORE-CONFORMANCE-SUITE.md` **1.4**
+**Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.4.15**, sha256
+`9f2e95fda52c98cf315721bcb34cd38d7870f2c359e18f3dd203e6fe09b55fac`, with `ENTITY-CORE-CONFORMANCE-SUITE.md` **1.4**
 (sha256 `002d6fe1e14eebc144bc75251fadc4e063fa5d1f85a153f7de4b970dcba544ef`), the channel-binding documents and the
 test-vector corpora the core makes normative at that version. All are pinned byte-for-byte under
-`spec-data/entity-core-protocol/v0.8.4.14/` (see its `MANIFEST.md`). Item rules are `GUIDE-CONFORMANCE` **1.0**'s
+`spec-data/entity-core-protocol/v0.8.4.15/` (see its `MANIFEST.md`). Item rules are `GUIDE-CONFORMANCE` **1.0**'s
 (sha256 `04d6a79999efa7c3601f72ffa0db7eb2c200993575f93d91d4e79285867a7092`), which is not vendored here.
+**Between 0.8.4.14 and 0.8.4.15** the core withdraws one rule, §6.8's `open_connection_only` and its §6.12 code
+`no_open_connection`, which no item cites. Every passage an item quotes reads the same at both, so an item that
+says *"at 0.8.4.14"* states the pinned text.
 **Profile**: `core` (`ENTITY-CORE-PROTOCOL.md` §9.0).
 
 ---
@@ -70,7 +73,7 @@ These are stated once so that each item can be short. Each is the specification'
 
 ### 3.1 The channel, transport messages, and the `plain` and `ecs` bindings
 
-All quotations are from the pinned `ENTITY-CORE-PROTOCOL.md` 0.8.4.14 unless another document is named; `ENTITY-CHANNEL-PLAIN.md` 1.7 is "PLAIN", `ENTITY-CHANNEL-ECS.md` 1.3 is "ECS", and `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4 is "suite". §9.1 of the core lists no rows: it says the floor is every requirement stated at MUST in its own section, and that *"How a check set drives them is `ENTITY-CORE-CONFORMANCE-SUITE.md` §8"*. So each item cites the rule's home, and the suite §8 entry where one states the drive.
+All quotations are from the pinned `ENTITY-CORE-PROTOCOL.md` 0.8.4.15 unless another document is named; `ENTITY-CHANNEL-PLAIN.md` 1.7 is "PLAIN", `ENTITY-CHANNEL-ECS.md` 1.3 is "ECS", and `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4 is "suite". §9.1 of the core lists no rows: it says the floor is every requirement stated at MUST in its own section, and that *"How a check set drives them is `ENTITY-CORE-CONFORMANCE-SUITE.md` §8"*. So each item cites the rule's home, and the suite §8 entry where one states the drive.
 
 **Binding `any`** means the item runs over whichever binding the session dials, and the transport messages it describes are built in that binding's form: over `plain` as `len16 ‖ type ‖ body` (PLAIN §2), over `ecs` sealed under the channel's next send nonce (ECS §3), so that the only thing an arm varies is the message's content. An item whose binding is `plain` or `ecs` runs only where the session dials that binding; elsewhere it is `not-applicable` for `plain` (optional, §4.0a) and not run for `ecs`. Two terms are used in every item below:
 
@@ -1112,7 +1115,7 @@ step 3/step 4 and step 3/step 7 are already inside `CORE-AUTHN-PEERID-UNDECODABL
 
 
 
-All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4.14/` (`ENTITY-CORE-PROTOCOL.md`
+All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4.15/` (`ENTITY-CORE-PROTOCOL.md`
 0.8.4.14 unless another document is named; *suite §8* is `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4 §8). §9.1 of the core
 lists no rows at this version (*"Each is stated once, in its own section … they are not listed again here"*), so an
 item cites the rule's home and, where one states the drive, the suite §8 entry.
@@ -1736,7 +1739,7 @@ there rather than scoring it. The item measures across the suite's run, one prob
 
 ### 3.4 What a session carries, signed responses, and the request order
 
-All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4.14/` (`ENTITY-CORE-PROTOCOL.md`
+All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4.15/` (`ENTITY-CORE-PROTOCOL.md`
 0.8.4.14 unless another document is named; *suite §8* is `ENTITY-CORE-CONFORMANCE-SUITE.md` 1.4 §8, which states the
 drives §9.1 no longer lists). No `CORE-*` id in the pinned text names any obligation in this section (suite §7's
 vectors are the tree operations and the pre-admission refusals), so every id below is new.

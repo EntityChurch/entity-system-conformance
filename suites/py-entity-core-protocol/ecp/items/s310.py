@@ -289,57 +289,107 @@ def _mixed_sig(Bm, M, want_zero):
     return Rb + s_.to_bytes(32, "little")
 
 
+def _torsion_free_k_sig(Ab, M):
+    """(R, s) = ([r]B, r) with r drawn until k ≡ 0 (mod 8), full and reduced: for a key A in the 8-torsion the
+    cofactorless equation then holds, so a refusal is for A's order alone."""
+    L = ed25519.L
+    while True:
+        r = secrets.randbelow(L - 1) + 1
+        Rb = ed25519.base_mul(r)
+        kf = ed25519.k_full(Rb, Ab, M)
+        if kf % 8 == 0 and (kf % L) % 8 == 0:
+            return Rb + r.to_bytes(32, "little")
+
+
+class _Keyed:
+    """One case of CORE-SIGNATURE-STRICT-1: a key whose every signature is the case's bytes, so the one case drives
+    both sites — the request's own signature (as its author) and a link's (as its granter)."""
+
+    def __init__(self, ident, fn):
+        self.public, self.peer, self.hash, self.peer_id = ident.public, ident.peer, ident.hash, ident.peer_id
+        self.fn = fn
+
+    def signature_entity(self, target, signer=None, sig=None):
+        return model.entity("system/signature", {"target": target, "signer": signer or self.hash,
+                                                 "signature": sig if sig is not None else self.fn(target)})
+
+
+def _strict_cases(S, B0, Bm):
+    """The cases, in order: (name, keyed identity, served). S is the suite identity with its secret; B0 is the
+    neutral point as a key; Bm a mixed-order key. Every refused case other than (sl), (npa), (npr), (mr) and (cf)
+    satisfies the cofactorless equation as RFC 8032 computes it, so its refusal is for the rule it names."""
+    L, E = ed25519.L, ed25519
+    aS = E.secret_scalar(S.seed)
+    NCA, NPA, A8 = RawIdentity(E.NONCANON_IDENTITY), RawIdentity(E.no_point_enc()), RawIdentity(E.order8_enc())
+
+    def r_identity(Rb):            # s = k·a_S for an R that decodes, leniently, to the neutral point
+        return lambda h: Rb + (E.k_full(Rb, S.public, h) % L * aS % L).to_bytes(32, "little")
+
+    def r_base(h):
+        r = secrets.randbelow(L - 1) + 1
+        return E.base_mul(r) + r.to_bytes(32, "little")
+
+    def r_mixed(h):                # R = [r]B + T8: only the cofactored equation holds
+        r = secrets.randbelow(L - 1) + 1
+        Rb = E.add_enc(E.base_mul(r), E.order8_point())
+        return Rb + ((r + E.k_full(Rb, S.public, h) % L * aS) % L).to_bytes(32, "little")
+
+    return [
+        ("sl", _Keyed(S, lambda h: s_plus_l(S.sign_hash(h))), False),
+        ("id", _Keyed(B0, lambda h: E.IDENTITY_ENC + bytes(32)), False),
+        ("nca", _Keyed(NCA, r_base), False),
+        ("npa", _Keyed(NPA, r_base), False),
+        ("a8", _Keyed(A8, lambda h: _torsion_free_k_sig(A8.public, h)), False),
+        ("as", _Keyed(B0, r_base), False),
+        ("rs", _Keyed(S, r_identity(E.IDENTITY_ENC)), False),
+        ("ncr", _Keyed(S, r_identity(E.NONCANON_IDENTITY)), False),
+        ("npr", _Keyed(S, lambda h: E.no_point_enc() + secrets.randbelow(L).to_bytes(32, "little")), False),
+        ("mr", _Keyed(S, r_mixed), False),
+        ("cf", _Keyed(Bm, lambda h: _mixed_sig(Bm, h, False)), False),
+        ("mo", _Keyed(Bm, lambda h: _mixed_sig(Bm, h, True)), True),
+    ]
+
+
 @item("CORE-SIGNATURE-STRICT-1", SEC, "")
 def signature_strict(ctx):
-    L = ed25519.L
     st = Seat(ctx, need=[NEED_PROBE])
     try:
         st.antecedent()
         B0, Bm = _strict_parts(st, ctx)
-        st.know(B0, Bm)
         Hn = fresh()
-        st.know(Hn)
-        Cb0, icb0 = st.child(st.G, [st.C0()], grantee=B0.hash)
-        Cbm, icbm = st.child(st.G, [st.C0()], grantee=Bm.hash)
-        Chn, ichn = st.child(st.G, [st.C0()], grantee=Hn.hash)
-        aS = ed25519.secret_scalar(st.S.seed)
-
-        def sl(h):
-            return [sig(h, st.S, sig_bytes=s_plus_l(st.S.sign_hash(h)))]
-
-        def rs(h):
-            k = ed25519.k_full(ed25519.IDENTITY_ENC, st.S.public, h) % L
-            return [sig(h, st.S, sig_bytes=ed25519.IDENTITY_ENC + (k * aS % L).to_bytes(32, "little"))]
-
-        def as_(h):
-            r = secrets.randbelow(L - 1) + 1
-            return [sig(h, B0, sig_bytes=ed25519.base_mul(r) + r.to_bytes(32, "little"))]
-
-        def cf(h):
-            return [sig(h, Bm, sig_bytes=_mixed_sig(Bm, h, False))]
-
-        def mo(h):
-            return [sig(h, Bm, sig_bytes=_mixed_sig(Bm, h, True))]
-
-        res = {"sl": st.call(st.probe_env(st.G, st.G_inc, sig_fn=sl)),
-               "rs": st.call(st.probe_env(st.G, st.G_inc, sig_fn=rs)),
-               "as": st.call(st.probe_env(Cb0, st.G_inc + icb0, author=B0, sig_fn=as_)),
-               "cf": st.call(st.probe_env(Cbm, st.G_inc + icbm, author=Bm, sig_fn=cf)),
-               "mo": st.call(st.probe_env(Cbm, st.G_inc + icbm, author=Bm, sig_fn=mo))}
+        cases = _strict_cases(st.S, B0, Bm) + [("ok", Hn, True)]
+        res = {}
+        for name, K, _ in cases:
+            if K.hash == st.S.hash:
+                cap, inc = st.G, list(st.G_inc)
+                Cl, icl = st.child(st.G, [st.C0()], granter=K)
+            else:
+                st.know(K)
+                cap, ick = st.child(st.G, [st.C0()], grantee=K.hash)
+                inc = st.G_inc + ick
+                Cl, icl = st.child(cap, [st.C0()], granter=K, grantee=st.S.hash)
+            res[name] = st.call(st.probe_env(cap, inc, author=K))
+            res["l-" + name] = st.call(st.probe_env(Cl, inc + icl))
         c_honest = st.call(st.probe_env(st.G, st.G_inc))
-        c_as = st.call(st.probe_env(Chn, st.G_inc + ichn, author=Hn))
     finally:
         st.close()
-    arms = [(k,) + _exp(res[k], 401, "authentication_failed") for k in ("sl", "rs", "as", "cf")]
-    o = _s(res["mo"])
-    if not st.probe_ok(res["mo"]):
-        o["note"] = "a refusal of (mo) is FAIL: the verifier refuses more than §7.3's set"
-    arms.append(("mo", "PASS" if st.probe_ok(res["mo"]) else "FAIL", o))
-    differed = st.probe_ok(c_honest) and st.probe_ok(c_as) and code(res["cf"]) != code(res["mo"])
-    return arms_result(arms, ctl(True, differed, {"sl_rs_honest_sigma_root": _s(c_honest),
-                                                  "as_honest_grantee": _s(c_as),
-                                                  "cf_against_mo": [code(res["cf"]), code(res["mo"])]}),
-                       "exactly §7.3's refusal set: (sl), (rs), (as), (cf) refused; (mo) verifies")
+    arms = []
+    for name, _, served in cases[:-1]:
+        for k, status, c in ((name, 401, "authentication_failed"), ("l-" + name, 403, "capability_denied")):
+            if not served:
+                arms.append((k,) + _exp(res[k], status, c))
+                continue
+            o = _s(res[k])
+            if not st.probe_ok(res[k]):
+                o["note"] = "a refusal of (%s) is FAIL: the verifier refuses more than §7.3's set" % k
+            arms.append((k, "PASS" if st.probe_ok(res[k]) else "FAIL", o))
+    differed = (st.probe_ok(c_honest) and st.probe_ok(res["ok"]) and st.probe_ok(res["l-ok"])
+                and code(res["cf"]) != code(res["mo"]) and code(res["l-cf"]) != code(res["l-mo"]))
+    return arms_result(arms, ctl(True, differed, {"honest_sigma_root": _s(c_honest), "ok": _s(res["ok"]),
+                                                  "l-ok": _s(res["l-ok"]),
+                                                  "cf_against_mo": [code(res["cf"]), code(res["mo"])],
+                                                  "l-cf_against_l-mo": [code(res["l-cf"]), code(res["l-mo"])]}),
+                       "exactly §7.3's refusal set, at the request's signature and a link's: ten refused, (mo) verifies")
 
 
 # ================================================================ what carrying keeps, and what a pointer is
@@ -1406,6 +1456,70 @@ def handshake_dialer_grant(ctx):
                        ctl(reply is not None, bool(cj) and not (cj["granter"] or cj["grantee"]),
                            {"judgement_on_R_grant": cj}),
                        "p, dialing R, sent `grant`: a token it signed for R, covering its entry for R")
+
+
+@item("CORE-HANDSHAKE-DIALER-REVOKES-NOTHING-1", SEC, "")
+def handshake_dialer_revokes_nothing(ctx):
+    """The retired DIALER-REPLACED-1's setup and drive, under §4.2's rule now: the second mint leaves T1 as it was. The
+    suite does not hold R's key, so T1 is never presented: its marker and its record are the state probes."""
+    st = Seat(ctx, need=[NEED_PROBE])
+    dl = None
+    try:
+        _need_configure(st)
+        dl = Dialer(ctx, st)
+        Rh = dl.R["content_hash"]
+        Ep, Ex = _Ep(st), _Ex(st)
+        ok, r, _ = configure_entry(st, Rh, [Ep, Ex])
+        if not ok:
+            raise Skip("setup: E(R; [Ep, Ex]) was not written and read back: %r" % (_s(r),))
+        a1, _, ans1 = dl.dial()
+        if a1 is None:
+            raise Inconclusive("p did not dial R: no authenticate reached the tap (dispatch answers %r)" % (ans1,))
+        _, T1 = _delivered(a1)
+        if T1 is None:
+            raise Skip("setup: p's first authenticate to R carried no token (CORE-HANDSHAKE-DIALER-GRANT-1)")
+        h1 = T1["content_hash"]
+        ante = {"record": read_state(st.tree_get(st.record_path(h1))),
+                "marker": read_state(st.tree_get(st.marker_path(h1)))}
+        if ante["record"] != ("entity", h1) or ante["marker"][0] != "none":
+            raise Skip("the antecedent (T1's issuance record held, no revocation marker for T1) did not hold: %r"
+                       % (ante,))
+        okn, rn, _ = configure_entry(st, Rh, [Ep])
+        if not okn:
+            raise Skip("setup: S's rewrite E(R; [Ep]) was not answered success: %r" % (_s(rn),))
+        dl.tap.cut()
+        a2, _, ans2 = dl.dial()
+        if a2 is None:
+            raise Inconclusive("p did not dial R a second time (dispatch answers %r)" % (ans2,))
+        _, T2 = _delivered(a2)
+        h2 = T2["content_hash"] if T2 else None
+        m1, rec1 = st.tree_get(st.marker_path(h1)), st.tree_get(st.record_path(h1))
+        c_ok = None
+        if h2 and h2 != h1:
+            c_ok, c_obs = st.revoke(h1)            # the control: a marker is seen where there is one
+    finally:
+        if dl:
+            dl.close()
+        st.close()
+    if T2 is None:
+        return arms_result([("t1_as_it_was", "SKIP", {"precondition": "p's second authenticate to R carried no token"})],
+                           ctl(False, False, {}), "")
+    if h2 == h1:
+        return arms_result([("t1_as_it_was", "not-applicable",
+                             {"note": "p delivered T1 again (§4.2 MAY return a previously minted token): no second "
+                                      "mint was made"})], ctl(False, False, {}), "")
+    obs = {"antecedent": ante, "T1": h1.hex(), "T2": h2.hex(), "marker_T1": _s(m1), "record_T1": _s(rec1),
+           "observable": "T1's marker and record under G; T1 is not presented (the suite does not hold R's key)"}
+    if read_state(m1)[0] != "none":
+        out = "FAIL"
+    elif read_state(rec1) != ("entity", h1):
+        out = "inconclusive"
+        obs["note"] = ("T1's record is gone after the second mint: §5.1 lets a peer drop a record at any time, and "
+                       "that it was not dropped because p minted another (§4.2) is not observable on the wire")
+    else:
+        out = "PASS"
+    return arms_result([("t1_as_it_was", out, obs)], ctl(True, bool(c_ok), {"revoke_T1_under_G": c_obs}),
+                       "p's second mint for R left T1 unrevoked and its record held")
 
 
 # retired in check set 0.10, not registered: CORE-HANDSHAKE-DIALER-REPLACED-1

@@ -67,7 +67,8 @@ def _peer(s):
 
 def _pipeline(s, envs, timeout, serve=None):
     """Send every envelope from a sender thread while this one reads, until each has a response or `timeout` passes.
-    `serve(env)` is called for each EXECUTE the peer sends and returns the envelope to answer it with, or None.
+    `serve(env)` is called for each EXECUTE the peer sends and returns the envelope to answer it with, a list of
+    envelopes sent in order, or None.
     Returns (names in send order, {name: (Response, arrival index, seconds from its send)}, other events)."""
     names = [model.name_of(e) for e in envs]
     sent_at = {}
@@ -102,8 +103,8 @@ def _pipeline(s, envs, timeout, serve=None):
         root = r.env.get("root") if isinstance(r.env, dict) else None
         if serve is not None and isinstance(root, dict) and root.get("type") == S.EXECUTE:
             reply = serve(r.env)
-            if reply is not None:
-                s.ch.send_frame(S.encode_env(reply))
+            for e in (reply if isinstance(reply, list) else [reply] if reply is not None else []):
+                s.ch.send_frame(S.encode_env(e))
             continue
         other.append(r.summary())
     th.join(timeout=5)

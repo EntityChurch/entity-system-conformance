@@ -8,7 +8,7 @@ the ask AR and REQ under C, T★ and T★w, the install path I_n and reg(n, C), 
 import secrets
 
 from .. import model, session as S
-from ..chain import (MIN, Seat, code, covers, fresh, issued_token, read_state, sig)
+from ..chain import (MIN, Seat, code, configure_entry, covers, fresh, issued_token, read_state, sig)
 from . import Result, Skip, arms_result, ctl, item
 
 SEC = "3.12"
@@ -861,6 +861,371 @@ def minted_under_revoked_configure(ctx):
                        "an entry configured under a revoked token grants nothing at the next handshake")
 
 
+# ================================================================ what was built under a handshake token (-F)
+
+def _cfg_grant(st):
+    return {"handlers": {"include": ["system/capability"]},
+            "resources": {"include": ["/%s/system/capability/policy/*" % st.p]}, "operations": {"include": ["configure"]}}
+
+
+class _Built:
+    """The setup both items share: R's handshake token T1 registers n1 (with a body) and configures Q's entry [D]; the
+    antecedent is noop at n1 under G (not 403) and Q's next handshake granted D."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "configure", "system/capability/policy/x")])
+        self.seats, self.n1, self.obs = [], None, {}
+        try:
+            self._setup()
+        except BaseException:
+            self.close()
+            raise
+
+    def _setup(self):
+        st = self.st
+        r = area(st)
+        self.x = "%s/x" % r
+        self.hX = bind(st, self.x)["content_hash"]
+        self.D = {"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/%s/*" % (st.p, r)]},
+                  "operations": {"include": ["get"]}}
+        Z0 = fresh()                                # does the floor cover A_r? (as CORE-MINTED-UNDER-REVOKED-CONFIGURE-1)
+        configure(st, Z0.hash.hex(), [], targets=["system/capability/policy/" + Z0.hash.hex()])
+        z0 = self.seat(Z0)
+        self.fc = not S.refused_as(z0.call(z0.authored(z0.G, z0.G_inc, targets=[self.x])), 403, "capability_denied")
+        self.R, self.Q = fresh(), fresh()
+        self.REG, self.CFG = _reg_grant_t(st), _cfg_grant(st)
+        self.entry([self.REG, self.CFG, self.D], "E1")
+        self.r = self.seat(self.R)
+        self.T1 = self.r.G
+        ap = self.r.call(self.r.probe_env(self.T1, self.r.G_inc))
+        body = "%s/body" % r                       # a handler with a body, as CORE-MINTED-UNDER-REVOKED-REGISTER-1 (b)
+        rb = st.tree_put(body, model.entity("compute/literal", {"value": "cnf"}))
+        if not S.answered_ok(rb):
+            raise Skip("setup: binding the handler body at %s under G was not answered 200: %r" % (body, _s(rb)))
+        n1 = secrets.token_hex(4)
+        rr = reg(self.r, n1, cap=self.T1, inc=self.r.G_inc, manifest_extra={"expression_path": body})
+        if isinstance(rr, S.Response) and rr.status == 200:
+            self.n1 = n1
+        rc = configure(self.r, self.Q.hash.hex(), [self.D], cap=self.T1, inc=self.r.G_inc,
+                       targets=["system/capability/policy/" + self.Q.hash.hex()])
+        e = entry_read(st, self.Q.hash.hex())
+        self.obs.update(T1=self.T1["content_hash"].hex(), floor_covers_A_r=self.fc, T1_probe=_s(ap),
+                        register_under_T1=_s(rr), configure_under_T1=_s(rc))
+        if self.n1 is None or not (S.answered_ok(rc) and isinstance(e, dict)
+                                   and e.get("minted_under") == self.T1["content_hash"]):
+            raise Skip("setup: register and configure under R's handshake token T1 did not both answer 200 with "
+                       "minted_under = T1 recorded: %r" % (self.obs,))
+        self.a_noop = _noop(st, self.n1)
+        qa, qo = self.q_granted()
+        self.obs.update(antecedent_noop=_s(self.a_noop), antecedent_Q=qo)
+        if not isinstance(self.a_noop, S.Response) or self.a_noop.status == 403 or not qa:
+            raise Skip("the antecedent (noop at n1 under G not 403; Q's handshake granted D) did not hold: %r"
+                       % (self.obs,))
+
+    def seat(self, ident):
+        s_ = Seat(self.ctx, ident=ident, need_live=False)
+        self.seats.append(s_)
+        return s_
+
+    def entry(self, grants, nm):
+        ok, r, _ = configure_entry(self.st, self.R.hash, grants)
+        if not ok:
+            raise Skip("setup: R's entry %s was not written and read back: %r" % (nm, _s(r)))
+
+    def q_granted(self):
+        """Q's next handshake: without FC, get A_r/x under the delivered token -> 200 witness hX; under FC, the
+        delivered token's grants list D (§4.4: the union of the floor and the entry)."""
+        q = Seat(self.ctx, ident=self.Q, need_live=False)
+        try:
+            g = q.call(q.authored(q.G, q.G_inc, targets=[self.x]))
+            has_D = self.D in (q.G["data"].get("grants") or [])
+        finally:
+            q.close()
+        ok = has_D if self.fc else (S.answered_ok(g) and g.result.get("content_hash") == self.hX)
+        return ok, {"get_x": _s(g), "token_lists_D": has_D}
+
+    def served(self, r):
+        return code(r) == code(self.a_noop) and not (isinstance(r, S.Response) and r.status == 403)
+
+    def observe(self):
+        """(handler arm, entry arm), each (outcome, observed)."""
+        d = _noop(self.st, self.n1)
+        h = ("PASS" if self.served(d) else "FAIL", {"noop_n1": _s(d)})
+        qa, qo = self.q_granted()
+        return h, ("PASS" if qa else "FAIL", qo)
+
+    def control(self):
+        """Revoke T1 under G: the handler 403 permission_denied, and Q's next handshake grants nothing from D."""
+        ok, ro = self.st.revoke(self.T1["content_hash"])
+        d = _noop(self.st, self.n1)
+        qa, qo = self.q_granted()
+        return ctl(True, ok and S.refused_as(d, 403, "permission_denied") and not qa,
+                   {"revoke_T1": ro, "noop_n1": _s(d), "Q": qo})
+
+    def close(self):
+        if self.n1:
+            unreg(self.st, self.n1)
+        for s_ in self.seats:
+            s_.close()
+        self.st.close()
+
+
+def _built(ctx, drive):
+    b = None
+    try:
+        b = _Built(ctx)
+        arms, c = drive(b)
+    finally:
+        if b:
+            b.close()
+    arms[0][2]["setup"] = b.obs
+    return arms, c
+
+
+@item("CORE-REMINT-BUILT-LIVE-1", SEC, "")
+def remint_built_live(ctx):
+    def drive(b):
+        b.entry([b.REG, b.CFG], "E2")              # T1 cannot be returned: the scope changed (§4.2)
+        rn = b.r.s.call(b.r.s.renew())
+        if not (S.answered_ok(rn) and rn.result.get("type") == "system/capability/grant"):
+            raise Skip("setup: the renew on R's session was not answered 200 with a grant: %r" % (_s(rn),))
+        t2 = rn.result.get("data", {}).get("token")
+        b.entry([b.REG], "E3")
+        r2 = b.seat(b.R)
+        t3 = r2.G["content_hash"]
+        mints = {"renew": t2.hex() if isinstance(t2, bytes) else t2, "reconnect": t3.hex()}
+        if b.T1["content_hash"] in (t2, t3):
+            raise Skip("setup: a mint returned T1 after R's entry changed scope, so it minted nothing: %r" % (mints,))
+        h, e = b.observe()
+        h[1]["mints"] = mints
+        return [("handler", h[0], h[1]), ("entry", e[0], e[1])], b.control()
+    arms, c = _built(ctx, drive)
+    return arms_result(arms, c, "a renew and a reconnect each minted fresh; what was built under T1 still holds")
+
+
+@item("CORE-RECORD-DROPPED-BUILT-LIVE-1", SEC, "")
+def record_dropped_built_live(ctx):
+    def drive(b):
+        st = b.st
+        if not covers(st.G["data"], st.p, st.p, "system/tree", "put", st.record_path(b.T1["content_hash"])):
+            raise Skip("precondition: G does not cover system/tree:put at T1's record path, so the suite cannot "
+                       "drop it as the peer's operator (§5.1)")
+        dr = st.tree_put(st.record_path(b.T1["content_hash"]))
+        rb = st.tree_get(st.record_path(b.T1["content_hash"]))
+        dobs = {"drop": _s(dr), "record_read": _s(rb)}
+        if not S.answered_ok(dr) or read_state(rb)[0] != "none":
+            raise Skip("setup: T1's record was not dropped (the put answered 200 and the read finds none): %r" % (dobs,))
+        tp = b.r.call(b.r.probe_env(b.T1, b.r.G_inc))
+        h, e = b.observe()
+        h[1]["drop"] = dobs
+        tok = ("PASS" if S.refused_as(tp, 403, "capability_denied") else "FAIL", {"T1_probe": _s(tp)})
+        return [("handler", h[0], h[1]), ("entry", e[0], e[1]), ("token", tok[0], tok[1])], b.control()
+    arms, c = _built(ctx, drive)
+    return arms_result(arms, c, "T1's record dropped: T1 refused, what was built under it still holds")
+
+
+# ================================================================ withdrawal: the policy write, then revoke of every root named
+
+def _delivered(r):
+    """The token a grant response or a request result carries, with its chain for `included`, or (None, None)."""
+    tok = issued_token(r)
+    if tok is None and S.answered_ok(r) and isinstance(r.result.get("data"), dict):
+        th = r.result["data"].get("token")
+        tok = r.included.get(th) if isinstance(th, bytes) else None
+    if not isinstance(tok, dict):
+        return None, None
+    sg = [e for e in r.included.values() if e.get("type") == "system/signature"
+          and e.get("data", {}).get("target") == tok["content_hash"]]
+    gr = r.included.get(tok["data"].get("granter"))
+    return (tok, [tok, sg[0], gr]) if sg and isinstance(gr, dict) else (None, None)
+
+
+def name_roots(st, ident_hash):
+    """§6.2's naming, over the wire: page through the listing of system/capability/issued/ under G, read each record,
+    keep the roots whose grantee is the identity. Returns (set of hashes, observed)."""
+    names, off, count = [], 0, None
+    while True:
+        r = st.call(st.authored(st.G, st.G_inc, targets=["system/capability/issued/"],
+                                params=model.entity("system/tree/get-request", {"offset": off})))
+        d = r.result.get("data") if S.answered_ok(r) and r.result.get("type") == "system/tree/listing" else None
+        if not isinstance(d, dict) or not isinstance(d.get("entries"), dict):
+            return None, {"listing": _s(r), "offset": off}
+        count = d.get("count")
+        page = [k.rstrip("/").split("/")[-1] for k in d["entries"] if isinstance(k, str)]
+        names += page
+        off += len(page)
+        if not page or not isinstance(count, int) or off >= count:
+            break
+    named = set()
+    for n in names:
+        rr = st.tree_get("system/capability/issued/" + n)
+        dd = rr.result.get("data") if S.answered_ok(rr) and isinstance(rr.result.get("data"), dict) else {}
+        if dd.get("grantee") == ident_hash and isinstance(rr.result.get("content_hash"), bytes):
+            named.add(rr.result["content_hash"])
+    return named, {"records_listed": len(names), "count": count, "named": sorted(h.hex() for h in named)}
+
+
+def withdraw(st, ident_hash):
+    """A complete withdrawal (§6.2): E(ident; []) under G, then the naming, then revoke under G of every root named."""
+    ok, r, _ = configure_entry(st, ident_hash, [])
+    if not ok:
+        raise Skip("setup: the withdrawal's empty entry was not written and read back: %r" % (_s(r),))
+    named, o = name_roots(st, ident_hash)
+    if named is None:
+        raise Skip("setup: the listing of system/capability/issued/ under G was not read: %r" % (o,))
+    o["revokes"] = {h.hex(): st.revoke(h)[0] for h in sorted(named)}
+    return named, o
+
+
+def _x_get(seat, cap, inc, x, author=None):
+    return seat.call(seat.authored(cap, inc, author=author, targets=[x]))
+
+
+@item("CORE-WITHDRAWAL-EVERY-ROOT-1", SEC, "")
+def withdrawal_every_root(ctx):
+    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "configure", "system/capability/policy/x"),
+                         ("system/tree", "get", "system/capability/issued/x")])
+    seats, n = [], None
+
+    def seat(ident):
+        s_ = Seat(ctx, ident=ident, need_live=False)
+        seats.append(s_)
+        return s_
+    try:
+        r = area(st)
+        x = "%s/x" % r
+        hX = bind(st, x)["content_hash"]
+        D = {"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/%s/*" % (st.p, r)]},
+             "operations": {"include": ["get"]}}
+        D2 = {"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/%s/*" % (st.p, area(st))]},
+              "operations": {"include": ["get"]}}
+        REG = _reg_grant_t(st)
+        R, W, R2 = fresh(), fresh(), fresh()
+        for ident, g, nm in ((R, [REG, D], "E1(R)"), (R2, [D], "E(R2)")):
+            ok, rc, _ = configure_entry(st, ident.hash, g)
+            if not ok:
+                raise Skip("setup: %s was not written and read back: %r" % (nm, _s(rc)))
+        a = seat(R)
+        T1, i1 = a.G, a.G_inc
+        body = "%s/body" % r
+        rb = st.tree_put(body, model.entity("compute/literal", {"value": "cnf"}))
+        n_ = secrets.token_hex(4)
+        rr = reg(a, n_, cap=T1, inc=i1, manifest_extra={"expression_path": body})
+        if not (S.answered_ok(rb) and isinstance(rr, S.Response) and rr.status == 200):
+            raise Skip("setup: the handler body and reg(n, T1) were not both answered 200: %r" % ([_s(rb), _s(rr)],))
+        n = n_
+        configure_entry(st, R.hash, [REG, D, D2])          # the renew cannot return T1 (§4.2)
+        T2, i2 = _delivered(a.s.call(a.s.renew()))
+        T3, i3 = _delivered(a.request_mint([D]))
+        if T2 is None or T3 is None or len({T1["content_hash"], T2["content_hash"], T3["content_hash"]}) != 3:
+            raise Skip("setup: a renew and a request under T1 did not deliver two further roots for R, distinct "
+                       "from T1")
+        C, ic = a.child(T2, [D], grantee=W.hash)
+        w = seat(W)
+        a2 = seat(R2)
+        U, iu = a2.G, a2.G_inc
+        probes = {"T1": lambda: _x_get(a, T1, i1, x), "T2": lambda: _x_get(a, T2, i2, x),
+                  "T3": lambda: _x_get(a, T3, i3, x), "C": lambda: _x_get(w, C, ic + i2, x)}
+        ante = {k: f() for k, f in probes.items()}
+        ante_n, ante_u = _noop(st, n), _x_get(a2, U, iu, x)
+        aobs = {k: _s(v) for k, v in ante.items()}
+        aobs.update(noop_n=_s(ante_n), U=_s(ante_u))
+        if not all(S.answered_ok(v) and v.result.get("content_hash") == hX for v in list(ante.values()) + [ante_u]) \
+                or not isinstance(ante_n, S.Response) or ante_n.status == 403:
+            raise Skip("the antecedent (A_r/x under T1, T2, T3, C and U -> 200 witness hX; noop at n not 403) did not "
+                       "hold: %r" % (aobs,))
+        named, wobs = withdraw(st, R.hash)
+        after = {k: f() for k, f in probes.items()}
+        d_n = _noop(st, n)
+        nxt = seat(R)
+        ng = nxt.G["data"].get("grants") or []
+        u_after = _x_get(a2, U, iu, x)
+        nx2 = seat(R2)
+        u_next_D = D in (nx2.G["data"].get("grants") or [])
+    finally:
+        if n:
+            unreg(st, n)
+        for s_ in seats:
+            s_.close()
+        st.close()
+    want = {T1["content_hash"], T2["content_hash"], T3["content_hash"]}
+    arms = [("named", "PASS" if want <= named else "FAIL",
+             dict(wobs, roots={"T1": T1["content_hash"].hex(), "T2": T2["content_hash"].hex(),
+                               "T3": T3["content_hash"].hex()}, antecedent=aobs))]
+    for k in ("T1", "T2", "T3", "C"):
+        arms.append((k, *_exp(after[k], 403, "capability_revoked")))
+    arms.append(("handler", *_exp(d_n, 403, "permission_denied")))
+    stale = [g for g in (REG, D, D2) if g in ng]
+    arms.append(("next", "PASS" if not stale else "FAIL", {"next_token_grants": ng, "from_the_old_entry": stale}))
+    return arms_result(arms, ctl(True, S.answered_ok(u_after) and u_after.result.get("content_hash") == hX
+                                 and u_next_D and U["content_hash"] not in named,
+                                 {"U_after": _s(u_after), "R2_next_token_lists_D": u_next_D}),
+                       "every root named and revoked; each, the child and the handler ended; the next token is the "
+                       "floor's")
+
+
+@item("CORE-WITHDRAWAL-DELEGATE-1", SEC, "")
+def withdrawal_delegate(ctx):
+    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "configure", "system/capability/policy/x"),
+                         ("system/tree", "get", "system/capability/issued/x")])
+    seats, ns = [], []
+
+    def seat(ident):
+        s_ = Seat(ctx, ident=ident, need_live=False)
+        seats.append(s_)
+        return s_
+    try:
+        body = "%s/body" % area(st)
+        rb = st.tree_put(body, model.entity("compute/literal", {"value": "cnf"}))
+        if not S.answered_ok(rb):
+            raise Skip("setup: binding the handler body under G was not answered 200: %r" % (_s(rb),))
+        REG = _reg_grant_t(st)
+        R, S2 = fresh(), fresh()
+        for ident in (R, S2):
+            ok, rc, _ = configure_entry(st, ident.hash, [REG])
+            if not ok:
+                raise Skip("setup: an entry [REG] was not written and read back: %r" % (_s(rc),))
+        s2 = seat(S2)
+        a = seat(R)
+        L1, il1 = s2.child(s2.G, [REG], grantee=R.hash)
+        L2, il2 = s2.child(s2.G, [REG], grantee=R.hash)
+        h1, h2 = secrets.token_hex(4), secrets.token_hex(4)
+        regs = [reg(a, h1, cap=L1, inc=il1 + s2.G_inc, manifest_extra={"expression_path": body}),
+                reg(a, h2, cap=L2, inc=il2 + s2.G_inc, manifest_extra={"expression_path": body})]
+        ns = [h for h, rr in zip((h1, h2), regs) if isinstance(rr, S.Response) and rr.status == 200]
+        if len(ns) != 2:
+            raise Skip("setup: R's registers under L1 and L2 were not both answered 200: %r" % ([_s(x) for x in regs],))
+        ante = [_noop(st, h1), _noop(st, h2)]
+        if any(not isinstance(v, S.Response) or v.status == 403 for v in ante):
+            raise Skip("the antecedent (noop at H1 and H2 under G, not 403) did not hold: %r" % ([_s(v) for v in ante],))
+        served = lambda v, i: code(v) == code(ante[i]) and not (isinstance(v, S.Response) and v.status == 403)
+        nr, wr = withdraw(st, R.hash)
+        after_r = [_noop(st, h1), _noop(st, h2)]
+        ok_l1, rl1 = st.revoke(L1["content_hash"])
+        after_l1 = [_noop(st, h1), _noop(st, h2)]
+        nsx, wsx = withdraw(st, S2.hash)
+        after_s = _noop(st, h2)
+    finally:
+        for h in ns:
+            unreg(st, h)
+        for s_ in seats:
+            s_.close()
+        st.close()
+    arms = [("withdraw_R", "PASS" if served(after_r[0], 0) and served(after_r[1], 1) else "FAIL",
+             {"named": wr, "H1": _s(after_r[0]), "H2": _s(after_r[1]), "antecedent": [_s(v) for v in ante]}),
+            ("revoke_L1", "PASS" if S.refused_as(after_l1[0], 403, "permission_denied") and served(after_l1[1], 1)
+             else "FAIL", {"revoke_L1": rl1, "H1": _s(after_l1[0]), "H2": _s(after_l1[1])}),
+            ("withdraw_S", *_exp(after_s, 403, "permission_denied"))]
+    arms[2][2]["named"] = wsx
+    if not ok_l1:
+        arms[1] = ("revoke_L1", "SKIP", {"precondition": "revoke of L1 under G did not leave M(L1) bound", "revoke": rl1})
+    return arms_result(arms, ctl(True, S.refused_as(after_l1[0], 403, "permission_denied")
+                                 and S.refused_as(after_s, 403, "permission_denied"),
+                                 {"H1_after_revoke_L1": _s(after_l1[0]), "H2_after_withdraw_S": _s(after_s)}),
+                       "a withdrawal of R leaves what S delegated; L1's revoke ends H1 alone; S's withdrawal ends H2")
+
+
 @item("CORE-HANDSHAKE-DEAD-ENTRY-1", SEC, "")
 def handshake_dead_entry(ctx):
     TTL = 3600000
@@ -1250,3 +1615,50 @@ def existence_level2(ctx):
         ok = ok and rv_ctl == ["bound", "absent"]
     return arms_result(arms, ctl(True, ok, cobs),
                        "for a path the caller has no authority over, bound and unbound answer alike")
+
+
+@item("CORE-PATH-PEERS-LISTING-1", SEC, "security/path_check_peers_listing_omits_entry_scoped_away")
+def path_peers_listing(ctx):
+    """§6.3 check_path_permission: a grant whose `peers` does not include the peer under test is skipped
+    ("peers_scope = grant.peers or {include: [local_peer_id]}"), and the listing filter judges each entry with it."""
+    from ..chain import attenuated
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        p = st.p
+        r = area(st)
+        bind(st, r + "/open")
+        bind(st, r + "/secret")
+        Q = fresh().peer_id
+        A = {"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/cnf/*" % p],
+                                                                     "exclude": ["/%s/%s/secret" % (p, r)]},
+             "operations": {"include": ["get"]}}
+
+        def B(peers):
+            g = {"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/%s/secret" % (p, r)]},
+                 "operations": {"include": ["get"]}}
+            if peers is not None:
+                g["peers"] = {"include": [peers]}
+            return g
+        for v in (Q, "*"):
+            if not attenuated({"grants": [A, B(v)]}, {"grants": st.G["data"].get("grants", [])}, p, p, p):
+                raise Skip("precondition: a grant naming %r in `peers` is not inside G (G's peers do not include "
+                           "'*'), so a refusal could be the chain's" % v)
+        res = {}
+        for k, v in (("q", Q), ("absent", None), ("star", "*")):
+            R, iR = st.child(st.G, [A, B(v)], check=False)
+            res[k] = st.call(st.authored(R, st.G_inc + iR, targets=[r + "/"]))
+    finally:
+        st.close()
+
+    def listed(x):
+        d = x.result.get("data") if S.answered_ok(x) and isinstance(x.result.get("data"), dict) else {}
+        ent = d.get("entries")
+        return (sorted(ent) if isinstance(ent, dict) else None), d.get("count")
+    ent, cnt = listed(res["q"])
+    ok = ent is not None and "open" in ent and "secret" not in ent and cnt == len(ent)
+    ctl_ok = all("secret" in (listed(res[k])[0] or []) for k in ("absent", "star"))
+    return Result("PASS" if ok else "FAIL", "the entry only a grant scoped to another peer covers is omitted, and not "
+                  "counted" if ok else "the listing named or counted the entry scoped away",
+                  {"entries": ent, "count": cnt, "answer": _s(res["q"])},
+                  ctl(True, ctl_ok, {k: listed(res[k])[0] for k in ("absent", "star")}))

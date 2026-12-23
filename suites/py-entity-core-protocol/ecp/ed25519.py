@@ -177,3 +177,34 @@ def order8_point():
 
 def add_enc(Pb, Q):
     return point_compress(_add(point_decompress(Pb), Q))
+
+
+NONCANON_IDENTITY = (p + 1).to_bytes(32, "little")   # y = p + 1: the neutral point, its y not below p
+
+
+def no_point_enc():
+    """32 bytes, y below p and sign 0, for which no x is on the curve (§7.3, "decodes to no point")."""
+    y = 2
+    while _recover_x(y, 0) is not None:
+        y += 1
+    return y.to_bytes(32, "little")
+
+
+def order8_enc():
+    return point_compress(order8_point())
+
+
+def equation_holds(Ab, msg, signature, cofactor=1):
+    """Whether [c·S]B = [c]R + [c·k]A, decoding A and R leniently (y reduced mod p, small order allowed): the
+    suite's own check that a refused construction is refused for the reason its arm names, and for no other."""
+    def lenient(b):
+        y = int.from_bytes(b, "little")
+        sign, y = y >> 255, (y & ((1 << 255) - 1)) % p
+        x = _recover_x(y, sign)
+        return None if x is None else (x, y, 1, x * y % p)
+    A, R = lenient(Ab), lenient(signature[:32])
+    if A is None or R is None:
+        return False
+    S = int.from_bytes(signature[32:], "little") % L
+    k = int.from_bytes(_sha512(bytes(signature[:32]) + bytes(Ab) + msg), "little") % L
+    return _equal(_mul(cofactor, _mul(S, G)), _mul(cofactor, _add(R, _mul(k, A))))

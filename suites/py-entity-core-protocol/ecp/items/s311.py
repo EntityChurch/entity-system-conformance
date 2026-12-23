@@ -612,6 +612,37 @@ def keytype_granter(ctx):
                   ctl(True, S.refused_as(rc, 403, "capability_denied"), {"ed25519_granter_bad_signature": _s(rc)}))
 
 
+@item("CORE-CHAIN-LINK-TYPE-1", SEC, "security/chain_presented_entity_of_another_type_403_capability_denied (arm l), "
+      "security/chain_parent_link_of_another_type_403_capability_denied (arm m)")
+def chain_link_type(ctx):
+    """§5.5: "Every entity a chain collects is a `system/capability/token` [MUST]." A token's own fields, signed by its
+    granter, under type primitive/any: (l) as the presented capability, (m) as the middle link."""
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        e0 = st.C0()
+
+        def link(t):
+            c, _ = st.child(st.G, [e0], check=False)
+            X = model.entity(t, c["data"])
+            return X, [X, sig(X["content_hash"], st.S), st.S.peer]
+        res, ctl_res = {}, {}
+        for k, t in (("l", "primitive/any"), ("l_ctl", TOKEN)):
+            X, iX = link(t)
+            (res if k == "l" else ctl_res)["l"] = st.call(st.probe_env(X, st.G_inc + iX))
+        for k, t in (("m", "primitive/any"), ("m_ctl", TOKEN)):
+            X, iX = link(t)
+            L, iL = st.child(X, [e0], check=False)
+            (res if k == "m" else ctl_res)["m"] = st.call(st.probe_env(L, st.G_inc + iX + iL))
+    finally:
+        st.close()
+    arms = [(k,) + _exp(res[k], 403, "capability_denied") for k in ("l", "m")]
+    own = {k: "differed" if st.probe_ok(ctl_res[k]) else "same" for k in ("l", "m")}
+    return arms_result(arms, ctl(True, all(v == "differed" for v in own.values()),
+                                 {k: _s(v) for k, v in ctl_res.items()}),
+                       "a link of another type is 403 capability_denied", arm_controls=own)
+
+
 @item("CORE-CHAIN-ATTENUATION-SCOPE-1", SEC, "")
 def chain_attenuation_scope(ctx):
     B = ctx.ident2

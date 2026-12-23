@@ -318,6 +318,49 @@ def tree_delete(ctx):
         t.close()
 
 
+@item("CORE-TREE-PUT-TRAILING-SLASH-1", SEC, "tree_operations/core_effective_put_trailing_slash_malformed")
+def tree_put_trailing_slash(ctx):
+    """§3.3, the 400 row: "an operation that targets a binding answers the same where that entry ends in `/`, which
+    names a listing and never a binding (§1.4)" — `400 malformed_resource`."""
+    t = Tree(ctx)
+    try:
+        L = t.L()
+        r = t.put(L + "/x/", t.E1)
+        rc = t.put(L + "/x", t.E1)
+    finally:
+        t.close()
+    ok = _code(r, 400, "malformed_resource")
+    return Result("PASS" if ok else "FAIL", "a put whose single target ends in / is 400 malformed_resource" if ok else
+                  "not 400 malformed_resource", _s(r), ctl(True, S.answered_ok(rc), {"put_without_slash": _s(rc)}))
+
+
+@item("CORE-TREE-DELETION-MARKER-1", SEC, "tree_operations/core_tree_deletion_marker_is_ordinary_binding")
+def tree_deletion_marker(ctx):
+    """§9.5: "The tree layer interprets no entity type: a marker put at a path is an ordinary binding." A
+    system/deletion-marker put at a path is bound like any entity (CSF-131 records the type system's live-tree line)."""
+    DM = model.entity("system/deletion-marker", {})
+    t = Tree(ctx)
+    try:
+        L = t.L()
+        rp = t.put(L + "/m", DM)
+        rg = t.get(L + "/m")
+        rl = t.get(L + "/")
+        # the control: a real deletion at L/n, which the marker's binding MUST NOT look like
+        t.put(L + "/n", t.E1)
+        rd = t.put(L + "/n")              # entity absent (§6.3 "absent or null"): the null form is go's open defect
+        rdg = t.get(L + "/n")
+    finally:
+        t.close()
+    ent = _data(rl).get("entries")
+    arms = [_arm("put", S.answered_ok(rp), answer=_s(rp)),
+            _arm("get", _is_entity(rg, DM), answer=_s(rg)),
+            _arm("listing", _is_listing(rl) and isinstance(ent, dict) and "m" in ent,
+                 keys=sorted(ent) if isinstance(ent, dict) else None)]
+    return arms_result(arms, ctl(True, S.answered_ok(rd) and isinstance(rdg, S.Response) and rdg.status == 404,
+                                 {"deleted_get": _s(rdg)}),
+                       "a deletion marker put at a path is an ordinary binding")
+
+
 def _is_listing(r):
     return S.answered_ok(r) and _res(r).get("type") == "system/tree/listing"
 

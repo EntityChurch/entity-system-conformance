@@ -5,6 +5,7 @@ import secrets
 import time
 
 from .. import model, plain, session as S
+from ..chain import fresh
 from . import Result, Skip, arms_result, ctl, established, item, combine
 
 SEC = "3.4"
@@ -532,6 +533,82 @@ def response_request_id(ctx):
     return arms_result(arms, ctl(False, None, None, "none at the peer (an authoring invariant); three distinct "
                                  "request_ids in flight discriminate"), "each response carries its request's request_id")
 
+
+
+def _forgery(env, me, kind, value):
+    """The first reply to the peer's reentrant `echo`: a response carrying `value` (not the call's own) that fails
+    §3.3's acceptance in the one way `kind` names, or, `valid`, passes it (the control)."""
+    d = env["root"]["data"]
+    rid = d.get("request_id", "")
+    params = d.get("params") if isinstance(d.get("params"), dict) else {}
+    res = model.entity(params.get("type", "primitive/any"), value)
+    data = {"request_id": rid, "status": 200, "result": res, "request": model.name_of(env)}
+    if kind == "never_sent":
+        data["request"] = b"\x00" + secrets.token_bytes(32)
+    elif kind == "no_request":
+        del data["request"]
+    elif kind == "refusal_no_request":
+        data = {"request_id": rid, "status": 403, "code": "capability_denied", "message": "cnf"}
+    root = model.entity(S.RESPONSE, data)
+    h = root["content_hash"]
+    if kind == "unsigned":
+        ents = [me.peer]
+    elif kind == "other_key":
+        X = fresh()
+        ents = [X.peer, X.signature_entity(h)]
+    elif kind == "altered":
+        sg = bytearray(me.sign_hash(h))
+        sg[5] ^= 0x01
+        ents = [me.peer, me.signature_entity(h, sig=bytes(sg))]
+    else:
+        ents = [me.peer, me.signature_entity(h)]
+    return model.make_envelope(root, ents)
+
+
+ACCEPT_KINDS = ("unsigned", "other_key", "altered", "never_sent", "no_request", "refusal_no_request")
+
+
+@item("CORE-RESPONSE-ACCEPTANCE-1", SEC, "security/caller_discards_a_response_that_fails_acceptance")
+def response_acceptance(ctx):
+    from .s321 import _dispatch, _echo_reply, _is_echo, _not_installed, _pipeline, _reentry_cred, _relayed, _session
+    out = {}
+    for kind in ACCEPT_KINDS + ("valid",):
+        me = fresh()
+        s = _session(ctx, me)
+        v, vf = {"cnf": secrets.token_hex(8)}, {"cnf": secrets.token_hex(8), "forged": kind}
+        seen = []
+
+        def serve(env, me=me, kind=kind, vf=vf, seen=seen):
+            ok, d = _is_echo(env, me)
+            seen.append(bool(ok))
+            return [_forgery(env, me, kind, vf), _echo_reply(env, me)] if ok else None
+        try:
+            e = _dispatch(s, me, v, _reentry_cred(s, me))
+            names, got, other = _pipeline(s, [e], S.T_RESPONSE * 4, serve=serve)
+        finally:
+            s.close()
+        r = got.get(names[0], (None,))[0]
+        miss = _not_installed(r)
+        if miss is not None:
+            return miss
+        st, data = _relayed(r)
+        out[kind] = {"r": r, "status": st, "data": data, "v": v, "vf": vf, "calls": len(seen), "other": other[:3]}
+    arms = []
+    for kind in ACCEPT_KINDS:
+        o = out[kind]
+        honest = S.answered_ok(o["r"]) and o["status"] == 200 and o["data"] == o["v"]
+        obs = {"answer": S.ev_summary(o["r"]) if o["r"] is not None else None, "inner_status": o["status"],
+               "relayed": "honest" if o["data"] == o["v"] else "forged" if o["data"] == o["vf"] else o["data"],
+               "reentrant_calls": o["calls"]}
+        if not o["calls"]:
+            arms.append((kind, "inconclusive", dict(obs, why="the dispatch never reached the suite")))
+        else:
+            arms.append((kind, "PASS" if honest else "FAIL", obs))
+    c = out["valid"]
+    took_first = S.answered_ok(c["r"]) and c["status"] == 200 and c["data"] == c["vf"]
+    return arms_result(arms, ctl(True, took_first, {"valid_first_reply_relayed": took_first,
+                                                    "answer": S.ev_summary(c["r"]) if c["r"] is not None else None}),
+                       "each forged response discarded, the request outstanding, the honest echo relayed")
 
 @item("CORE-ORDER-SIGNATURE-FIRST-1", SEC, "session_layer/session_order_expired_bad_signature_401")
 def order_signature_first(ctx):

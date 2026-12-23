@@ -134,27 +134,33 @@ class Contract(unittest.TestCase):
 
 
 class StrictConstructions(unittest.TestCase):
-    """CORE-SIGNATURE-STRICT-1's arms, judged by the suite's own §7.3 verifier: each refused arm is refused and (mo)
-    verifies, so the constructions are what the item names."""
+    """CORE-SIGNATURE-STRICT-1's cases, judged by the suite's own §7.3 verifier: each refused case is refused and
+    (mo) verifies; and each refused case is refused for the rule it names, not by the equation failing — the
+    cofactorless equation (lenient decoding, s reduced mod L) holds for every case but (npa), (npr), (mr), (cf),
+    and (mr), (cf) satisfy the cofactored one, so a verifier lenient on exactly that rule would accept them."""
 
     def test_arms(self):
         import secrets
-        from ecp import chain, ed25519 as E
+        from ecp import ed25519 as E
         from ecp.items import s310
-        L = E.L
         Sx = model.Identity(secrets.token_bytes(32))
         M = model.content_hash("test/x", {"n": 1})
-        good = Sx.sign_hash(M)
-        self.assertTrue(E.verify(Sx.public, M, good))
-        self.assertFalse(E.verify(Sx.public, M, chain.s_plus_l(good)))
-        a = E.secret_scalar(Sx.seed)
-        k = E.k_full(E.IDENTITY_ENC, Sx.public, M) % L
-        self.assertFalse(E.verify(Sx.public, M, E.IDENTITY_ENC + (k * a % L).to_bytes(32, "little")))
-        r = 12345
-        self.assertFalse(E.verify(E.IDENTITY_ENC, M, E.base_mul(r) + r.to_bytes(32, "little")))
+        self.assertTrue(E.verify(Sx.public, M, Sx.sign_hash(M)))
         B0, Bm = s310._strict_parts(None, None)
-        self.assertFalse(E.verify(Bm.public, M, s310._mixed_sig(Bm, M, False)))
-        self.assertTrue(E.verify(Bm.public, M, s310._mixed_sig(Bm, M, True)))
+        cases = s310._strict_cases(Sx, B0, Bm)
+        self.assertEqual([c[0] for c in cases],
+                         ["sl", "id", "nca", "npa", "a8", "as", "rs", "ncr", "npr", "mr", "cf", "mo"])
+        equation_fails = {"npa": None, "npr": None, "mr": 8, "cf": 8}
+        for name, K, served in cases:
+            for _ in range(3):         # fresh randomness each time
+                sg = K.fn(M)
+                self.assertEqual(E.verify(K.public, M, sg), served, name)
+                if name in equation_fails:
+                    self.assertFalse(E.equation_holds(K.public, M, sg), name)
+                    if equation_fails[name]:
+                        self.assertTrue(E.equation_holds(K.public, M, sg, cofactor=8), name)
+                else:
+                    self.assertTrue(E.equation_holds(K.public, M, sg), name)
 
 
 class ControlRule(unittest.TestCase):

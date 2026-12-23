@@ -57,6 +57,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - New, `CORE-VARINT-ONE-ENCODING-1`: a format-code varint has one encoding (§7.3). A minimal nine-byte code names a
     format the peer does not run; a ten-byte or non-minimal one is malformed. Scored as an `included` key, as the
     `capability`, and as a link's `parent`, each at the code that site's rule gives.
+  - New: `CORE-TREE-PUT-TRAILING-SLASH-1` (a `put` whose single target ends in `/` is `400 malformed_resource`, §3.3)
+    and `CORE-TREE-DELETION-MARKER-1` (a `system/deletion-marker` put at a path is an ordinary binding, §9.5). The
+    type system's §4.9 says the live tree MUST NOT hold a marker; the item follows the core, and finding CSF-131 asks
+    which governs a caller's `put`.
+  - New, `CORE-CHAIN-LINK-TYPE-1`: a token's fields under another type are refused `403 capability_denied`, whether
+    presented or as a middle link (§5.5: every entity a chain collects is a `system/capability/token`).
+  - New, `CORE-PATH-PEERS-LISTING-1`: a listing omits, and does not count, an entry that only a grant scoped by `peers`
+    to another peer covers (§6.3 `check_path_permission`).
 - **Breaking?** Yes. Six item ids are retired, so a result keyed to one of them is not produced again; it still
   means what it meant at the text it read.
 - **0.9**: four sections of group 3.

@@ -35,7 +35,8 @@ answer plays no part. Reported as a count beside the table. Guarded: if one ever
 is printed as a warning, because then it is not a self-test.
 
 HELD FOR A RULING: the checks in HELD, each with why only a ruling can move it — our item cannot score the peer until
-the text decides, or (kind `draft`) because validate-peer measures a proposal the pinned text has not folded. FOR ADJUDICATION: the checks in ADJUDICATE, where our item and validate-peer disagree on a peer and the
+the text decides, or (kind `draft`) because validate-peer measures a proposal the pinned text has not folded, or (kind
+`oracle-inconclusive`) because validate-peer itself scores it at no peer, the text defining no surface to measure through. FOR ADJUDICATION: the checks in ADJUDICATE, where our item and validate-peer disagree on a peer and the
 text decides between them, so the disagreement goes to the architecture seat as one between two instruments. Both stay in
 the count. Each entry is CHECKED against the run: a held check must be one we could not score at a peer validate-peer
 measured, and an adjudicated one must disagree. An entry the run does not bear out is to do, listed with its reason, and
@@ -84,6 +85,9 @@ HELD = {
     # reads it otherwise, on a question only a ruling answers (not one the text decides: that is ADJUDICATE). kind
     # `draft`: validate-peer measures an unfolded proposal, which is no obligation of the pinned text; held while no item
     # names it (an item joined to a draft would score a rule the text does not make), and cleared when the draft folds.
+    # kind `oracle-inconclusive`: validate-peer gives no PASS/WARN/FAIL at any peer in the run, because the text defines
+    # no surface through which the obligation can be observed; held while that stays so and no item names it. A run in
+    # which validate-peer scores it at any peer makes it ours.
     # Every 12-07 entry was ruled by arch `-08-q` and the checks rewritten to the rulings (go e34e032c); run n
     # (0.8.4.14) bears out none of them, so they are gone. History: this file at 06a75ed.
     "capability/revoke_rejects_zero_token": ("disagree",
@@ -110,6 +114,14 @@ HELD = {
         ("request_under_no_delegation_refused", 1), ("configure_under_no_delegation_refused", 2),
         ("request_carries_the_depth_that_remains", 3), ("request_lifetime_within_the_ttl", 4),
         ("request_depth_from_an_ancestor", 5), ("handshake_under_a_configured_entry_carries_its_depth", 6))},
+    # core -F (folded): validate-peer INCONCLUSIVE at every peer, "the target exposes no naming of an identity's roots
+    # that this harness can call" (run u). For arch: define a naming surface, or rule the obligation not wire-testable.
+    "security/withdrawal_naming_counts_an_entry_its_readers_refuse": ("oracle-inconclusive",
+        "core `-F` Am. 2 §11.4 F-10: validate-peer INCONCLUSIVE at every peer — the core defines no surface that names an "
+        "identity's roots. Needs a naming surface, or a ruling that the obligation is not wire-testable"),
+    "security/withdrawal_reaches_what_a_dropped_record_leaves": ("oracle-inconclusive",
+        "core `-F` Am. 1 §10.3 F-8: as F-10, and a listing of `system/capability/issued/` cannot name a root whose "
+        "record is gone"),
 }
 
 ADJUDICATE = {
@@ -186,12 +198,14 @@ def score(items: dict, floor_checks: set, modes: list[tuple[dict, dict]]) -> dic
     compared_at: dict[str, set] = {}
     measured_at: dict[str, set] = {}
     disagree_at: dict[str, set] = {}
+    oracle_scored: set = set()     # checks validate-peer gave a PASS/WARN/FAIL at some peer, item or none
     for oracle, runs in modes:
         for peer, (rep, prov) in oracle.items():
             v = runs.get(peer)
             if v is None:
                 continue
             checks = {f"{c['category']}/{c['name']}": idf.oracle_outcome(c) for c in rep.get("checks", [])}
+            oracle_scored |= {oc for oc, o in checks.items() if o in ("PASS", "WARN", "FAIL")}
             okey = idf.build_key(prov.get("peer")) if prov else None
             same = okey is not None and None not in okey and idf.build_key(v.get("posture")) == okey
             res = {r["item_id"]: r for r in v.get("results", [])}
@@ -241,10 +255,14 @@ def score(items: dict, floor_checks: set, modes: list[tuple[dict, dict]]) -> dic
                 held.add(oc)
             elif HELD[oc][0] == "draft" and oc not in full and oc not in part:
                 held.add(oc)
+            elif HELD[oc][0] == "oracle-inconclusive" and oc not in oracle_scored and oc not in full and oc not in part:
+                held.add(oc)
             else:
                 misheld[oc] = (f"held as {HELD[oc][0]}, but " + (
                     "nothing disagrees in this run" if HELD[oc][0] == "disagree" else
                     "an item names it, and a draft is no obligation of the pinned text" if HELD[oc][0] == "draft" else
+                    ("validate-peer scored it at a peer in this run" if oc in oracle_scored else "an item names it")
+                    if HELD[oc][0] == "oracle-inconclusive" else
                     "our item disagrees at " + ", ".join(sorted(disagree_at[oc])) if disagree_at.get(oc) else
                     "the run shows no peer validate-peer measured and we did not"))
         elif oc in ADJUDICATE:
@@ -547,13 +565,22 @@ def self_test_() -> int:
     expect("a check held as a draft that an item names is ours, not held, even agreeing",
            "x/a" in S["misheld"] and "x/a" not in S["held"])
     del HELD["x/e"], HELD["x/a"]
+    o_in = {p: rep(*[(c, "PASS") for c in ("x/a", "x/b", "x/c", "x/d")], ("x/f", "INCONCLUSIVE")) for p in ("p1", "p2")}
+    HELD["x/f"] = ("oracle-inconclusive", "planted")
+    S = score(items, set(), [(o_in, su)])
+    expect("a check validate-peer scores at no peer, no item naming it, held as oracle-inconclusive is held", "x/f" in S["held"])
+    o_in["p2"] = rep(*[(c, "PASS") for c in ("x/a", "x/b", "x/c", "x/d", "x/f")])
+    S = score(items, set(), [(o_in, su)])
+    expect("an oracle-inconclusive hold validate-peer scored at one peer is ours, not held",
+           "x/f" in S["misheld"] and "x/f" not in S["held"])
+    del HELD["x/f"]
     expect("validate-peer FAIL at a peer refuses the run",
            preflight("aa", [("m", {"p1": rep(("x/a", "FAIL"), failed=1)}, {"p1": ver()})]))
     expect("a verdict that read another check set refuses the run", preflight("bb", [("m", {"p1": rep()}, {"p1": ver()})]))
     expect("a peer with an oracle report and no verdict refuses the run", preflight("aa", [("m", {"p1": rep(), "p2": rep()}, {"p1": ver()})]))
     expect("a clean run is not refused", not preflight("aa", [("m", {"p1": rep()}, {"p1": ver()})]))
     print(f"parity self-test: {'OK' if ok else 'FAILED'} — planted: an arm PASS under a `same` control, a shortfall peer, "
-          "a held check the run does not bear out, an adjudication that agrees, an agreement that cannot fail, a draft held and a draft an item names, an oracle FAIL, a foreign check-set "
+          "a held check the run does not bear out, an adjudication that agrees, an agreement that cannot fail, a draft held and a draft an item names, an oracle-inconclusive hold either way, an oracle FAIL, a foreign check-set "
           "digest, a missing verdict")
     return 0 if ok else 1
 

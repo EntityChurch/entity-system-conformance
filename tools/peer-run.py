@@ -145,15 +145,21 @@ def image_id(ref: str) -> str:
 # ── build ──────────────────────────────────────────────────────────────────────────────────────────
 
 
-def build(name: str, allow_dirty: bool):
+def build(name: str, allow_dirty: bool, ref: str = "HEAD"):
+    """`ref` rebuilds a commit other than the checkout's HEAD (a frozen run's build whose image is gone), by
+    `git archive <ref>`: read-only in the peer's tree, and its checkout is not moved."""
     p = peer(name)
     root = p["root"]
     if not (root / ".git").exists():
         die(f"could not look: no repository at {root}", 2)
-    commit = git(root, "rev-parse", "HEAD")
+    commit = git(root, "rev-parse", "--verify", ref + "^{commit}")
+    if ref != "HEAD" and p["kind"] != "ground-up":
+        die(f"{name} is built from its live tree, so --commit cannot rebuild it", 2)
     dirty = [l for l in git(root, "status", "--porcelain").splitlines() if l.strip()]
     # A ground-up peer is built from `git archive HEAD`: uncommitted edits cannot reach it, and the commit pins it.
     # A keystone host is built from the LIVE tree (its build reads untracked artifacts), so there dirt is identity.
+    if ref != "HEAD":
+        print(f"   {p['repo']}: built from {commit[:12]}, not the checkout's HEAD; the checkout is not touched")
     if p["kind"] == "ground-up" and dirty:
         print(f"   {p['repo']}: {len(dirty)} uncommitted path(s) in the checkout, EXCLUDED by git archive")
         excluded, dirty = dirty, []
@@ -186,12 +192,12 @@ def build(name: str, allow_dirty: bool):
         tag = f"localhost/cnf-{name}:{commit[:12]}"
         print(f"== build {name} @ {commit[:12]} -> {tag}")
         if p.get("build") == "go-outside-buildah":
-            build_go_outside_buildah(root, d, tag)
+            build_go_outside_buildah(root, d, tag, commit)
             ident.update(image=tag, image_id=image_id(tag), built_with="go-outside-buildah")
             write_record(d / "IDENTITY.diag", ident)
             print(f"   {name}: {ident['image_id'][:12]} recorded in {d/'IDENTITY.diag'}")
             return
-        arch = subprocess.Popen(["git", "-C", str(root), "archive", "--format=tar", "HEAD"], stdout=subprocess.PIPE)
+        arch = subprocess.Popen(["git", "-C", str(root), "archive", "--format=tar", commit], stdout=subprocess.PIPE)
         argv = ["podman", "build", "-q", "-t", tag, "-f", "Dockerfile"]
         if p.get("target"):
             argv += ["--target", p["target"]]
@@ -204,14 +210,14 @@ def build(name: str, allow_dirty: bool):
     print(f"   {name}: {ident.get('image_id', '')[:12] or ''} recorded in {d/'IDENTITY.diag'}")
 
 
-def build_go_outside_buildah(root: Path, d: Path, tag: str):
+def build_go_outside_buildah(root: Path, d: Path, tag: str, commit: str):
     """core-go's Dockerfile, its two stages run by hand. On this host buildah's persistent `/go/pkg/mod` cache
     mount is stale and every module resolves to "no required module provides package"; a plain container with a
     cache of OUR OWN builds the same tree. Same base images, same build command, same runtime layout."""
     src, cache, bins = d / "src", d / "gocache", d / "gobin"
     sh(["rm", "-rf", str(src), str(bins)])
     src.mkdir(parents=True); bins.mkdir(); cache.mkdir(exist_ok=True)
-    arch = subprocess.Popen(["git", "-C", str(root), "archive", "--format=tar", "HEAD"], stdout=subprocess.PIPE)
+    arch = subprocess.Popen(["git", "-C", str(root), "archive", "--format=tar", commit], stdout=subprocess.PIPE)
     sh(["tar", "-x", "-C", str(src)], stdin=arch.stdout)
     arch.wait()
     sh(["podman", "run", "--rm", *NOLABEL, "-v", f"{src}:/src", "-v", f"{cache}:/cache", "-v", f"{bins}:/out",
@@ -486,6 +492,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     b = sub.add_parser("build"); b.add_argument("peers", nargs="+"); b.add_argument("--allow-dirty", action="store_true")
+    b.add_argument("--commit", default="HEAD", help="build this commit of the peer's repo, not its checkout's HEAD")
     u = sub.add_parser("up"); u.add_argument("peer"); u.add_argument("--channel", default="plain", choices=["plain", "ecs"])
     u.add_argument("--posture", default="open")
     pa = sub.add_parser("partner"); pa.add_argument("peer"); pa.add_argument("other")
@@ -511,7 +518,7 @@ def main():
             print(f"{n:10} {p['lineage']:32} {'built' if built else '-':6} {'UP' if isup else ''}")
     elif a.cmd == "build":
         for n in a.peers:
-            build(n, a.allow_dirty)
+            build(n, a.allow_dirty, a.commit)
     elif a.cmd == "up":
         up(a.peer, a.channel, a.posture)
     elif a.cmd == "partner":

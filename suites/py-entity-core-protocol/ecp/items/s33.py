@@ -317,7 +317,8 @@ def _earlier_live_control(ctx, s, tok, ident):
                 "P_under_self_minted": S.ev_summary(p)})
 
 
-def _earlier_live(ctx, via_renew):
+def _earlier_live(ctx, mode):
+    """mode: 'authenticate' (a fresh session's mint), 'renew' (on A), 'renew_other' (on a second session B)."""
     from ..chain import Seat, configure_entry, fresh
     from .s310 import _Ep, _Ex, _need_configure
     ident = fresh()                                # no other item's handshake shares this identity
@@ -336,6 +337,13 @@ def _earlier_live(ctx, via_renew):
     s2 = None
     try:
         t1 = s.token
+        t2 = None
+        if mode == "renew_other":                  # B, before the entry narrows: T2 may be T1 (§4.2)
+            s2 = S.Session(ctx)
+            why = s2.establish(ident)
+            if why:
+                raise Skip("setup: session B: " + why)
+            t2 = s2.token["content_hash"]
         h1 = t1["content_hash"]
         exp = t1.get("data", {}).get("expires_at")
         if isinstance(exp, int) and not isinstance(exp, bool):
@@ -346,8 +354,8 @@ def _earlier_live(ctx, via_renew):
         ok2, r2, _ = configure_entry(st, ident.hash, [_Ep(st)])
         if not ok2:
             raise Skip("setup: I's entry narrowed to E2 was not written and read back: %r" % (S.ev_summary(r2),))
-        if via_renew:
-            rn = s.call(s.renew())
+        if mode != "authenticate":
+            rn = (s2 if mode == "renew_other" else s).call((s2 if mode == "renew_other" else s).renew())
             if not (S.answered_ok(rn) and rn.result.get("type") == GRANT):
                 raise Skip("setup: the renew was not answered 200 with a grant, so nothing was minted: %r"
                            % (S.ev_summary(rn),))
@@ -358,8 +366,9 @@ def _earlier_live(ctx, via_renew):
             if why:
                 raise Skip("setup: session B: " + why)
             th = s2.token["content_hash"]
-        obs = {"T1": h1.hex(), "T2": th.hex() if isinstance(th, bytes) else th,
-               "mint_at": "renew" if via_renew else "authenticate"}
+        obs = {"T1": h1.hex(), "minted": th.hex() if isinstance(th, bytes) else th, "mint_at": mode}
+        if t2 is not None:
+            obs["T2_on_B"] = t2.hex()
         if th == h1:
             return Result("inconclusive", "T2 = T1 after I's entry changed scope: nothing was minted, so the item "
                           "measured nothing (§4.2 lets a granter return an earlier token only if it grants the same "
@@ -370,7 +379,8 @@ def _earlier_live(ctx, via_renew):
         if S.answered_ok(r):
             out, msg = "PASS", "T1 still answers 200 after a fresh mint for its identity"
         elif S.refused_as(r, 403, "capability_revoked"):
-            out, msg = "FAIL", "the mint revoked T1: P under T1 is 403 capability_revoked (§4.2: a mint revokes nothing)"
+            out, msg = "FAIL", ("the mint revoked T1: P under T1 is 403 capability_revoked (§4.2: a mint revokes nothing)"
+                                + ("; the renew was on another session" if mode == "renew_other" else ""))
         elif S.refused_as(r, 403, "capability_denied"):
             out, msg = "inconclusive", ("P under T1 is 403 capability_denied after the mint: T1's record is gone, and the "
                                         "wire does not show whether it was dropped because of the mint (§4.2 forbids) "
@@ -389,12 +399,17 @@ def _earlier_live(ctx, via_renew):
 @item("CORE-GRANT-EARLIER-LIVE-1", SEC, "security/handshake_token_scope_change_leaves_earlier_live, "
       "security/handshake_token_renewal_leaves_earlier_live (its fresh authenticate conjunct)")
 def grant_earlier_live_1(ctx):
-    return _earlier_live(ctx, False)
+    return _earlier_live(ctx, "authenticate")
 
 
 @item("CORE-GRANT-EARLIER-LIVE-2", SEC, "security/handshake_token_renewal_leaves_earlier_live (its renew conjunct)")
 def grant_earlier_live_2(ctx):
-    return _earlier_live(ctx, True)
+    return _earlier_live(ctx, "renew")
+
+
+@item("CORE-GRANT-EARLIER-LIVE-3", SEC, "security/renew_on_one_session_reaches_no_other")
+def grant_earlier_live_3(ctx):
+    return _earlier_live(ctx, "renew_other")
 
 
 @item("CORE-RENEW-GRANT-1", SEC, "session_layer/session_renew_returns_current_grant")

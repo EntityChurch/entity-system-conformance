@@ -851,6 +851,24 @@ def member_stated_minimums(ctx):
                        "targets: [] and request_id: \"\" refused at member types, named")
 
 
+@item("CORE-MEMBER-REQUIRED-ABSENT-1", SEC, "session_layer/session_member_types_absent_required_member_invalid_request")
+def member_required_absent(ctx):
+    b = Bench(ctx, "required")
+    A = ctx.ident
+    arms = []
+    try:
+        for m in ("request_id", "uri", "operation", "params"):
+            e = reroot(b.s, b.R(), A, **{m: DEL})
+            arms.append((m,) + score_named(b.env(e), e, 400, "invalid_request"))
+            b.fresh()
+        R = b.R()
+        rr = b.s.call(R)
+    finally:
+        b.close()
+    return arms_result(arms, ctl(True, b.ok(rr, R), {"R": S.ev_summary(rr)}),
+                       "request_id, uri, operation, params each absent: 400 invalid_request at member types, named")
+
+
 @item("CORE-MEMBER-EXTENSION-NOT-CORE-1", SEC, "session_layer/session_amend_d9_extension_member_not_core_typed")
 def member_extension_not_core(ctx):
     b = Bench(ctx, "extmember")

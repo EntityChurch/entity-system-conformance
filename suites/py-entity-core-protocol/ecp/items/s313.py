@@ -487,6 +487,28 @@ def cap_mint_grants_form(ctx):
                        "a malformed grants: 400 invalid_request, before the subset bound, nothing written")
 
 
+@item("CORE-CAP-REQUEST-NEVER-MATCH-1", SEC, "")
+def cap_request_never_match(ctx):
+    c = Cap(ctx)
+    st = c.st
+    try:
+        st.antecedent()
+        e = c.E_get
+        un = "*/cnf/x"
+        asks = {"ri": dict(e, resources={"include": [un]}),
+                "re": dict(e, resources=dict(e["resources"], exclude=[un])),
+                "hi": dict(e, handlers={"include": [un]})}
+        res = {k: c.request([g]) for k, g in asks.items()}
+        w = dict(e, resources=dict(e["resources"], exclude=["/*/cnf/x"]))
+        rw = c.request([w])
+    finally:
+        c.close()
+    arms = [(k,) + _exp(res[k], 400, "invalid_path") for k in asks]
+    ok = grants_are(rw, [w])
+    return arms_result(arms, ctl(True, ok, {"w": _s(rw), "w_grants_as_asked": ok}),
+                       "a request whose handlers or resources pattern cannot match: 400 invalid_path")
+
+
 @item("CORE-CAP-DELEGATE-REMOTE-1", SEC, "")
 def cap_delegate_remote(ctx):
     c = Cap(ctx)
@@ -1082,6 +1104,22 @@ def cap_revoke_zero_token(ctx):
 
 
 # ================================================================ paths the handler writes
+
+@item("CORE-CAP-REVOKE-TOKEN-MALFORMED-1", SEC, "")
+def cap_revoke_token_malformed(ctx):
+    c = Cap(ctx, need=[("system/capability", "revoke", "system/capability/revocations/x")])
+    st = c.st
+    try:
+        st.antecedent()
+        spellings = {"e": b"", "z0": b"\x00", "z31": bytes(32), "z33": bytes(34)}
+        res = {k: revoke(st, h) for k, h in spellings.items()}
+        rw = revoke(st, b"\x00" + secrets.token_bytes(32))
+    finally:
+        c.close()
+    arms = [(k,) + _exp(res[k], 400, "invalid_params") for k in spellings]
+    return arms_result(arms, ctl(True, S.answered_ok(rw), {"well_formed_naming_no_capability": _s(rw)}),
+                       "a revoke whose token is bytes that do not decode as a hash: 400 invalid_params")
+
 
 @item("CORE-CAP-HEX-LOWERCASE-1", SEC, "")
 def cap_hex_lowercase(ctx):

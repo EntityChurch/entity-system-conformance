@@ -26,7 +26,8 @@
       "build": "go-outside-buildah",
       "build_note": "its Dockerfile's two stages run by hand: buildah's module-cache mount is stale on this host",
       "server": ["entity-peer", "-addr", "127.0.0.1:{PORT}", "--accept-plain"],
-      "posture": { "open": ["--seed-policy-file", "{POSTURE_FILE}"] },
+      "posture": { "open": ["--seed-policy-file", "{POSTURE_FILE}"], "signoff": ["-open-access"] },
+      "conformance": { "argv": ["-name", "cnf", "-validate"], "provision": "peers:cnf", "note": "entity-peer loads ~/.entity/peers/cnf/keypair and does not create it (its peer-manager does), so the key is provisioned" },
       "oracle": true
     },
     "core-rust": {
@@ -35,13 +36,16 @@
       "init": ["entity", "peer", "init", "cnf"],
       "init_note": "its `peer start` refuses a name `peer init` has not created; run in the server's container, before it",
       "server": ["entity", "peer", "start", "cnf", "--listen", "127.0.0.1:{PORT}", "--accept-plain"],
-      "posture": { "open": ["--seed-policy", "{POSTURE_FILE}"] }
+      "posture": { "open": ["--seed-policy", "{POSTURE_FILE}"], "signoff": ["--debug-grants"] },
+      "conformance": { "argv": ["--validate"], "note": "`peer init cnf` (init) creates ~/.entity/peers/cnf/keypair" }
     },
     "core-py": {
       "repo": "entity-core-py",
       "target": "runtime",
       "server": ["entity-core", "start", "--listen", "127.0.0.1:{PORT}", "--accept-plain", "--no-websocket"],
-      "posture": { "open": ["--seed-policy", "{POSTURE_FILE}"] }
+      "posture": { "open": ["--seed-policy", "{POSTURE_FILE}"], "signoff": ["--open-access"] },
+      "conformance": { "argv": ["--identity", "cnf", "--validate"], "provision": "identities:cnf",
+                       "note": "core-py mints an ephemeral key for a missing identity, so the key is provisioned" }
     }
   }
 }

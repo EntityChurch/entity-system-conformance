@@ -37,10 +37,13 @@ Host python3, stdlib only. Read-only on every sibling tree. Exit: 0 ok · 1 fail
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
+import importlib.util
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -260,6 +263,55 @@ def fill(argv: list[str], **kv) -> list[str]:
     return out
 
 
+# ---------------------------------------------------------------- the peer's key, where validate-peer looks for it
+# A posture that declares `conformance` starts the peer under a fixed name with its §7a test handlers on, the way the
+# owners' sign-off runs do, and gives it a home directory that is mounted into the oracle's container too:
+# validate-peer finds the peer's key under $HOME/.entity/peers/*/keypair or $HOME/.entity/identities/* and co-signs
+# as the peer (the multisig accept path). The suite gets the same key as `co_signing_seam` in UP.diag.
+HOME_IN = "/home/cnf"
+KS_SEED = bytes([0x11]) * 32          # keystone hosts' default identity seed (their run-s4.sh provisions the same)
+PEM = ("-----BEGIN ENTITY PRIVATE KEY-----", "-----END ENTITY PRIVATE KEY-----")
+
+
+def _ed25519_public(seed: bytes) -> bytes:
+    spec = importlib.util.spec_from_file_location("cnf_ed25519", ROOT / "suites/py-entity-core-protocol/ecp/ed25519.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.public_key(seed)
+
+
+def provision_key(home: Path, how: str, seed: bytes):
+    """Write p's key where the peer reads it: `peers/<n>` (keystone, Go convention) or `identities/<n>` (core-py)."""
+    kind, name = how.split(":", 1)
+    body = "\n".join([PEM[0], base64.b64encode(seed).decode(), PEM[1]]) + "\n"
+    if kind == "peers":
+        d = home / ".entity" / "peers" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "keypair").write_text(body)
+    elif kind == "identities":
+        d = home / ".entity" / "identities"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / name).write_text(body)
+        (d / f"{name}.json").write_text(json.dumps({"peer_id": "", "public_key":
+                                                    base64.b64encode(_ed25519_public(seed)).decode()}) + "\n")
+    else:
+        die(f"unknown key provisioning {how!r}", 2)
+
+
+def read_key_seed(home: Path) -> bytes | None:
+    """The Ed25519 seed of the one key the peer holds in its home, or None."""
+    found = list((home / ".entity" / "peers").glob("*/keypair")) + \
+        [f for f in (home / ".entity" / "identities").glob("*") if f.is_file() and f.suffix != ".json"]
+    seeds = set()
+    for f in found:
+        lines = f.read_text().strip().splitlines()
+        if len(lines) == 3 and lines[0].strip() == PEM[0]:
+            sd = base64.b64decode(lines[1])
+            if len(sd) == 32:
+                seeds.add(sd)
+    return seeds.pop() if len(seeds) == 1 else None
+
+
 def up(name: str, channel: str, posture: str):
     p = peer(name)
     ident = identity_of(name)
@@ -270,15 +322,25 @@ def up(name: str, channel: str, posture: str):
     # The peers' --seed-policy flags read JSON (keystone's shared schema), so the policy is DERIVED here
     # from the declared .diag; it is never authored as JSON.
     seed = PEERS_OUT / name / "seed-policy.json"
-    seed.write_text(json.dumps(pdecl["seed_policy"], indent=2) + "\n")
+    # A posture with no seed policy hands the peer its own flag instead (`signoff`): nothing to derive.
+    seed.write_text(json.dumps(pdecl.get("seed_policy", {}), indent=2) + "\n")
     down(name, quiet=True)
+    conf = bool(pdecl.get("conformance"))
+    home = PEERS_OUT / name / "home"
+    shutil.rmtree(home, ignore_errors=True)
+    home.mkdir(parents=True)
+    homev = ["-e", f"HOME={HOME_IN}", "-v", f"{home}:{HOME_IN}"]
     sh(["podman", "pod", "create", "--name", pod(name), "--network", "none", "--userns=keep-id"], capture=True)
     srv = f"{pod(name)}-server"
     if p["kind"] == "keystone":
-        if posture != p["posture"]:
-            die(f"keystone hosts start under {p['posture']!r} only (their table's argv); asked for {posture!r}", 2)
+        # Every keystone row's argv carries --debug-open-grants; a posture that names that flag is what it runs.
+        if pdecl.get("keystone") != "--debug-open-grants":
+            die(f"keystone hosts start under --debug-open-grants only (their table's argv); {posture!r} declares {pdecl.get('keystone')!r}", 2)
         argv = fill(shlex.split(p["server"]), HOST="/host/host", PORT=PORT, CHANNEL=channel)
-        run = ["podman", "run", "-d", "--pod", pod(name), "--name", srv, *NOLABEL, *CAPS,
+        if conf:
+            argv += pdecl["conformance"]["keystone"]
+            provision_key(home, pdecl["conformance"]["keystone_key"], KS_SEED)
+        run = ["podman", "run", "-d", "--pod", pod(name), "--name", srv, *NOLABEL, *CAPS, *homev,
                "-v", f"{PEERS_OUT/name/'bin'}:/host:ro", ident["image"], *argv]
     else:
         if channel != "plain":
@@ -286,13 +348,20 @@ def up(name: str, channel: str, posture: str):
         else:
             argv = list(p["server"])
         argv = fill(argv + p["posture"][posture], PORT=PORT, POSTURE_FILE="/posture/policy.json")
+        if conf:
+            cf = p.get("conformance")
+            if not cf:
+                die(f"{name} declares no `conformance` start in tools/peer-hosts.diag; posture {posture!r} needs one", 2)
+            argv += cf["argv"]
+            if cf.get("provision"):
+                provision_key(home, cf["provision"], KS_SEED)
         if p.get("init"):
             launch = ["--entrypoint", "sh", ident["image"], "-c", f"{shlex.join(p['init'])} && exec {shlex.join(argv)}"]
         else:
             launch = ["--entrypoint", argv[0], ident["image"], *argv[1:]]
         run = ["podman", "run", "-d", "--pod", pod(name), "--name", srv, *NOLABEL, *CAPS,
                # The pod maps our uid in (keep-id), so the image's home may not be writable: give it one.
-               "-e", "HOME=/tmp", "-v", f"{seed}:/posture/policy.json:ro", *launch]
+               *(homev if conf else ["-e", "HOME=/tmp"]), "-v", f"{seed}:/posture/policy.json:ro", *launch]
     sh(run, capture=True)
     ensure_pyrt()
     probe = ("import socket,sys,time\n"
@@ -310,6 +379,12 @@ def up(name: str, channel: str, posture: str):
                        "realized_by": f"{pdecl['keystone']} (keystone table argv)" if p["kind"] == "keystone"
                        else "seed-policy file derived from the .diag"},
            "started_at": int(time.time())}
+    if conf:
+        sd = read_key_seed(home)
+        if sd is None:
+            die(f"{name}: posture {posture!r} needs the peer's key in its home, and {home} holds no single Ed25519 key", 2)
+        rec["posture"]["co_signing_seam"] = {"kind": "k", "seed": sd}
+        rec["posture"]["home"] = str(home.relative_to(ROOT))
     write_record(PEERS_OUT / name / "UP.diag", rec)
     print(f"{name} up: pod {pod(name)}, 127.0.0.1:{PORT} over {channel}, posture {posture} "
           f"({ident['repo']} @ {ident['commit'][:12]}{'' if ident['tree_clean'] else ', DIRTY'})")
@@ -352,7 +427,9 @@ def oracle(name: str, extra: list[str]):
     out = f"/out/runs/pods/validate-peer/{name}.json"
     argv = ["validate-peer", "-addr", f"127.0.0.1:{PORT}", "-channel", rec["channel"], "--profile", "core",
             "-json-out", out, *extra]
-    run = ["podman", "run", "--rm", "--pod", pod(name), *NOLABEL, *CAPS,
+    home = rec.get("posture", {}).get("home")
+    homev = ["-e", f"HOME={HOME_IN}", "-v", f"{ROOT / home}:{HOME_IN}:ro"] if home else []
+    run = ["podman", "run", "--rm", "--pod", pod(name), *NOLABEL, *CAPS, *homev,
            "--user", f"{os.getuid()}:{os.getgid()}", "-v", f"{OUT}:/out", "--entrypoint", argv[0], go["image"], *argv[1:]]
     r = subprocess.run(run, text=True)
     prov = {"instrument": "validate-peer", "instrument_identity": go, "peer": rec, "argv": argv,

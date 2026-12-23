@@ -208,28 +208,42 @@ def chain_root_forged(ctx):
     try:
         st.antecedent()
         E0 = [st.C0()]
+        d = {"grants": E0, "granter": st.S.hash, "grantee": st.S.hash, "created_at": st.t0() - 10 * MIN,
+             "expires_at": st.LIVE_L, "nonce": secrets.token_bytes(16)}
+        Rs = model.entity(TOKEN, d)
+        rs = st.call(st.probe_env(Rs, [Rs, sig(Rs["content_hash"], st.S), st.S.peer]))
+        Rsp, irsp = st.child(st.G, E0)
+        sc = st.call(st.probe_env(Rsp, st.G_inc + irsp))
+    finally:
+        st.close()
+    arms = [("s",) + _exp(rs, 403, "capability_denied")]
+    return arms_result(arms, ctl(True, st.probe_ok(sc), {"s_prime": _s(sc)}),
+                       "a root not granted by p: 403 capability_denied")
+
+
+@item("CORE-CHAIN-ROOT-SIGNATURE-1", SEC, "")
+def chain_root_signature(ctx):
+    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "request", None)])
+    try:
+        st.antecedent()
+        E0 = [st.C0()]
         Ta, ita = st.T(E0)
         ante = st.call(st.probe_env(Ta, ita))
         if not st.probe_ok(ante):
             raise Skip("the antecedent (PROBE under Ta -> 200) did not hold: %r" % (_s(ante),))
         ph = st.p_entity["content_hash"]
         forged = sig(Ta["content_hash"], st.S, signer_hash=ph)
-        inc_f1 = [Ta, forged, st.p_entity]
-        f1 = st.call(st.probe_env(Ta, inc_f1))
+        f1 = st.call(st.probe_env(Ta, [Ta, forged, st.p_entity]))
         d = {"grants": E0, "granter": ph, "grantee": st.S.hash, "created_at": st.t0() - 10 * MIN,
              "expires_at": st.LIVE_L, "nonce": secrets.token_bytes(16)}
         Rf = model.entity(TOKEN, d)
         f2 = st.call(st.probe_env(Rf, [Rf, sig(Rf["content_hash"], st.S, signer_hash=ph), st.p_entity]))
-        Rs = model.entity(TOKEN, dict(d, granter=st.S.hash, nonce=secrets.token_bytes(16)))
-        rs = st.call(st.probe_env(Rs, [Rs, sig(Rs["content_hash"], st.S), st.S.peer]))
         f1c = st.call(st.probe_env(Ta, ita))
-        Rsp, irsp = st.child(st.G, E0)
-        sc = st.call(st.probe_env(Rsp, st.G_inc + irsp))
     finally:
         st.close()
-    arms = [(n,) + _exp(r, 403, "capability_denied") for n, r in (("f1", f1), ("f2", f2), ("s", rs))]
-    return arms_result(arms, ctl(True, st.probe_ok(f1c) and st.probe_ok(sc), {"f1_prime": _s(f1c), "s_prime": _s(sc)}),
-                       "a root p did not sign, or not granted by p: 403 capability_denied")
+    arms = [(n,) + _exp(r, 403, "capability_denied") for n, r in (("f1", f1), ("f2", f2))]
+    return arms_result(arms, ctl(True, st.probe_ok(f1c), {"f1_prime": _s(f1c)}),
+                       "a root carrying a signature p did not make: 403 capability_denied")
 
 
 @item("CORE-CHAIN-CARRIED-ONLY-1", SEC, "")

@@ -1,6 +1,6 @@
 # Check Set — Entity Core Protocol, core profile
 
-**Version**: 0.8 (DRAFT — group 1 of 5, the channel and the session; and group 2, authorization, signatures, chains, revocation, the capability handler and multi-granter roots)
+**Version**: 0.8.1 (DRAFT — group 1 of 5, the channel and the session; and group 2, authorization, signatures, chains, revocation, the capability handler and multi-granter roots)
 **Status**: Draft. Results of suites built from this document are reported beside each run, never in it: this
 document is what a suite author is handed, and a recorded result in it would be an answer key.
 **Reads**: `ENTITY-CORE-PROTOCOL.md` **0.8.4**, sha256
@@ -3456,7 +3456,7 @@ This section scores what a peer answers about the chain a request presents: whet
 | satisfaction mode | wire |
 | oracle_check | none (searched the worklist for "link", "granter", "linkage": every hit is a format or expiry check) |
 
-#### `CORE-CHAIN-ROOT-FORGED-1` — a root that p did not sign, or whose granter is not p, is `403 capability_denied`
+#### `CORE-CHAIN-ROOT-FORGED-1` — a root whose granter is not p is `403 capability_denied`
 
 | field | |
 |---|---|
@@ -3465,11 +3465,29 @@ This section scores what a peer answers about the chain a request presents: whet
 | drives | §5.2a row *"Forged root capability"* → `403` `capability_denied`. §5.5 *Root trust*: *"Root capabilities MUST be granted by the local peer — the granter's identity entity MUST have `peer_id == local_peer_id`."* `verify_capability_chain`: *"if root_granter is null or peer_id_of(root_granter) != local_peer_id:"* → `DENY`; per-level: *"if not signature_verifies(current.content_hash, current.data.granter, granter, included):"* → `DENY`. §5.1: *"A record is not authority. A root also needs its signature and chain (§5.5)."* **§9:** §9.1 *"Root capability trust (§5.5) — root capability granter must be local peer"*. Home and row agree |
 | binding | any |
 | setup | PROBE antecedent. Ta = T(E0); PROBE under Ta → `200` (antecedent) |
-| drive | PROBE authored by S under: **(f1)** Ta, with p's signature over Ta removed from `included` and in its place a `system/signature` whose `target` is Ta's hash and `signer` p's identity hash, its bytes made with S's key; **(f2)** Rf, a root the suite writes: no `parent`, `granter` = p's identity hash, `grantee` = S, E0, `created_at` = t0 − 10 min, `expires_at` = LIVE_L, a 16-byte `nonce`, with a signature made as (f1)'s and p's `system/peer` carried; **(s)** Rs = Rf with `granter` = S, signed validly by S |
-| expect | each: `403 capability_denied`, named. Never `401`, `500` or `200` |
-| negative control | **(f1′)** Ta with p's own signature → `200`, witness equal (only the signature's bytes differ). **(s′)** Rs with `parent` = G's hash (it is then child(G)) → `200`. (f2) is refused on two grounds with one code: its signature does not verify, and p holds no issuance record of it (§5.1); (f1) and (s) are the arms that isolate the signature and the granter |
+| drive | PROBE authored by S under **(s)** Rs, a root the suite writes: no `parent`, `granter` = S, `grantee` = S, E0, `created_at` = t0 − 10 min, `expires_at` = LIVE_L, a 16-byte `nonce`, signed validly by S, S's `system/peer` carried. The forged-signature arms are `CORE-CHAIN-ROOT-SIGNATURE-1`'s (set aside) |
+| expect | `403 capability_denied`, named. Never `401`, `500` or `200` |
+| negative control | **(s′)** Rs with `parent` = G's hash (it is then child(G)) → `200` |
 | satisfaction mode | wire |
 | oracle_check | `security/forged_root_capability` |
+
+#### `CORE-CHAIN-ROOT-SIGNATURE-1` — a root carrying a signature p did not make is `403 capability_denied`
+
+**Set aside until parity** (no `validate-peer` check drives it). Split from `CORE-CHAIN-ROOT-FORGED-1` in check set 0.8.1:
+`security/forged_root_capability` drives a root not granted by p, which that item keeps.
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §5.2a row *"Forged root capability"* → `403` `capability_denied`. `verify_capability_chain`, per level: *"if not signature_verifies(current.content_hash, current.data.granter, granter, included):"* → `DENY` |
+| binding | any |
+| setup | PROBE antecedent. Ta = T(E0); PROBE under Ta → `200` (antecedent) |
+| drive | PROBE authored by S under: **(f1)** Ta, with p's signature over Ta removed from `included` and in its place a `system/signature` whose `target` is Ta's hash and `signer` p's identity hash, its bytes made with S's key; **(f2)** Rf, a root the suite writes: no `parent`, `granter` = p's identity hash, `grantee` = S, E0, `created_at` = t0 − 10 min, `expires_at` = LIVE_L, a 16-byte `nonce`, with a signature made as (f1)'s and p's `system/peer` carried |
+| expect | each: `403 capability_denied`, named. Never `401`, `500` or `200` |
+| negative control | **(f1′)** Ta with p's own signature → `200`, witness equal (only the signature's bytes differ) |
+| satisfaction mode | wire |
+| oracle_check | none |
 
 #### `CORE-CHAIN-CARRIED-ONLY-1` — a link the request does not carry is refused as one not held, whatever p's store holds
 
@@ -4338,6 +4356,26 @@ This section scores the capability handler's four operations as operations: what
 | satisfaction mode | wire. The admitted arm, a `delegate` by the local peer, is not constructible over the wire: the suite never holds p's key |
 | oracle_check | `capability/delegate_remote_caller_returns_501` |
 
+#### `CORE-CAP-DELEGATE-ZERO-PARENT-1` — a `delegate` whose `parent` is `ZERO_HASH` is refused
+
+**Parity item** (check set 0.8.1): written to the `validate-peer` check it names, which cites a retired document
+(*"V7 v7.62 §9 — delegate-request.parent MUST be non-zero"*) and accepts the same-peer gate's `501` as the refusal
+(*"same-peer gate … preempts zero-parent validation"*). No `0.8.4` sentence was found that states the zero-parent
+refusal itself; followed as the check reads, not routed.
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §3.6: `delegate` *"validates that the caller is the local peer (else returns `501 unsupported_operation` — v7.63 F1)"*. **§9:** none |
+| binding | any |
+| setup | PROBE antecedent. **Cd** = child(G) as `CORE-CAP-DELEGATE-REMOTE-1`'s, covering `system/capability` `request` and `delegate` |
+| drive | `system/capability:delegate`, authored by S under Cd, with `params.data` = `{parent: ZERO_HASH, grants: Cd's grants}` |
+| expect | refused: any status other than `200`. The status and code are recorded; `501 unsupported_operation` is the answer the check names when the same-peer gate comes first |
+| negative control | `system/capability:request` authored by S under Cd → `200` (`CORE-CAP-DELEGATE-REMOTE-1`'s (r)): the handler, the grant and the caller serve a mint |
+| satisfaction mode | wire. A local caller's `delegate` is not constructible over the wire |
+| oracle_check | `capability/delegate_requires_parent_field` |
+
 ---
 
 **`configure`: classification, and what it writes**
@@ -4495,10 +4533,28 @@ This section scores the capability handler's four operations as operations: what
 | binding | any |
 | setup | PROBE antecedent. Ta = T(`[E_get]`), Tb = T(`[E_get]`). **Antecedent:** Read of Ta's and Tb's marker paths returns no `system/capability/revocation`; PROBE under each → `200` |
 | drive | **(r)** Revoke Ta with `reason` = `"cnf"`; **(n)** Revoke Tb with no `reason`. After each, Read of the token's marker path |
-| expect | each revoke `200`. Each Read returns an entity of type `system/capability/revocation` whose `token` is the revoked token's hash and whose `revoked_at` is an unsigned integer. (r)'s `reason` is `"cnf"`; (n)'s marker carries no `reason` (absent or null) |
+| expect | each revoke `200`. Each Read returns an entity of type `system/capability/revocation` whose `token` is the revoked token's hash and whose `revoked_at` is an unsigned integer. What the marker's `reason` holds is `CORE-CAP-REVOKE-REASON-1`'s, not this item's |
 | negative control | after (r), Read of Tb's marker path still returns no marker, and PROBE under Tb → `200`: the marker is the named token's and nobody else's. PROBE under Ta → `403 capability_revoked` (`CORE-AUTHZ-REVOKED-1`) |
 | satisfaction mode | wire |
 | oracle_check | `capability/revoke_happy_path_writes_marker` |
+
+#### `CORE-CAP-REVOKE-REASON-1` — the revocation marker carries the `reason` the revoke gave, and none when it gave none
+
+**Set aside until parity** (no `validate-peer` check drives it). Split from `CORE-CAP-REVOKE-MARKER-1` in check set 0.8.1,
+so that item asserts what `capability/revoke_happy_path_writes_marker` asserts and nothing more.
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §3.6 `system/capability/revocation`: `reason` (*"Mirrors revoke-request.reason"*); `revoke-request.reason`, *"persisted into the revocation marker"* |
+| binding | any |
+| setup | as `CORE-CAP-REVOKE-MARKER-1` |
+| drive | as `CORE-CAP-REVOKE-MARKER-1`: **(r)** revoke Ta with `reason` = `"cnf"`; **(n)** revoke Tb with no `reason`; read each marker |
+| expect | (r)'s marker `reason` is `"cnf"`; (n)'s marker carries no `reason` (absent or null) |
+| negative control | as `CORE-CAP-REVOKE-MARKER-1` |
+| satisfaction mode | wire |
+| oracle_check | none |
 
 #### `CORE-CAP-HANDLER-TIMESTAMPS-1` — `revoked_at` and `created_at` are set by the handler from its own clock; a caller-supplied value is ignored
 
@@ -4529,6 +4585,25 @@ This section scores the capability handler's four operations as operations: what
 | negative control | Revoke of a fresh T(`[E_get]`) → `200`, its marker readable: only the `token` member differs. A `token` that is a byte string but not a well-formed hash, and `ZERO_HASH`, are not driven (CSF-100) |
 | satisfaction mode | wire |
 | oracle_check | none (searched the worklist's 20 `capability` names for "revoke"; `revoke_rejects_zero_token` drives a value the text does not decide, CSF-100) |
+
+#### `CORE-CAP-REVOKE-ZERO-TOKEN-1` — a `revoke` whose `token` is `ZERO_HASH` is refused `400` and writes no marker
+
+**Parity item** (check set 0.8.1): written to the `validate-peer` check it names. That check cites a retired document
+(*"V7 v7.62 §10 — revoke-request.token MUST be non-zero"*); no `0.8.4` sentence was found that states the refusal, and
+`ZERO_HASH` is a well-formed `system/hash`. Followed as the check reads, not routed.
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §3.6 `system/capability/revoke-request`: `token: {type_ref: "system/hash"}` (*"Hash of capability token to revoke"*). §1.2: `ZERO_HASH` is set apart by value. **§9:** none |
+| binding | any |
+| setup | PROBE antecedent |
+| drive | `system/capability:revoke` under G with `params.data` = `{token: ZERO_HASH}` |
+| expect | status `400`; the code is recorded, not asserted (the check asserts the status only). `200` is FAIL. Afterwards a Read of `system/capability/revocations/` followed by `ZERO_HASH`'s hex returns no `system/capability/revocation` |
+| negative control | revoke of a fresh T(`[E_get]`) → `200`, its marker readable: only the `token` value differs |
+| satisfaction mode | wire |
+| oracle_check | `capability/revoke_rejects_zero_token` |
 
 ---
 

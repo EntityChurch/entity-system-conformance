@@ -1,0 +1,22 @@
+{
+  "header": [
+    "posture `signoff`: each peer runs under its OWN open-grants floor, the one its owner's sign-off run uses —",
+    "entity-core-go's release gate starts core-go with -open-access, core-rust with --debug-grants and core-py",
+    "with --open-access (its cmd/peer-manager), and keystone's census starts every host with --debug-open-grants.",
+    "",
+    "This is the posture validate-peer's 0-FAIL sign-offs were measured under, so it is the parity baseline:",
+    "a validate-peer result here is comparable to the owners' own. The grant is the peer's, not ours, so there",
+    "is no seed policy: what the flag grants is the peer's definition of it.",
+    "",
+    "`conformance`: each peer also starts under a persistent name with its §7a test handlers (--validate), its key in",
+    "a home directory mounted into validate-peer's container, so validate-peer runs the multisig accept path and the",
+    "§7a checks here as it does in the owners' runs. The same key reaches the suite as UP.diag's co_signing_seam."
+  ],
+  "name": "signoff",
+  "keystone": "--debug-open-grants",
+  "conformance": {
+    "note": "as the owners' sign-off runs: a persistent name whose key validate-peer can read (the multisig accept path), and the §7a test handlers (--validate)",
+    "keystone": ["--name", "conformance", "--validate"],
+    "keystone_key": "peers:conformance"
+  }
+}

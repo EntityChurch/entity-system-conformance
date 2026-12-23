@@ -74,6 +74,32 @@ adjudicated by the architecture seat, not by whichever of us is louder.**
 
 ---
 
+## ⛔⛔ PARITY WITH `validate-peer` FIRST — operator, 2026-12-06. This overrides everything below it
+
+**The job right now is one item for each core check `validate-peer` runs, run on the peers that already
+pass it**, so we can say the things we test are implemented correctly somewhere else. Nothing beyond that
+until parity is reached.
+
+- ⛔ **Parity is EVERYTHING `validate-peer` runs.** A check it runs that we do not match is **ours to do** —
+  whatever the reason: no item, an item wider than the check, a harness that cannot reach the state (the peer's key,
+  `--validate`, a reference peer), a missing suite piece. **There is no "not compared", "not counted" or "harness
+  differs" bucket that excuses a gap.** The only checks outside the count are the ones `validate-peer` itself runs no
+  test for under `--profile core` (its out-of-profile and extension carve-out SKIP markers).
+- **The baseline is `validate-peer` and the peers that pass it, not our reading of the text.** Where our
+  item and `validate-peer` disagree on a peer that passes it, **our item is presumed wrong**: fix it here.
+- **Nothing goes to the architecture seat or a peer owner from our readings.** No CSF findings, no peer-bug
+  packets, no oracle-bug claims. Every such ask was withdrawn on 2026-12-06 (`docs/outbox/…-06-f-…`).
+- **Items with `oracle_check: none` are set aside** — kept in the document, not run as peer results, not
+  added to. They wait for parity and the operator's agreement.
+- **A parity run is under `--posture signoff`** (each peer's own open-grants flag, as its owner's sign-off
+  run starts it) **and counts only if `validate-peer` is 0 FAIL at every peer in that run.** If it is not, the
+  harness differs from the sign-off: fix the harness before comparing anything. Our `open` seed policy made
+  validate-peer fail core-go, core-rust and core-py on three checks their owners pass (found 2026-12-06).
+- **Progress is measured by one table**: per category, `validate-peer` core checks · checks with an item ·
+  items that agree with `validate-peer` on every lockstep peer. `docs/status/PARITY.md`.
+- Prohibition 3 still holds: parity means testing what it tests, from its check names, cited sections and run
+  output, **never** from its source.
+
 ## ⭐⭐ The job — two deliverables, and nothing else until both exist
 
 **Reset on 2026-11-28 by the operator and the architecture seat.** The previous three months built a
@@ -117,9 +143,9 @@ that run against a current peer.**
 **Where the items come from:** **enumerate** from the oracle's generated register (`go run
 ./cmd/conformance-register -json` in `entity-core-go`, core-profile categories), plus an executed
 run's check list for categories declared only at run time. **Write each expectation from the cited
-section.** A check name that encodes an outcome is a claim to verify against the text. **Where the
-section does not support the check, that is the finding**, and it goes to the architecture seat. We
-never decide it. **Collapse parametric checks** into one item over the table they iterate.
+section**, and match it to the check's name. **Where you read the section differently from the check,
+note it in the item and follow the check** — it is not routed before parity (see the top of this
+section). **Collapse parametric checks** into one item only over a table the check itself iterates.
 
 **One item is one independently failable obligation.** If it is really two, that is a finding to file,
 not something to split quietly.
@@ -162,6 +188,9 @@ The measurements that earned this are in `docs/agents/memory/POSTURE-AND-PEER-SE
 it before any peer run or any number about a peer.
 
 ## What a disagreement IS
+
+⛔ **Until parity: a disagreement with `validate-peer` is a check bug in OUR item until shown otherwise,
+and nothing below is routed.** The table applies after parity.
 
 **A disagreement between two conformance instruments is the product, not a defect.** When our suite
 and the reference oracle differ on one peer, exactly one of three things is true:
@@ -264,7 +293,8 @@ no-op that says so.
 (`docs/RECIPE-SUITE.md`). **Peers are run through `tools/peer-run.py`** (`build`, `up`, `py`, `local`,
 `oracle`, `down`): each peer in a pod with no network, under a declared posture (`postures/*.diag`),
 identity recorded in `output/peers/<peer>/UP.diag`. ⛔ **`up` restarts the pod**, so never `up` a peer another
-agent is using. The join is `tools/item-differential.py`. ⚠ The two older suites (`py-prototype`,
+agent is using. ⛔ **Every pod you `up`, you `down` before the session ends** (`tools/peer-run.py down <peer>`, then
+`podman pod ls` shows no `cnf-*`). Never leave them running and never hand stopping them to the operator. The join is `tools/item-differential.py`. ⚠ The two older suites (`py-prototype`,
 `rs-conformance`) drive the **retired** handshake and retire with `requirements/`; the corpus gates are scoped to
 them **by name**.
 

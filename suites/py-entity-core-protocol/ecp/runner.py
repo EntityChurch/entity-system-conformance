@@ -48,7 +48,7 @@ def _document_order():
 _document_order()
 
 SUITE_NAME = "py-entity-core-protocol"
-SUITE_VERSION = "0.4.0"
+SUITE_VERSION = "0.4.1"
 FLAGS_WITH_VALUE = {"addr", "channel", "profile", "posture", "out", "items", "section", "peer"}
 FLAGS_BOOL = {"list-items", "h", "help"}
 

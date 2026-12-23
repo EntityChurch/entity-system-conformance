@@ -13,6 +13,8 @@ import secrets
 from .. import model, session as S
 from ..chain import MIN, Seat, attenuated, code, fresh, issued_token, read_state
 from .s312 import marker, revoke
+
+ZERO_HASH = b"\x00" * 33          # §3.7: 0x00 followed by 32 bytes of 0x00
 from . import Result, Skip, arms_result, ctl, item
 
 SEC = "3.13"
@@ -510,6 +512,25 @@ def cap_delegate_remote(ctx):
                        "a remote caller's delegate: 501 unsupported_operation")
 
 
+@item("CORE-CAP-DELEGATE-ZERO-PARENT-1", SEC, "")
+def cap_delegate_zero_parent(ctx):
+    c = Cap(ctx)
+    st = c.st
+    try:
+        st.antecedent()
+        gd = dict(c.E_cap, operations={"include": ["request", "delegate"]})
+        Cd, icd = st.child(st.G, [gd])
+        params = model.entity("system/capability/delegate-request", {"parent": ZERO_HASH, "grants": Cd["data"]["grants"]})
+        r = st.call(st.authored(Cd, st.G_inc + icd, uri="system/capability", operation="delegate", params=params))
+        rr = c.request([c.E_cap], cap=Cd, inc=st.G_inc + icd)
+    finally:
+        c.close()
+    refused = isinstance(r, S.Response) and r.status != 200 and r.signed and r.names_sent
+    return arms_result([("zero_parent", "PASS" if refused else "FAIL", {"answer": _s(r), "code_recorded": code(r)})],
+                       ctl(True, grants_are(rr, [c.E_cap]), {"r_request_under_Cd": _s(rr)}),
+                       "a delegate whose parent is ZERO_HASH: refused")
+
+
 # ================================================================ configure: classification, and what it writes
 
 @item("CORE-CAP-CONFIGURE-PATTERN-INVALID-1", SEC, "")
@@ -772,6 +793,15 @@ def cap_policy_minted_under(ctx):
 
 @item("CORE-CAP-REVOKE-MARKER-1", SEC, "")
 def cap_revoke_marker(ctx):
+    return _revoke_marker(ctx, check_reason=False)
+
+
+@item("CORE-CAP-REVOKE-REASON-1", SEC, "")
+def cap_revoke_reason(ctx):
+    return _revoke_marker(ctx, check_reason=True)
+
+
+def _revoke_marker(ctx, check_reason):
     c = Cap(ctx, need=[("system/capability", "request", None),
                        ("system/capability", "revoke", "system/capability/revocations/x")])
     st = c.st
@@ -800,8 +830,9 @@ def cap_revoke_marker(ctx):
         if not isinstance(d, dict):
             return False, {"read": _s(r)}
         ra = d.get("revoked_at")
-        ok = d.get("token") == h and isinstance(ra, int) and not isinstance(ra, bool) and ra >= 0 and \
-            d.get("reason") == reason
+        ok = d.get("token") == h and isinstance(ra, int) and not isinstance(ra, bool) and ra >= 0
+        if check_reason:
+            ok = ok and d.get("reason") == reason
         return ok, {"token_is_h": d.get("token") == h, "revoked_at": ra, "reason": d.get("reason")}
     oka, oa = mk(ma, Ta["content_hash"], "cnf")
     okb, ob = mk(mb, Tb["content_hash"], None)
@@ -809,6 +840,7 @@ def cap_revoke_marker(ctx):
             ("n", "PASS" if S.answered_ok(rn) and okb else "FAIL", dict(ob, revoke=_s(rn)))]
     ok = mb_mid == "absent" and st.probe_ok(pb_mid) and S.refused_as(pa, 403, "capability_revoked")
     return arms_result(arms, ctl(True, ok, {"Tb_marker_after_r": mb_mid, "Tb_probe": _s(pb_mid), "Ta_probe": _s(pa)}),
+                       "the marker carries the revoke's reason, and none when it gave none" if check_reason else
                        "revoke writes a system/capability/revocation marker for the token it names")
 
 
@@ -884,6 +916,28 @@ def cap_revoke_params(ctx):
     arms = [(k,) + _exp(res[k], 400, "invalid_params") for k in ("a", "b", "c")]
     return arms_result(arms, ctl(True, S.answered_ok(rc) and mc == "bound", {"revoke_fresh_T": _s(rc), "marker": mc}),
                        "a revoke whose token is absent or not bytes: 400 invalid_params")
+
+
+@item("CORE-CAP-REVOKE-ZERO-TOKEN-1", SEC, "")
+def cap_revoke_zero_token(ctx):
+    c = Cap(ctx, need=[("system/capability", "request", None),
+                       ("system/capability", "revoke", "system/capability/revocations/x")])
+    st = c.st
+    try:
+        st.antecedent()
+        rz = st.call(st.authored(st.G, st.G_inc, uri="system/capability", operation="revoke",
+                                 params=model.entity("system/capability/revoke-request", {"token": ZERO_HASH})))
+        mz = marker(st, ZERO_HASH)
+        T, _ = st.T([c.E_get])
+        rc = revoke(st, T["content_hash"])
+        mc = marker(st, T["content_hash"])
+    finally:
+        c.close()
+    ok = isinstance(rz, S.Response) and rz.status == 400 and rz.signed and rz.names_sent and mz == "absent"
+    o = {"answer": _s(rz), "code_recorded": code(rz), "zero_marker": mz}
+    return arms_result([("zero", "PASS" if ok else "FAIL", o)],
+                       ctl(True, S.answered_ok(rc) and mc == "bound", {"revoke_fresh_T": _s(rc), "marker": mc}),
+                       "a revoke of ZERO_HASH: 400, and no marker")
 
 
 # ================================================================ paths the handler writes

@@ -1,4 +1,4 @@
-"""Check-set §3.18 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — what a peer declares and sends, its resource bounds,
+"""Check-set §3.18 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — what a peer declares and sends, its resource bounds,
 and other peers' namespaces in its tree.
 
 Terms, as the section head names them: G, S-WRITE, W, E1, E2 (§3.7, §3.17).
@@ -14,7 +14,6 @@ from . import Result, Skip, arms_result, ctl, established, item
 from .s317 import Tree
 
 SEC = "3.18"
-DEFAULT_MAX_PAYLOAD = 16 * 1024 * 1024        # §4.10's recommended default (non-normative; CSF-117)
 
 
 def _arm(name, ok, **obs):
@@ -126,12 +125,60 @@ def encoding_received(ctx):
 
 
 def _max_payload(ctx):
+    """(B, source) from the posture, or (None, …) where it declares none: §4.10's 16 MiB is a recommended default,
+    not a bound a peer must have (CSF-117)."""
     pos = ctx.posture or {}
     for k in ("max_payload", "max_envelope_size", "max_payload_bytes"):
         v = pos.get(k)
         if isinstance(v, int) and not isinstance(v, bool):
             return v, "posture"
-    return DEFAULT_MAX_PAYLOAD, "§4.10's recommended default, 16 MiB (the posture declares none; CSF-117)"
+    return None, "the posture declares none"
+
+
+EDGE_FLOOR = 64 * 1024                           # the search's first size
+EDGE_CAP = 64 * 1024 * 1024                      # the largest size it sends
+EDGE_STEP = 1024                                 # the bisection's resolution
+
+
+def _payload_probe(ctx, size, W):
+    """('admitted' | 'refused', answer, reset): PUT(size) on a fresh session. `refused` is a 413 or a transport that
+    ended with no answer; any other answer is `admitted` (the bound let the frame through)."""
+    st = Seat(ctx, need_live=False)
+    try:
+        env = _sized_put(st, "%s/s%d" % (W, size), size)
+        st.s.ch.conn.read_while_sending = True
+        r = st.s.call(env, timeout=120)
+        reset = st.s.ch.conn.reset
+    finally:
+        st.close()
+    if isinstance(r, S.Response):
+        return ("refused" if r.status == 413 else "admitted"), r, reset
+    return "refused", r, reset
+
+
+def _payload_edge(ctx, W):
+    """(B, R, source, search): the largest size admitted and the smallest refused, found by doubling from EDGE_FLOOR
+    and bisecting to EDGE_STEP, each probe on a fresh session. B None where no edge was found."""
+    search = {}
+    lo = EDGE_FLOOR
+    search[lo] = _payload_probe(ctx, lo, W)
+    if search[lo][0] != "admitted":
+        return None, None, "the smallest probe (%d bytes) was not admitted" % lo, {lo: search[lo][0]}
+    hi = 2 * lo
+    while True:
+        search[hi] = _payload_probe(ctx, hi, W)
+        if search[hi][0] != "admitted":
+            break
+        lo = hi
+        if hi >= EDGE_CAP:
+            return None, None, "every size up to %d bytes was admitted" % EDGE_CAP, {d: v[0] for d, v in search.items()}
+        hi = min(2 * hi, EDGE_CAP)
+    while hi - lo > EDGE_STEP:
+        mid = (lo + hi) // 2
+        search[mid] = _payload_probe(ctx, mid, W)
+        lo, hi = (mid, hi) if search[mid][0] == "admitted" else (lo, mid)
+    return lo, hi, "the peer's own edge: %d admitted, %d not (the posture declares none; CSF-117)" % (lo, hi), \
+        {d: v[0] for d, v in sorted(search.items())}
 
 
 def _sized_put(st, path, size):
@@ -151,11 +198,26 @@ def _sized_put(st, path, size):
 @item("CORE-BOUND-PAYLOAD-1", SEC, "resource_bounds/r1_payload_over_limit")
 def bound_payload(ctx):
     B, src = _max_payload(ctx)
-    st = Seat(ctx, need_live=False)
     W = "local/py-entity-core-protocol/bound-%s" % secrets.token_hex(4)
+    search = None
+    if B is None:
+        # no declared bound (CSF-117): find the peer's own edge and drive past it. A peer with no edge inside the
+        # search is not shown wrong by it: inconclusive, never PASS
+        B, R, src, search = _payload_edge(ctx, W)
+        if B is None:
+            return Result("inconclusive", "no envelope-size bound found: " + src, {"search": search},
+                          ctl(False, False, {}, "the edge was not found"))
+        over_size, under_size = R, B
+    else:
+        over_size, under_size = B + 1, B - 1024
+    st = Seat(ctx, need_live=False)
     try:
-        rc = st.s.call(_sized_put(st, W + "/under", B - 1024), timeout=120)
-        over = _sized_put(st, W + "/over", B + 1)
+        rc = st.s.call(_sized_put(st, W + "/under", under_size), timeout=120)
+    finally:
+        st.close()
+    st = Seat(ctx, need_live=False)
+    try:
+        over = _sized_put(st, W + "/over", over_size)
         # read while writing: a 413 sent before the frame is all in is read before a reset can discard it
         st.s.ch.conn.read_while_sending = True
         ro = st.s.call(over, timeout=120)
@@ -163,16 +225,20 @@ def bound_payload(ctx):
     finally:
         st.close()
     # §4.10(a) and §4.11: a signed 413 payload_too_large with no `request` is the only conformant answer. A bare
-    # close and a silent drop are each non-conformant (§4.11; §9.1's pre-admission row). The suite reads while it
-    # writes, so a frame the peer sent before resetting is read: a reset with no frame read is a close with no coded
-    # frame, and FAILs. A reset after a frame was read cannot hide it
+    # close and a silent drop are each non-conformant, and different failures (§4.11), recorded apart. The suite
+    # reads while it writes, so a frame the peer sent before resetting is read: a reset with no frame read is a close
+    # with no coded frame, and FAILs. A reset after a frame was read cannot hide it
     if isinstance(ro, S.Response):
         over_out = "PASS" if (ro.signed and ro.status == 413 and ro.code == "payload_too_large"
                               and ro.request is None) else "FAIL"
         over_obs = {"answer": S.ev_summary(ro)}
     else:
-        over_out, over_obs = "FAIL", {"answer": ro, "reset": reset, "reason": "a bare close or no answer, where §4.11 "
-                                                                            "requires a coded, signed frame"}
+        kind = ro[0] if isinstance(ro, tuple) and ro else ro
+        failure = "no answer and no close (a silent drop)" if kind == "timeout" and not reset \
+            else "a close with no coded frame (%s)" % (kind,)
+        over_obs = {"answer": ro, "reset": reset, "failure": failure,
+                    "reason": "§4.11 requires a coded, signed frame"}
+        over_out = "FAIL"
     s2 = established(ctx, probe=False)
     try:
         r2 = s2.call(s2.probe())

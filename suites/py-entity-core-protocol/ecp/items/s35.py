@@ -1,4 +1,4 @@
-"""Check-set §3.5 (0.7, reading 0.8.4) — the receive boundary, member types and dispatch refusals.
+"""Check-set §3.5 (0.10, reading 0.8.4.14) — the receive boundary, member types and dispatch refusals.
 
 Names are the §3.5 head's: A is the suite's session identity (ctx.ident), G the grant delivered to A at
 authenticate, P a bound path G covers for get, R the honest request (get of P, resource {targets: [P]}, a params

@@ -1,4 +1,4 @@
-"""Check-set §3.21 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — many requests on one session, and load: §4.8, §4.9,
+"""Check-set §3.21 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — many requests on one session, and load: §4.8, §4.9,
 §6.11 (a), (a′), (b).
 
 The text pins no count, rate, size or latency here, so every such number below is the suite's, declared in its item

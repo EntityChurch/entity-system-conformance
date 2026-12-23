@@ -1,4 +1,4 @@
-"""Check-set §3.19 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — before establishment: one frame answered, and what
+"""Check-set §3.19 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — before establishment: one frame answered, and what
 is pipelined behind it.
 
 Terms, as the section head names them: A (the honest establishing authenticate), A✗ (its proof signed by another

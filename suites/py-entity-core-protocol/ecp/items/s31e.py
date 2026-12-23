@@ -1,4 +1,4 @@
-"""Check-set §3.1 and §3.2 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4 and ENTITY-CHANNEL-ECS.md 1.2) — the `ecs`
+"""Check-set §3.1 and §3.2 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14 and ENTITY-CHANNEL-ECS.md 1.3) — the `ecs`
 exchange and its transport messages, over ecp/ecs.py. The §3.1 items whose binding is `any` (transport messages,
 close) are in s31.py and run over `ecs` too, sealing what they send.
 

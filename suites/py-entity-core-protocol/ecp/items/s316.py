@@ -1,14 +1,16 @@
-"""Check-set §3.16 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — handlers: the bootstrap handlers as published,
+"""Check-set §3.16 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — handlers: the bootstrap handlers as published,
 and `register`.
 
 Terms, as the section head names them: G and GET(t) (§3.15); BOOT (connect, tree, capability, handler, with the operations
-the text gives each); AREA (local/cnf-{r}); BODY (a compute/literal bound at {AREA}/body); REG (register under G at
-system/handler/{P} with manifest {name: "cnf-h", operations: {noop: {}}, expression_path: "{AREA}/body"}).
+the text gives each); MANIFEST(H) (the operation specs §6.2's code block writes for H, read from the pinned text);
+AREA (local/cnf-{r}); BODY (a compute/literal bound at {AREA}/body); REG (register under G at system/handler/{P} with
+manifest {name: "cnf-h", operations: {noop: {}}, expression_path: "{AREA}/body"}).
 """
 
+import re
 import secrets
 
-from .. import ed25519, model, session as S
+from .. import ed25519, model, paths, session as S
 from ..chain import Seat
 from . import Result, Skip, arms_result, ctl, item
 
@@ -63,13 +65,59 @@ def _type_published(t, name, cache):
     return cache[name]
 
 
+def manifests():
+    """MANIFEST: {pattern: {operation: {"input_type": t?, "output_type": t?} or None}}, read from §6.2's code block.
+    None is an operation whose spec §6.2 writes `{...}`: it names no type, and there is nothing to match."""
+    with open(paths.CORE_SPEC, encoding="utf-8") as f:
+        text = f.read()
+    a = text.index("\n### 6.2 System Handlers")
+    s = text.index("```\n", a) + 4
+    blk = text[s:text.index("```", s)]
+    out = {}
+    for sec in re.split(r"\n(?=\S[^\n]*Handler:)", blk):
+        m = re.search(r'pattern:\s+"([^"]+)"', sec)
+        if not m or "operations:" not in sec:
+            continue
+        ops = re.sub(r";[^\n]*", "", sec[sec.index("operations:"):])
+        out[m.group(1)] = {op: (None if body.strip() == "..." else
+                                dict(re.findall(r'(input_type|output_type):\s*"([^"]+)"', body)))
+                           for op, body in re.findall(r"(\w+):\s*\{([^{}]*)\}", ops)}
+    return out
+
+
+def _io_arm(name, member, opm, manifest, ops, published):
+    """io_types_valid (member input_type) / output_types (member output_type): for each operation of BOOT(H), the
+    interface's `member` is MANIFEST(H)'s, absent where MANIFEST(H) gives none, and each type MANIFEST(H) names is
+    published. not-applicable where §6.2 writes every operation's spec `{...}` (§4.16)."""
+    if not isinstance(opm, dict):
+        return (name, "FAIL", {"reason": "no operations map on the interface", "operations": opm})
+    specs = {o: manifest.get(o) for o in ops}
+    if all(v is None for v in specs.values()):
+        return (name, "not-applicable", {"condition": "§6.2 writes these operations' specs {...}: no type to match",
+                                         "interface": {o: (opm.get(o) or {}).get(member) if isinstance(opm.get(o), dict)
+                                                       else opm.get(o) for o in ops}})
+    wrong, missing = {}, []
+    for o, spec in specs.items():
+        if spec is None:
+            continue
+        want = spec.get(member)
+        got = opm.get(o).get(member) if isinstance(opm.get(o), dict) else None
+        if got != want:
+            wrong[o] = {"interface": got, "manifest": want}
+        if want is not None and not published(want):
+            missing.append(want)
+    return (name, "PASS" if not wrong and not missing else "FAIL",
+            {"differs_from_manifest": wrong, "not_published": sorted(set(missing))})
+
+
 @item("CORE-HANDLER-BOOTSTRAP-1", SEC, "handlers/handler_{connect,tree,capability}_{present,interface_type,"
       "pattern_match,operations_match,io_types_valid,dispatch_entity,dispatch_type,interface_ref}")
 def handler_bootstrap(ctx):
     need = tuple(("system/tree", "get", p) for _, x, _ in BOOT for p in ("system/handler/" + x, x))
     t = Seat(ctx, need=need, need_live=False)
+    MANIFEST = manifests()
     try:
-        arms, types = [], {}
+        arms, types, interfaces = [], {}, {}
         for h, x, ops in BOOT:
             ri = t.tree_get("system/handler/" + x)
             di = _data(ri)
@@ -78,19 +126,15 @@ def handler_bootstrap(ctx):
                              type=_res(ri).get("type")))
             arms.append(_arm(h + "_pattern_match", di.get("pattern") == x, None, pattern=di.get("pattern")))
             opm = di.get("operations")
+            interfaces[x] = opm
             arms.append(_arm(h + "_operations_match", isinstance(opm, dict) and all(o in opm for o in ops), None,
                              required=list(ops), operations=sorted(opm) if isinstance(opm, dict) else opm))
-            io = sorted({spec.get("input_type") for spec in (opm.values() if isinstance(opm, dict) else ())
-                         if isinstance(spec, dict) and isinstance(spec.get("input_type"), str)})
-            missing = [n for n in io if not _type_published(t, n, types)]
-            arms.append(_arm(h + "_io_types_valid", isinstance(opm, dict) and not missing, None,
-                             io_types=io, not_published=missing))
-            # joined to no check: §3.7 registers the output types too
-            oo = sorted({spec.get("output_type") for spec in (opm.values() if isinstance(opm, dict) else ())
-                         if isinstance(spec, dict) and isinstance(spec.get("output_type"), str)})
-            omissing = [n for n in oo if not _type_published(t, n, types)]
-            arms.append(_arm(h + "_output_types", isinstance(opm, dict) and not omissing, None,
-                             output_types=oo, not_published=omissing))
+
+            def published(n):
+                return _type_published(t, n, types)
+            arms.append(_io_arm(h + "_io_types_valid", "input_type", opm, MANIFEST.get(x, {}), ops, published))
+            # joined to no check: the same comparison for the output types
+            arms.append(_io_arm(h + "_output_types", "output_type", opm, MANIFEST.get(x, {}), ops, published))
             rd = t.tree_get(x)
             dd = _data(rd)
             arms.append(_arm(h + "_dispatch_entity", S.answered_ok(rd) and bool(_res(rd)), rd))
@@ -99,9 +143,21 @@ def handler_bootstrap(ctx):
                              interface=dd.get("interface")))
         y = "system/handler/system/tree/cnf-" + secrets.token_hex(4)
         rc = t.tree_get(y)
-        control = ctl(True, not (_is(rc, "system/handler/interface") and _data(rc).get("pattern") == y[15:]),
-                      {"target": y, "answer": S.ev_summary(rc)})
-        return arms_result(arms, control, "the three bootstrap handlers are published as the text describes",
+        unbound_ok = not (_is(rc, "system/handler/interface") and _data(rc).get("pattern") == y[15:])
+        # io_types_valid / output_types: the interfaces read, changed so they name a type §6.2 does not, each
+        # compared by the same rule, come out FAIL (publication taken as given, so only the interface decides)
+        mut = {}
+        for x, op, member, value in (("system/handler", "unregister", "input_type", "system/handler/unregister-request"),
+                                     ("system/capability", "revoke", "output_type", "system/capability/grant")):
+            opm = dict(interfaces.get(x) or {}) if isinstance(interfaces.get(x), dict) else {}
+            opm[op] = dict(opm.get(op) or {}) if isinstance(opm.get(op), dict) else {}
+            opm[op][member] = value
+            ops = next(o for _, p, o in BOOT if p == x)
+            mut["%s.%s.%s" % (x, op, member)] = _io_arm("mutated", member, opm, MANIFEST.get(x, {}), ops,
+                                                        lambda n: True)[1]
+        control = ctl(True, unbound_ok and all(v == "FAIL" for v in mut.values()),
+                      {"target": y, "answer": S.ev_summary(rc), "mutated_interfaces": mut})
+        return arms_result(arms, control, "the bootstrap handlers are published as the text describes",
                            "bootstrap handler arms not passing: ")
     finally:
         t.close()

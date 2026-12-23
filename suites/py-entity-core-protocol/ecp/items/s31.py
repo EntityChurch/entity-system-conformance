@@ -1,4 +1,4 @@
-"""Check-set §3.1 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4, ENTITY-CHANNEL-PLAIN.md 1.5, ENTITY-CHANNEL-ECS.md 1.2)
+"""Check-set §3.1 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14, ENTITY-CHANNEL-PLAIN.md 1.7, ENTITY-CHANNEL-ECS.md 1.3)
 — the channel, transport messages, and the `plain` binding. The `ecs`-only items are in s31e.py.
 
 An item whose binding is `any` builds its transport messages over the binding the run dials: over `plain`,
@@ -163,7 +163,9 @@ def channel_foreign_opening(ctx):
 
 @item("CORE-CHANNEL-PREAUTH-FRAME-1", SEC, "session_layer/session_frame_before_authenticate_ends_session")
 def channel_preauth_frame(ctx):
-    # a token from an earlier session of this identity, so arm (a) is the probe "as it would be sent"
+    # a token from an earlier session of this identity, so arm (a) is the probe "as it would be sent". Under 0.8.4.14
+    # §4.2 ("A mint revokes nothing") the control's authenticate leaves that token as it was; the control still scores
+    # only that (a) is answered (signed, naming it), whatever its status, which is what differs from the arm.
     s0 = established(ctx, probe=False)
     token, grant = s0.token, s0.grant
     s0.close()

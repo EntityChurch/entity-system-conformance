@@ -1,4 +1,4 @@
-"""Check-set §3.7 (0.7, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — the zero hash and `expected_hash`.
+"""Check-set §3.7 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — the zero hash and `expected_hash`.
 
 At check set 0.4 these items read a proposal in draft and their results were marked as draft evidence. At 0.7
 they read rules that entered the pinned text at 0.8.3.42 (folded into 0.8.4), so they are conformance items and

@@ -1,4 +1,4 @@
-"""Check-set §3.5 (0.7, reading 0.8.4) — the receive boundary, member types and dispatch refusals: the items
+"""Check-set §3.5 (0.10, reading 0.8.4.14) — the receive boundary, member types and dispatch refusals: the items
 `s35.py` did not implement (the four that §3.8 leans on stay there).
 
 Names are the §3.5 head's: the peer; A, the suite's session identity (ctx.ident); G, the grant delivered to A at
@@ -473,7 +473,11 @@ def boundary_hash_format(ctx):
         for name, mk in (("i_root_0x04_33", lambda R: R["root"].__setitem__("content_hash", _h04(33))),
                          ("ii_root_0x04_49", lambda R: R["root"].__setitem__("content_hash", _h04(49))),
                          ("iii_included_key_0x04_33", lambda R: R["included"].__setitem__(
-                             _h04(33), R["included"].pop(ctx.ident.hash)))):
+                             _h04(33), R["included"].pop(ctx.ident.hash))),
+                         # check set 0.10: §4.11's row at 0.8.4.14 names "A `content_hash` of the root or of an
+                         # `included` value, or an `included` key" — the value's own content_hash, key unchanged
+                         ("iv_included_value_hash_0x04_33", lambda R: R["included"].__setitem__(
+                             ctx.ident.hash, dict(R["included"][ctx.ident.hash], content_hash=_h04(33))))):
             R = b.R()
             R["root"] = dict(R["root"])
             mk(R)
@@ -790,8 +794,9 @@ def member_extension_not_core(ctx):
     A = ctx.ident
     arms = []
     try:
-        for name, member in (("i_deliver_token_integer", "deliver_token"),
-                             ("ii_undefined_member_integer", "py_ecp_undefined_member")):
+        # check set 0.10: arm (i), `deliver_token` given an integer, is withdrawn from the arms — at 0.8.4.14 §3.2
+        # declares `deliver_token` (`system/hash`), so member types judges it; it is the negative control below.
+        for name, member in (("ii_undefined_member_integer", "py_ecp_undefined_member"),):
             e = with_bad_sig(reroot(b.s, b.R(), A, **{member: 7}), A)
             r = b.env(e)
             out, o = score_named(r, e, 401, "authentication_failed")
@@ -802,6 +807,9 @@ def member_extension_not_core(ctx):
         eu = with_bad_sig(reroot(b.s, b.R(), A, uri=7), A)
         ru = b.env(eu)
         b.fresh()
+        ed = with_bad_sig(reroot(b.s, b.R(), A, deliver_token=7), A)
+        rd = b.env(ed)
+        b.fresh()
         eb = with_bad_sig(b.R(), A)
         rb = b.env(eb)
         b.fresh()
@@ -809,8 +817,11 @@ def member_extension_not_core(ctx):
         rv = b.s.call(ev)
     finally:
         b.close()
-    differed = named(ru, eu, 400, "invalid_request") and named(rb, eb, 401, "authentication_failed") and b.ok(rv, ev)
-    return arms_result(arms, ctl(True, differed, {"uri_integer_bad_signature": obs(ru), "bad_signature_alone": obs(rb),
+    differed = (named(ru, eu, 400, "invalid_request") and named(rd, ed, 400, "invalid_request")
+                and named(rb, eb, 401, "authentication_failed") and b.ok(rv, ev))
+    return arms_result(arms, ctl(True, differed, {"uri_integer_bad_signature": obs(ru),
+                                                  "deliver_token_integer_bad_signature": obs(rd),
+                                                  "bad_signature_alone": obs(rb),
                                                   "ii_valid_signature": S.ev_summary(rv)}),
                        "an undeclared member is not typed by core: the signature's 401")
 

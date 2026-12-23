@@ -1,5 +1,9 @@
-"""Check-set §3.10 (0.8, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — signatures: what is verified, kept and carried;
+"""Check-set §3.10 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — signatures: what is verified, kept and carried;
 handshake tokens; token form; `audience`.
+
+Check set 0.10 retires CORE-GRANT-REPLACED-4, CORE-GRANT-REPLACED-5 and CORE-HANDSHAKE-DIALER-REPLACED-1 (0.8.4.14 §4.2:
+"A mint revokes nothing"). Their functions below still assert the 0.8.4 rule, are kept unchanged and are NOT registered
+(as the earlier retired items are not); the items that replace them are not implemented here yet.
 
 The §3.9 terms are `ecp/chain.py`'s Seat; the §3.10 additions (H, E(H; g; ttl), Ep, Ex, σ(X, Y), ptr(Y, X), the pointer
 read antecedent, K and P, keep(σ, P), "stored nothing") are the helpers below and in `ecp/chain.py`. Every identity an
@@ -18,6 +22,24 @@ from . import Inconclusive, Result, Skip, arms_result, ctl, item
 
 SEC = "3.10"
 NEED_PROBE = ("system/tree", "get", "system/type/primitive/string")
+
+
+class HandlerAbsent(Exception):
+    """The conditional handler a CORE-KEEP-* item drives answered `404 handler_not_found`: the item is not-applicable,
+    with the handler named (§9.5 *The conditional class*; ENTITY-CORE-CONFORMANCE-SUITE.md §5; CSF-87, decided)."""
+
+
+def keep_item(fn):
+    """A CORE-KEEP-* item: `HandlerAbsent` from its KeepBench becomes the item's `not-applicable`, handler named."""
+    def run(ctx):
+        try:
+            return fn(ctx)
+        except HandlerAbsent as e:
+            return Result("not-applicable", str(e), {"handler": "system/signature", "probe": e.args[1]},
+                          {"ran": False, "outcome": "not-run", "observed": {}})
+    run.__name__ = fn.__name__
+    run.__doc__ = fn.__doc__
+    return run
 
 
 def _s(r):
@@ -471,8 +493,9 @@ class KeepBench:
             r = self.keep(sig(K0["content_hash"], st.S), P0)
             self.handler_probe = _s(r)
             if isinstance(r, S.Response) and r.status == 404 and r.code == "handler_not_found":
-                raise Inconclusive("keep(σ, P) under G answered 404 handler_not_found: every arm of every CORE-KEEP-* "
-                                   "item is inconclusive, recorded verbatim (finding CSF-87): %r" % (_s(r),))
+                raise HandlerAbsent("not-applicable: the handler system/signature is not registered at p (keep(σ, P) "
+                                    "under G answered 404 handler_not_found; §9.5's conditional class, suite §5)",
+                                    _s(r))
         except Exception:
             st.close()
             raise
@@ -533,6 +556,7 @@ def _stored(r, want_stored, want_path):
 
 
 @item("CORE-KEEP-STORES-1", SEC, "")
+@keep_item
 def keep_stores(ctx):
     kb = KeepBench(ctx)
     st = kb.st
@@ -593,6 +617,7 @@ def _D3():
 
 
 @item("CORE-KEEP-REQUEST-1", SEC, "")
+@keep_item
 def keep_request(ctx):
     D = ctx.ident4
     kb = KeepBench(ctx)
@@ -650,6 +675,7 @@ def keep_request(ctx):
 
 
 @item("CORE-KEEP-VERIFY-1", SEC, "")
+@keep_item
 def keep_verify(ctx):
     D = ctx.ident4
     kb = KeepBench(ctx)
@@ -697,6 +723,7 @@ def _read_grant(P):
 
 
 @item("CORE-KEEP-AUTHORITY-1", SEC, "")
+@keep_item
 def keep_authority(ctx):
     kb = KeepBench(ctx)
     st = kb.st
@@ -735,6 +762,7 @@ def keep_authority(ctx):
 
 
 @item("CORE-KEEP-HELD-1", SEC, "")
+@keep_item
 def keep_held(ctx):
     kb = KeepBench(ctx, need=[("system/capability", "configure", "system/capability/policy/x"),
                               ("system/handler", "register", "system/handler/local/x")])
@@ -819,6 +847,7 @@ def keep_held(ctx):
 
 
 @item("CORE-KEEP-ORDER-1", SEC, "")
+@keep_item
 def keep_order(ctx):
     D = ctx.ident4
     kb = KeepBench(ctx)
@@ -884,6 +913,7 @@ def keep_order(ctx):
 
 
 @item("CORE-KEEP-TYPES-1", SEC, "")
+@keep_item
 def keep_types(ctx):
     kb = KeepBench(ctx, need=[("system/tree", "get", "system/type/x")])
     st = kb.st
@@ -934,7 +964,8 @@ def captok_form_dispatch(ctx):
     for name, r in (("l_relative", rl), ("w_bare_star", rw)):
         out, o = _exp(r, 403, "capability_denied")
         if isinstance(r, S.Response) and r.status == 404 and r.code == "handler_not_found":
-            out, o["note"] = "inconclusive", "404 handler_not_found is held inconclusive (CSF-81)"
+            o["note"] = ("404 handler_not_found is FAIL: the link covers system/tree at p for get and fails on the "
+                         "resource (§6.7; CSF-81, decided by 0.8.4.14)")
         arms.append((name, out, o))
     if not ok:
         arms.append(("m_own_frame", "SKIP", {"precondition": "the pointer read antecedent did not hold", "observed": ante}))
@@ -987,7 +1018,7 @@ def _renewed(r):
     return tok, inc
 
 
-@item("CORE-GRANT-REPLACED-5", SEC, "")
+# retired in check set 0.10, not registered: CORE-GRANT-REPLACED-5
 def grant_replaced_5(ctx):
     L = 12000
     st = Seat(ctx, need=[NEED_PROBE])
@@ -1117,7 +1148,7 @@ def handshake_lifetime(ctx):
     return arms_result(arms, c, "a handshake token's lifetime is its policy entry's ttl_ms")
 
 
-@item("CORE-GRANT-REPLACED-4", SEC, "")
+# retired in check set 0.10, not registered: CORE-GRANT-REPLACED-4
 def grant_replaced_4(ctx):
     st = Seat(ctx, need=[NEED_PROBE])
     ha = hb = hp = None
@@ -1377,7 +1408,7 @@ def handshake_dialer_grant(ctx):
                        "p, dialing R, sent `grant`: a token it signed for R, covering its entry for R")
 
 
-@item("CORE-HANDSHAKE-DIALER-REPLACED-1", SEC, "")
+# retired in check set 0.10, not registered: CORE-HANDSHAKE-DIALER-REPLACED-1
 def handshake_dialer_replaced(ctx):
     st = Seat(ctx, need=[NEED_PROBE])
     dl = None

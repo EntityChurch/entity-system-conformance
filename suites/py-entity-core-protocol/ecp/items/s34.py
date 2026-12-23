@@ -1,4 +1,4 @@
-"""Check-set §3.4 (0.7, reading 0.8.4) — what a session carries, signed responses, and the request order.
+"""Check-set §3.4 (check set 0.10, reading 0.8.4.14) — what a session carries, signed responses, and the request order.
 CORE-EXPIRY-ABSENT-2 runs over a secure binding only (`ecs` here) and is not-applicable on a `plain` run."""
 
 import secrets
@@ -228,15 +228,23 @@ def carry_replay(ctx):
         skew = c.s.first["root"]["data"].get("skew_ms")
         skew_s = (skew / 1000.0) if isinstance(skew, int) else 300.0
         arms = []
+        # member (b) is not-applicable where the posture names EXTENSION-ONCE: §4.2a gives at-most-once to that
+        # extension, which the check set does not read, and the obligation binds "a core peer" (check set 0.10)
+        ext = (ctx.posture or {}).get("extensions")
+        declares_once = isinstance(ext, list) and "EXTENSION-ONCE" in ext
         for name, once in (("a_plain", False), ("b_once_member", True)):
             path, _ = known_target(c.s, "replay")
             c.require(path, "put", "get")
             q = _replay_sequence(ctx, c, path, once)
             ok = (S.answered_ok(q["r1"]) and S.answered_ok(q["r2"]) and isinstance(q["r3"], S.Response)
                   and S.answered_ok(q["r3"]) and q["r3"].request == q["nR"] and q["bound"] == q["E1"])
-            arms.append((name, "PASS" if ok else "FAIL", {
+            out = "PASS" if ok else "FAIL"
+            if once and declares_once:
+                out = "not-applicable"
+            arms.append((name, out, {
                 "first": S.ev_summary(q["r1"]), "own_put": S.ev_summary(q["r2"]), "again": S.ev_summary(q["r3"]),
-                "bound_is_E1": q["bound"] == q["E1"], "bound_is_E2": q["bound"] == q["E2"], "witness": q["witness"]}))
+                "bound_is_E1": q["bound"] == q["E1"], "bound_is_E2": q["bound"] == q["E2"], "witness": q["witness"],
+                "posture_declares_extension_once": declares_once if once else None}))
         # control: R expires a few seconds after (1) BY T'S CLOCK (t0: hello.timestamp plus the time elapsed since);
         # (3) is sent once T's clock, so estimated, has passed expires_at + S + margin. The suite's own clock is only
         # bounded to 1 h of T's (the clock precondition), so it cannot time a drive that turns on seconds.

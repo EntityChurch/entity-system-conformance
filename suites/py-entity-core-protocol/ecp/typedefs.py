@@ -1,13 +1,17 @@
-"""Check-set §3.15 terms, read from the pinned text: FLOOR (§9.5's 54 names) and REF(N), the reference definition(s)
-of each floor type.
+"""Check-set §3.15 terms (check set 0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14), read from the pinned text: FLOOR
+(§9.5's 54 unconditional names), HOME(N) (the document §9.5's class line cites for N) and REF(N), N's definition there.
 
-REF(N) is `{type: "system/type", data: D}`, D from the first source the text has:
-  1. the core's `N := {` block (a `;` comment may follow on that line), whose members are among fields, extends,
-     layout, type_params, type_args, every `fields` value a field-spec. Bare keys are text strings; `;` comments
-     run to the end of the line. D = {name: N} plus the members as written. Any other core form is passed over.
-  2. a map in a fenced block of ENTITY-NATIVE-TYPE-SYSTEM.md with type "system/type" and data.name N (CBOR
-     diagnostic notation with `;` comments). D is its data; a written content_hash is a placeholder, not read.
-Where the chosen source gives N more than once, differently, every distinct D is a REF(N) (CSF-113).
+§9.5: "each type has one definition, in the section its class cites". REF(N) is `{type: "system/type", data: D}`,
+D read from HOME(N) alone:
+  1. HOME(N) the core: the `N := {` block (a `;` comment may follow on that line), whose members are among fields,
+     extends, layout, type_params, type_args, every `fields` value a field-spec. Bare keys are text strings; `;`
+     comments run to the end of the line. D = {name: N} plus the members as written (§9.5, "A core block determines
+     its published entity"). Any other core form is passed over.
+  2. HOME(N) the type system: a map in a fenced block of ENTITY-NATIVE-TYPE-SYSTEM.md with type "system/type" and
+     data.name N (CBOR diagnostic notation with `;` comments). D is its data; a written content_hash is a
+     placeholder, not read.
+A copy in the other document is a reference to the home and is never read. Where HOME(N) gives N more than once,
+differently, every distinct D is returned, and the item reports the arm inconclusive: the text has not given one.
 """
 
 import os
@@ -21,17 +25,55 @@ FIELD_SPEC_KINDS = {"type_ref", "array_of", "map_of", "union_of", "type_param"}
 HEAD = re.compile(r"^([a-z][a-z0-9/\-]*|entity) := \{\s*(;.*)?$")
 
 
-def floor(core_text):
-    """§9.5's names, in the order printed: the words in the code blocks between `### 9.5 ` and `### 9.5a`."""
+UNCONDITIONAL = "The 54 below are unconditional."
+NATIVE_DOC = "ENTITY-NATIVE-TYPE-SYSTEM.md"
+CORE_DOC = "ENTITY-CORE-PROTOCOL.md"
+
+
+def _floor_region(core_text):
+    """§9.5 from `The 54 below are unconditional.` to `### 9.5a`: the conditional class printed before it is not FLOOR."""
     a = core_text.index("\n### 9.5 ")
     b = core_text.index("\n### 9.5a", a)
-    names, inblock = [], False
-    for line in core_text[a:b].splitlines():
+    s = core_text.index(UNCONDITIONAL, a, b)
+    return core_text[s:b]
+
+
+def floor(core_text):
+    """§9.5's 54 unconditional names, in the order printed: the words in the code blocks after `The 54 below are
+    unconditional.`"""
+    return [n for n, _ in floor_homes(core_text)]
+
+
+def _class_line_homes(line):
+    """A class line, `**Class (k)** — seg; seg; …:` → ({name: doc} for names a segment lists, default doc or None).
+    A segment `names: citation` assigns its backquoted names; a segment with no backquoted names before a `:` (`the
+    envelopes: §3.1`, `§3.9`, `` `ENTITY-NATIVE-TYPE-SYSTEM.md` §3 ``) is the block's remaining names' citation. The
+    document is the type system where the segment names it, and the core where it gives bare section numbers."""
+    rest = line.split(" — ", 1)[1].rstrip().rstrip(":")
+    named, default = {}, None
+    for seg in rest.split("; "):
+        doc = NATIVE_DOC if NATIVE_DOC in seg else CORE_DOC
+        m = re.match(r"^(.*?):\s+(.*)$", seg)
+        names = re.findall(r"`([^`]+)`", m.group(1)) if m else []
+        if names:
+            for n in names:
+                named[n] = doc
+        else:
+            default = doc
+    return named, default
+
+
+def floor_homes(core_text):
+    """[(N, HOME(N))] for FLOOR, in the order printed; HOME None where the class line assigns N no document."""
+    out, inblock, line_homes = [], False, ({}, None)
+    for line in _floor_region(core_text).splitlines():
         if line.startswith("```"):
             inblock = not inblock
         elif inblock:
-            names += line.split()
-    return names
+            out += [(n, line_homes[0].get(n, line_homes[1])) for n in line.split()]
+        elif line.startswith("**") and " — " in line:
+            line_homes = _class_line_homes(line)
+    return out
 
 
 def strip_comment(line):
@@ -184,18 +226,19 @@ def _distinct(ds):
 
 
 def load():
-    """(FLOOR, {N: [(source, D, content_hash), …]}). A floor name with no REF has an empty list."""
+    """(FLOOR, {N: [(source, D, content_hash), …]}), each REF read from HOME(N) alone. A floor name with no REF in
+    its home, or no home, has an empty list; one its home gives more than once, differently, has more than one."""
     with open(paths.CORE_SPEC, encoding="utf-8") as f:
         core = f.read()
     with open(NATIVE_SPEC, encoding="utf-8") as f:
         native = f.read()
-    names = floor(core)
+    homes = floor_homes(core)
     c, n = core_definitions(core), native_definitions(native)
     refs = {}
-    for name in names:
-        src, ds = ("ENTITY-CORE-PROTOCOL.md", c[name]) if name in c else ("ENTITY-NATIVE-TYPE-SYSTEM.md", n.get(name, []))
-        refs[name] = [(src, d, model.content_hash("system/type", d)) for d in _distinct(ds)]
-    return names, refs
+    for name, home in homes:
+        ds = c.get(name, []) if home == CORE_DOC else n.get(name, []) if home == NATIVE_DOC else []
+        refs[name] = [(home, d, model.content_hash("system/type", d)) for d in _distinct(ds)]
+    return [name for name, _ in homes], refs
 
 
 def _optional(spec):

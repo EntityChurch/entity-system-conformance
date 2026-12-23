@@ -1,4 +1,4 @@
-"""Check-set §3.14 (0.8, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — multi-granter roots.
+"""Check-set §3.14 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — multi-granter roots.
 
 The §3.14 terms: E (ctx.ident3) and F (fresh), b and d, id(X), C0g, the co-signing seam and sig_p(h), MR(signers; K;
 signed by …), Record h, and R0 with its antecedent.
@@ -280,7 +280,8 @@ def multisig_form_order(ctx):
         else:
             out, o = _exp(rf, 403, "capability_denied")
             if S.refused_as(rf, 400, "unsupported_content_hash_format"):
-                out, o["note"] = "inconclusive", "400 unsupported_content_hash_format is held inconclusive (CSF-111)"
+                # 0.8.4.14 §5.2: the structural pass (M3) precedes the format pass (CSF-111, decided)
+                o["note"] = "400 unsupported_content_hash_format: the format pass ran before M3"
             arms.append(("f", out, o))
         if ms.seam is None:
             for k in ("ms", "is"):

@@ -1,4 +1,4 @@
-"""Check-set §3.6 (0.7, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — resource admission.
+"""Check-set §3.6 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — resource admission.
 
 Shared setup, as the section head names it:
 - S-READ: on an established session, `get` with targets ["system/type/primitive/string"] under the session grant

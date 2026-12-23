@@ -1,4 +1,4 @@
-"""Check-set §3.8 (0.7, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — before establishment, `request_id`, address
+"""Check-set §3.8 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — before establishment, `request_id`, address
 formats, masking, and the carried chain.
 
 At check set 0.4 these items read a proposal in draft; at 0.7 they read rules that entered the pinned text at
@@ -354,8 +354,10 @@ def chain_signature_from_store(ctx):
         rkeep = st.call(st.authored(st.G, st.G_inc, uri="system/signature", operation="keep", targets=[P], params=keep))
         setup = {"bind_C_at_P": S.ev_summary(rput), "keep": S.ev_summary(rkeep)}
         if isinstance(rkeep, S.Response) and rkeep.status == 404 and rkeep.code == "handler_not_found":
-            return Result("inconclusive", "keep answered 404 handler_not_found: the peer does not host system/signature, "
-                          "and whether a core peer may omit it is not settled (the item: inconclusive, naming CSF-87)",
+            # check set 0.10: §9.5 makes system/signature a conditional handler, and suite §5 makes a row that drives
+            # a conditional handler's operation at a peer that does not register it not-applicable, the handler named
+            return Result("not-applicable", "keep answered 404 handler_not_found: the peer does not register "
+                          "system/signature, a conditional handler (§9.5; ENTITY-CORE-CONFORMANCE-SUITE.md §5)",
                           setup, {"ran": False, "outcome": "not-run", "observed": {}})
         if not (S.answered_ok(rput) and S.answered_ok(rkeep)):
             raise Skip("setup: binding C at P and keeping A's signature over C did not both answer success (the item's "

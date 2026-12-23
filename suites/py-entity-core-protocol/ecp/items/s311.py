@@ -1,4 +1,4 @@
-"""Check-set §3.11 (0.8, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — chains: linkage, carriage, attenuation, delegation
+"""Check-set §3.11 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — chains: linkage, carriage, attenuation, delegation
 limits, validity, and an authored request's required members.
 
 The §3.11 terms: E0 (= the §3.9 C0 grant), chain(k), N, DC(X), F2, h'00' and h'02', Held, and re-signing. Every link
@@ -15,7 +15,7 @@ from . import Result, Skip, arms_result, ctl, item
 SEC = "3.11"
 NEED_PROBE = ("system/tree", "get", "system/type/primitive/string")
 H00, H02 = b"\x00", b"\x02"
-DEFAULT_DEPTH = 64          # §5.5: "Implementations MUST enforce the default of 64 ..." (the item's N, CSF-95)
+DEFAULT_DEPTH = 64          # §5.5: "64 is the named default"; §4.10: "informative recommended defaults" (N, CSF-95)
 
 
 def _s(r):
@@ -32,13 +32,15 @@ def F2():
 
 
 def depth_N(ctx):
-    """N of the §3.11 terms: the declared posture's capability-chain depth bound, else 64 (§5.5)."""
+    """N of the §3.11 terms: the declared posture's capability-chain depth bound, else 64, the named default (§5.5),
+    which binds no peer: where N is that default, an arm whose outcome turns on N alone is inconclusive when the peer's
+    answer shows its bound is not 64 (CSF-95)."""
     pos = ctx.posture or {}
     for k in ("max_chain_depth", "capability_chain_depth", "chain_depth"):
         v = pos.get(k)
         if isinstance(v, int) and not isinstance(v, bool):
             return v, "posture"
-    return DEFAULT_DEPTH, "default 64 (§5.5; the posture states none)"
+    return DEFAULT_DEPTH, "default 64 (§5.5's named default; the posture states none)"
 
 
 def chain_k(st, k, mod=None, grants=None):
@@ -282,6 +284,9 @@ def chain_carried_only(ctx):
         if name == "d":
             if S.refused_as(r, 400, "chain_depth_exceeded"):
                 o["note"] = "400 chain_depth_exceeded is FAIL: the held chain was walked"
+            if n_src != "posture" and not S.refused_as(cd, 400, "chain_depth_exceeded"):
+                out, o["csf95"] = "inconclusive", ("N is the undeclared default and (d′) was not refused 400 "
+                                                   "chain_depth_exceeded: the peer's bound is not 64 (CSF-95)")
             if not held_all:
                 out, o["skip"] = "SKIP", "setup: not every link of chain(N+1) could be held"
         if name == "l" and not okL:
@@ -304,17 +309,25 @@ def chain_depth(ctx):
         rw = st.call(st.probe_env(lw[-1][0], iw))
         lx, ix = chain_k(st, N + 1)
         rx = st.call(st.probe_env(lx[-1][0], ix))
+        rk = st.call(st.probe_env(st.G, st.G_inc))      # (k): the peer keeps serving (§4.10; suite §4)
     finally:
         st.close()
+    default = n_src != "posture"
     ow = _s(rw)
-    arms = [("w", "PASS" if st.probe_ok(rw) else "FAIL", ow)]
+    out = "PASS" if st.probe_ok(rw) else "FAIL"
+    if out == "FAIL" and default and S.refused_as(rw, 400, "chain_depth_exceeded"):
+        out, ow["csf95"] = "inconclusive", "N is the undeclared default: the peer's bound is below 64 (CSF-95)"
+    arms = [("w", out, ow)]
     out, o = _exp(rx, 400, "chain_depth_exceeded")
     if isinstance(rx, S.Response) and rx.status == 403:
-        o["note"] = "403 of any code on (x) is FAIL"
+        o["note"] = "403 of any code on (x) is FAIL, whatever the bound"
+    elif default and st.probe_ok(rx):
+        out, o["csf95"] = "inconclusive", "N is the undeclared default: the peer's bound is above 64 (CSF-95)"
     arms.append(("x", out, o))
+    arms.append(("k", "PASS" if st.probe_ok(rk) else "FAIL", _s(rk)))
     return arms_result(arms, ctl(True, code(rw) != code(rx), {"N": N, "N_source": n_src,
                                                              "w_vs_x": [code(rw), code(rx)]}),
-                       "depth N walked; N+1 delegations 400 chain_depth_exceeded")
+                       "depth N walked; N+1 delegations 400 chain_depth_exceeded; the peer keeps serving")
 
 
 @item("CORE-CHAIN-STEP-ORDER-1", SEC, "")
@@ -356,8 +369,12 @@ def chain_step_order(ctx):
     want = {"g": (401, "unresolvable_grantee"), "m": (400, "chain_depth_exceeded"), "u": (403, "capability_denied"),
             "f": (400, "unsupported_content_hash_format")}
     arms = []
+    unbounded_at_K = n_src != "posture" and not S.refused_as(ctrl["u_f_prime"], 400, "chain_depth_exceeded")
     for k in ("g", "m", "u", "f"):
         out, o = _exp(res[k], *want[k])
+        if unbounded_at_K:
+            out, o["csf95"] = "inconclusive", ("N is the undeclared default and chain(K) carried whole was not refused "
+                                               "400 chain_depth_exceeded: the peer's bound is not 64 (CSF-95)")
         arms.append((k, out, o))
     live = {"g_prime": S.refused_as(ctrl["g_prime"], 400, "chain_depth_exceeded"),
             "m_prime": S.refused_as(ctrl["m_prime"], 403, "capability_denied"),
@@ -435,10 +452,16 @@ def chain_attenuation_exclude(ctx):
                                   "exclude": X1["resources"]["exclude"] + ["/%s/system/type/primitive/int" % p]})
         C2a, i2a = st.child(C1, [add])
         ca = st.call(st.probe_env(C2a, st.G_inc + i1 + i2a))
+        # (wd): the parent's resources exclude widened to every peer's `bool` (§5.6: "or widen one")
+        wid = dict(X1, resources={"include": X1["resources"]["include"],
+                                  "exclude": ["/*/system/type/primitive/bool"]})
+        C2w, i2w = st.child(C1, [wid], check=False)
+        cw = st.call(st.probe_env(C2w, st.G_inc + i1 + i2w))
     finally:
         st.close()
     arms = [(k,) + _exp(res[k], 403, "capability_denied") for k in ("h", "r", "o", "s")]
-    return arms_result(arms, ctl(True, st.probe_ok(cc) and st.probe_ok(ca), {"c_X1": _s(cc), "a_added_exclude": _s(ca)}),
+    return arms_result(arms, ctl(True, st.probe_ok(cc) and st.probe_ok(ca) and st.probe_ok(cw),
+                                 {"c_X1": _s(cc), "a_added_exclude": _s(ca), "wd_widened_exclude": _s(cw)}),
                        "a child inherits every exclude of the parent scope that covers it")
 
 
@@ -835,13 +858,17 @@ def tree_put_hash_malformed(ctx):
         st.close()
 
     def coded(r, status, c):
-        return isinstance(r, S.Response) and r.signed and r.status == status and r.code == c
+        """Signed, coded, and naming the put's envelope: §5.2 judges a hash inside `params.data` at its operation, so
+        the refusal is put admission's and names its request (CSF-97, decided by 0.8.4.14)."""
+        return S.refused_as(r, status, c)
     arms = []
     for k in ("b0", "b2", "w"):
         r, rb = res[k]
-        o = dict(_s(r), read_back=rb[0], request_recorded_not_scored=_s(r).get("request"))
+        o = dict(_s(r), read_back=rb[0])
         out = "PASS" if coded(r, 400, "invalid_request") and rb[0] == "none" else "FAIL"
-        if k == "b2" and coded(r, 400, "unsupported_content_hash_format"):
+        if isinstance(r, S.Response) and r.status == 400 and r.code == "invalid_request" and not r.names_sent:
+            o["note"] = "a refusal that does not name the put's envelope by `request` is FAIL (CSF-97, decided)"
+        if k == "b2" and isinstance(r, S.Response) and r.code == "unsupported_content_hash_format":
             o["note"] = "400 unsupported_content_hash_format on (b2) is FAIL"
         arms.append((k, out, o))
     ok = coded(cf[0], 400, "unsupported_content_hash_format") and cf[1][0] == "none" and \

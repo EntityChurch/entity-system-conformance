@@ -1,9 +1,10 @@
-"""Check-set §3.9 (0.7, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — authorization: verdicts, codes, and the
+"""Check-set §3.9 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — authorization: verdicts, codes, and the
 verification order.
 
 The §3.9 terms (p, S, G, B, D, q, t0, PAST_L, FUTURE_L, LIVE_L, child(X), T(...), the record path, Drop, Re-bind,
-Revoke, PROBE, OUT) are implemented in `ecp/chain.py` (`Seat`). S authenticates to p once per item: a second
-handshake revokes G (§4.2), so each item holds one session for S and never re-authenticates S inside the item.
+Revoke, PROBE, OUT) are implemented in `ecp/chain.py` (`Seat`). S authenticates to p once per item, so G is the one
+token of S's in play (at 0.8.4.14 a second handshake no longer revokes G, §4.2: "A mint revokes nothing"), and each
+item holds one session for S and never re-authenticates S inside the item.
 B (ctx.ident2) and D (ctx.ident4) never authenticate here; B's requests are carried on S's session.
 """
 
@@ -60,11 +61,12 @@ def authz_deny_default(ctx):
             if all(den):
                 out = "PASS"
             elif name == "r_resources":
-                if any(msk) and all(d or m for d, m in zip(den, msk)):
-                    out = "inconclusive"
-                    o["note"] = "404 handler_not_found on the resources arm: inconclusive (finding CSF-81)"
-                else:
-                    out = "FAIL"
+                # Check set 0.10: §6.7 decides this arm (CSF-81). Cr covers the resolved handler at p, so a
+                # denial on the resource is 403 capability_denied [MUST]; a 404 is FAIL.
+                out = "FAIL"
+                if any(msk):
+                    o["note"] = ("404 handler_not_found on the resources arm is FAIL: the capability covers the "
+                                 "resolved handler at this peer (§6.7, finding CSF-81)")
             elif all(msk):
                 out = "PASS"
                 o["note"] = "404 handler_not_found both times: the consistent masking answer §6.7 admits on this arm"
@@ -418,7 +420,11 @@ def authz_peers_unreadable(ctx):
 
 def _peer_ids(n=32):
     d = secrets.token_bytes(n)
+    # c1 (check set 0.10; CSF-79, decided by §7.3: "`0xFE` encodes as `0xFE 0x01`"): the single-byte spelling
+    # 0xFE ‖ 0x01 ‖ 32 bytes reads as key_type 0xFE with the hash_type taken from the digest's first byte and a
+    # 31-byte digest, which is not 0xFE's declared form, so it is not a peer-id.
     return {"a_X3": _b58(b"\x03\x01" + d), "b_X2": _b58(b"\x02\x01" + d), "c_XFE": _b58(b"\xfe\x01\x01" + d),
+            "c1_XFE_single_byte": _b58(b"\xfe\x01" + d),
             "d_X4": _b58(b"\x04\x00" + d), "e_X0B": _b58(b"\x0b\x00" + d)}
 
 
@@ -433,7 +439,7 @@ def authz_peers_table(ctx):
         arms = []
         ids = _peer_ids()
         for name, x in ids.items():
-            readable = name[0] in "abc"
+            readable = name in ("a_X3", "b_X2", "c_XFE")
             c, inc = st.child(st.G, [dict(c0, peers={"include": [p], "exclude": [x]})], check=readable)
             r = st.call(st.probe_env(c, st.G_inc + inc))
             if readable:
@@ -448,7 +454,7 @@ def authz_peers_table(ctx):
     finally:
         st.close()
     return arms_result(arms, ctl(True, st.probe_ok(rc), {"no_exclude": _s(rc),
-                                                         "note": "(d), (e) are the mirrors of (a)-(c)"}),
+                                                         "note": "(c1), (d), (e) are the mirrors of (a)-(c)"}),
                        "a peer-id by §1.5's tables is readable; a Reserved key_type is not")
 
 
@@ -669,6 +675,8 @@ def authz_time_unrepresentable(ctx):
         for f, k in (("expires_at", "e"), ("not_before", "n"), ("created_at", "c")):
             res[k + "b"] = leaf(**{f: big})
             res[k + "n"] = leaf(**{f: -1})
+            # check set 0.10 (§5.6 at 0.8.4.14: "reached by a negative integer or a value of another type")
+            res[k + "t"] = leaf(**{f: "1"})
         ctrl = {"e": leaf(), "n": leaf(not_before=st.PAST_L), "c": leaf(created_at=st.t0() - 10 * MIN)}
     finally:
         st.close()
@@ -679,9 +687,9 @@ def authz_time_unrepresentable(ctx):
         ok = isinstance(r, S.Response) and r.signed and r.status == 400 and r.code == "non_canonical_ecf" \
             and r.request is None
         arms.append((k, "PASS" if ok else "FAIL", _s(r)))
-    for k in ("en", "nn", "cn"):
-        # §5.6: "Refusal is the `capability_denied` disposition of §5.2"; §3.3: an authorization DENY is surfaced with
-        # status per §5.2 (403) and the code §5.2a or the step assigns, never a catch-all. The text names one answer.
+    for k in ("en", "nn", "cn", "et", "nt", "ct"):
+        # §5.6: "Refusal is the `capability_denied` disposition of §5.2"; §5.2's mapping surfaces AUTHZ_DENY as 403
+        # with capability_denied by default, and §3.3 forbids a catch-all. The text names one answer.
         r, o = res[k], _s(res[k])
         if S.refused_as(r, 403, "capability_denied"):
             out = "PASS"

@@ -1,4 +1,4 @@
-"""Check-set §3.2 (reading 0.8.4) — the responder's first frame, session proofs, and authenticate's identity checks.
+"""Check-set §3.2 (0.10, reading 0.8.4.14) — the responder's first frame, session proofs, and authenticate's identity checks.
 (CORE-FIRSTFRAME-ECS-SEALED-1 is in s31e.py, with the ecs exchange.)
 
 **The peer dialed** (§4.7 *"A dial names a peer"*). The run's own first connection is a discovery dial: it learns the

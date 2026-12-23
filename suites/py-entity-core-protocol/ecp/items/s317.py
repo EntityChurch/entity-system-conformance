@@ -1,4 +1,4 @@
-"""Check-set §3.17 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — the tree handler: `get`, `put`, listings, removal,
+"""Check-set §3.17 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — the tree handler: `get`, `put`, listings, removal,
 and the paths they take.
 
 Terms, as the section head names them: S-WRITE, W, E1, E2, BOUND, UNBOUND (§3.7); G; PUT(P, X, h), REMOVE(P, h),
@@ -278,34 +278,42 @@ def tree_put_cas2(ctx):
 
 @item("CORE-TREE-DELETE-1", SEC, "tree_operations/core_tree_delete_1")
 def tree_delete(ctx):
+    """Check set 0.10, the suite §7 vector at 0.8.4.14: `put` with `entity` absent or null at a bound path → 200; a
+    subsequent `get` → 404; a listing omits the path; the same `put` at an unbound path → 404 not_found. The
+    vector's "emit fires `deleted`" has no wire arm (host-seam; §4.17)."""
     t = Tree(ctx)
     try:
         L = t.L()
+        rc0 = t.put(L + "/c", t.E1)
+        if not S.answered_ok(rc0):
+            raise Skip("setup: the put of E1 at L/c was not 200: %r" % (_s(rc0),))
         before = _data(t.get(L + "/")).get("entries")
-        M = model.entity("system/deletion-marker", {})
-        rp = t.put(L + "/a", M)
-        rg = t.get(L + "/a")
+        ga0 = t.get(L + "/a")
+        U = t.fresh()
+        ra = t.put(L + "/a")                # entity absent
+        rb = t.put(L + "/b", None)          # entity present and null
+        rga, rgb = t.get(L + "/a"), t.get(L + "/b")
         rl = t.get(L + "/")
+        ru = t.put(U)
         ent = _data(rl).get("entries")
         keys = sorted(ent) if isinstance(ent, dict) else None
-        # CSF-116: §9.5a's vector omits the path; the type system calls a marker bound by `put` "undefined
-        # application-level behavior" and §6.3 states no omission by type. A listing that still names `a` is the
-        # contested outcome, inconclusive; one that omits it, or that loses `b` or is no listing, is decided
-        if isinstance(ent, dict) and "b" in ent:
-            listing = ("PASS" if "a" not in ent else "inconclusive",
-                       {"keys": keys} if "a" not in ent else
-                       {"keys": keys, "reason": "CSF-116: the listing names the marker's path, which §9.5a's vector "
-                                                "omits and the type system leaves undefined"})
-        else:
-            listing = ("FAIL", {"keys": keys, "answer": _s(rl)})
-        arms = [_arm("put", S.answered_ok(rp), answer=_s(rp)),
-                _arm("get", S.answered_ok(rg) and _res(rg).get("content_hash") == M["content_hash"], answer=_s(rg)),
-                ("listing",) + listing]
-        return arms_result(arms, ctl(True, isinstance(before, dict) and "a" in before,
-                                     {"listing_before": sorted(before) if isinstance(before, dict) else None}),
-                           "a deletion marker replaces the entity and the listing omits the path")
+
+        def gone(r, e):
+            return isinstance(r, S.Response) and r.status == 404 and not _is_entity(r, e)
+        arms = [_arm("put", S.answered_ok(ra) and S.answered_ok(rb), absent=_s(ra), null=_s(rb)),
+                _arm("get", gone(rga, t.E1) and gone(rgb, t.E2), a=_s(rga), b=_s(rgb)),
+                _arm("listing", _is_listing(rl) and isinstance(ent, dict) and "c" in ent and "a" not in ent
+                     and "b" not in ent, keys=keys, answer=_s(rl)),
+                _arm("unbound", _code(ru, 404, "not_found"), answer=_s(ru))]
+        control = ctl(True, isinstance(before, dict) and {"a", "b", "c"} <= set(before) and _is_entity(ga0, t.E1),
+                      {"listing_before": sorted(before) if isinstance(before, dict) else None, "get_before": _s(ga0)})
+        return arms_result(arms, control, "a put with no entity removed the binding: get 404, the listing omits it")
     finally:
         t.close()
+
+
+def _is_listing(r):
+    return S.answered_ok(r) and _res(r).get("type") == "system/tree/listing"
 
 
 @item("CORE-TREE-PUT-ADMISSION-1", SEC, "tree_operations/put_error_control_valid_200, put_undecodable_400_invalid_request, "
@@ -435,12 +443,18 @@ def resource_effective(ctx):
         rc = t.get(P, cap=cap)
         rd = t.put(None, t.E1, resource={"targets": [L + "/c", L + "/d"]})
         re_ = t.put(None, t.E1, resource={"targets": [L + "/*"]})
+        # (f), new in the vector at 0.8.4.14 and in §3.3: a single target ending in `/` on an operation that targets
+        # a binding names a listing, never a binding. Its own control (f′): the same put without the trailing `/`
+        rf = t.put(None, t.E1, resource={"targets": [L + "/f/"]})
+        rf2 = t.put(None, t.E1, resource={"targets": [L + "/f"]})
         arms = [_arm("a", _code(ra, 400, "path_required"), answer=_s(ra)),
                 _arm("b", _is_entity(rb, t.E2), answer=_s(rb)),
                 _arm("c", _code(rc, 403, "capability_denied"), answer=_s(rc)),
                 _arm("d", _code(rd, 400, "ambiguous_resource"), answer=_s(rd)),
-                _arm("e", _code(re_, 400, "malformed_resource"), answer=_s(re_))]
+                _arm("e", _code(re_, 400, "malformed_resource"), answer=_s(re_)),
+                _arm("f", _code(rf, 400, "malformed_resource"), answer=_s(rf), f_prime=_s(rf2))]
+        arm_controls = {"f": "differed" if S.answered_ok(rf2) and _answer(_s(rf2)) != _answer(_s(rf)) else "same"}
         return arms_result(arms, ctl(True, _s(rc).get("status") != _s(rb).get("status"), {"c": _s(rc), "b": _s(rb)}),
-                           "the tree handler acts on the effective set")
+                           "the tree handler acts on the effective set", arm_controls=arm_controls)
     finally:
         t.close()

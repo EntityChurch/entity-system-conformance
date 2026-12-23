@@ -1,4 +1,4 @@
-"""Check-set §3.12 (0.8, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — revocation, restrictions, mint authority, scope
+"""Check-set §3.12 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — revocation, restrictions, mint authority, scope
 denial, and the granter's frame.
 
 The §3.12 terms: Z, Z', Z0, H (fresh identities with sessions of their own), b, M(h), Revoke h under C, the area A_r,
@@ -1065,22 +1065,26 @@ def caveat_unknown(ctx):
         Cu, icu = st.child(st.G, e0, delegation_caveats=U, check=False)
         Cu1, icu1 = st.child(Cu, e0, check=False)
         ri = st.call(st.probe_env(Cu1, st.G_inc + icu + icu1))
-        Cl, icl = st.child(st.G, e0, delegation_caveats=U, check=False)
-        rl = st.call(st.probe_env(Cl, st.G_inc + icl))
+        # (l): the same carrier Cu, presented as the leaf (nothing delegated from it)
+        rl = st.call(st.probe_env(Cu, st.G_inc + icu))
         Cf, icf = st.child(st.G, e0, delegation_caveats={"no_delegation": False})
         Cf1, icf1 = st.child(Cf, e0, check=False)
         ci = st.call(st.probe_env(Cf1, st.G_inc + icf + icf1))
     finally:
         st.close()
+    # 0.8.4.14 §5.7: an unknown key denies every link delegated from its carrier, never the carrier (CSF-99, decided)
     arms = [("i",) + _exp(ri, 403, "capability_denied")]
     o = _s(rl)
-    if st.probe_ok(rl) or S.refused_as(rl, 403, "capability_denied"):
-        o["note"] = "recorded verbatim and held inconclusive until CSF-99 is ruled (200: the pseudocode; 403: the sentence)"
-        arms.append(("l", "inconclusive", o))
-    else:
-        arms.append(("l", "FAIL", o))
-    return arms_result(arms, ctl(True, st.probe_ok(ci), {"i_prime": _s(ci)}),
-                       "an unknown delegation_caveats key denies the link it governs")
+    if S.refused_as(rl, 403, "capability_denied"):
+        o["note"] = "the carrier was denied for its own caveats"
+    arms.append(("l", "PASS" if st.probe_ok(rl) else "FAIL", o))
+    # each arm by its own control: (i) by (i') (the defined caveat admits); (l) by (i) (the same carrier with a child
+    # is denied, so the answer moves with the child alone)
+    per = {"i": "differed" if st.probe_ok(ci) else "same",
+           "l": "differed" if S.refused_as(ri, 403, "capability_denied") and st.probe_ok(rl) else "same"}
+    return arms_result(arms, ctl(True, st.probe_ok(ci), {"i_prime": _s(ci), "l_against_i": [code(rl), code(ri)]}),
+                       "an unknown delegation_caveats key denies every link delegated from its carrier, not the carrier",
+                       arm_controls=per)
 
 
 @item("CORE-CAVEAT-FORM-1", SEC, "")
@@ -1214,9 +1218,8 @@ def existence_level2(ctx):
             arms.append((k, "FAIL", dict(o, note="M(Xu) is not absent after the refused revoke: %s" % rv_after)))
             continue
         if k in ("g", "rm") and isinstance(b, S.Response) and b.status == 404 and b.code == "handler_not_found":
-            arms.append((k, "inconclusive", dict(o, note="a pair of equal 404 handler_not_found is held inconclusive "
-                                                         "(CSF-81)")))
-            continue
+            # 0.8.4.14 §6.7: Ce covers the tree handler, so a denial is 403 capability_denied [MUST] (CSF-81, decided)
+            o["note"] = "a pair of equal 404 handler_not_found: masking is not open under a capability covering the handler"
         arms.append((k, "PASS" if S.refused_as(b, *want[k]) and S.refused_as(u, *want[k]) else "FAIL", o))
     lb, lu = res[("ls", "bound")], res[("ls", "unbound")]
     nb, cb = listing_names(lb)

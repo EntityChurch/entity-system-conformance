@@ -1,4 +1,8 @@
-"""Check-set §3.3 (reading 0.8.4) — what authenticate returns, negotiation, and the connect operations."""
+"""Check-set §3.3 (check set 0.10, reading 0.8.4.14) — what authenticate returns, negotiation, and the connect
+operations.
+
+CORE-GRANT-REPLACED-1/-2/-3 are retired in check set 0.10 (0.8.4.14 §4.2: "A mint revokes nothing") and are not
+registered, as the earlier retired items are not; CORE-GRANT-EARLIER-LIVE-1/-2 are what the text states in their place."""
 
 import hashlib
 import secrets
@@ -280,117 +284,98 @@ def grant_record(ctx):
                        "a bare record establishes; an entity envelope is 400 invalid_request")
 
 
-def _replaced(ctx, via_renew):
-    s = established(ctx, probe=False)
+# ================================================================ a mint revokes nothing (0.8.4.14 §4.2)
+
+def revoke_env(s, tok, ident, extra_included=()):
+    """system/capability:revoke of `tok` by `ident` under `tok` itself (resource absent, as §6.2 judges the path
+    P = system/capability/revocations/{hex(token)} whatever EXECUTE.resource carries)."""
+    h = tok["content_hash"]
+    return s.authored("system/capability", "revoke", None,
+                      model.entity("system/capability/revoke-request", {"token": h}),
+                      ident=ident, capability=h, extra_included=extra_included)
+
+
+def covers_own_revoke(s, tok):
+    pid = s.responder_peer_id
+    return chain.covers(tok["data"], pid, pid, "system/capability", "revoke",
+                        "system/capability/revocations/" + tok["content_hash"].hex())
+
+
+def _earlier_live_control(ctx, s, tok, ident):
+    """The item's negative control: where T1 covers revoke on its own marker, I revokes T1 and the probe under T1 must
+    then be 403 capability_revoked; otherwise the probe under a token of T1's grants the suite minted itself must be
+    403 capability_denied (root trust, §5.5)."""
+    if covers_own_revoke(s, tok):
+        rv = s.call(revoke_env(s, tok, ident))
+        p = s.call(s.probe())
+        return ctl(True, S.answered_ok(rv) and S.refused_as(p, 403, "capability_revoked"),
+                   {"control": "revoke of T1 under T1", "revoke": S.ev_summary(rv), "P_under_revoked_T1": S.ev_summary(p)})
+    own, sig = self_minted(ctx, tok["data"]["grants"], ident=ident)
+    p = s.call(s.probe(capability=own["content_hash"], extra_included=[own, sig]))
+    return ctl(True, S.refused_as(p, 403, "capability_denied"),
+               {"control": "a token of T1's grants the suite minted itself (T1 does not cover revoke on its marker)",
+                "P_under_self_minted": S.ev_summary(p)})
+
+
+def _earlier_live(ctx, via_renew):
+    from ..chain import fresh
+    ident = fresh()                                # no other item's handshake shares this identity
+    s = established(ctx, ident=ident, probe=True)  # P under T1 -> 200: T1 is live (the antecedent)
     s2 = None
     try:
-        t1, g1 = s.token, s.grant
-        p = s.call(s.probe())
-        if not not_refused_auth(p):
-            raise Skip("setup: the probe under T1 was refused: %r" % (S.ev_summary(p),))
+        t1 = s.token
+        h1 = t1["content_hash"]
+        exp = t1.get("data", {}).get("expires_at")
+        if isinstance(exp, int) and not isinstance(exp, bool):
+            now = s.t0()
+            if now is None or exp - now < 60000:
+                raise Skip("precondition: T1 carries expires_at %r, not 60 s past the responder's clock as estimated "
+                           "(%r): an expiry inside the item would end T1 without a mint" % (exp, now))
         if via_renew:
             rn = s.call(s.renew())
-            if not S.answered_ok(rn):
-                raise Skip("setup: renew not answered 200: %r" % (S.ev_summary(rn),))
-            th = rn.result.get("data", {}).get("token")
-            s.take_grant(rn)
+            if not (S.answered_ok(rn) and rn.result.get("type") == GRANT):
+                raise Skip("setup: the renew was not answered 200 with a grant, so nothing was minted: %r"
+                           % (S.ev_summary(rn),))
+            th = rn.result.get("data", {}).get("token")   # not taken: the session's token stays T1
         else:
             s2 = S.Session(ctx)
-            why = s2.establish(ctx.ident)
+            why = s2.establish(ident)
             if why:
                 raise Skip("setup: session B: " + why)
             th = s2.token["content_hash"]
-            s.token, s.grant = s2.token, s2.grant
-        t2, g2 = s.token, s.grant
-        obs = {"T1": t1["content_hash"].hex(), "T2": th.hex() if isinstance(th, bytes) else th}
-        if th == t1["content_hash"]:
-            if via_renew:
-                return Result("not-applicable", "T2 = T1: the granter returned the previously minted token (§4.2 MAY)",
-                              obs, ctl(False, None, None, "no fresh mint, nothing to revoke"))
-            # §4.2's MAY: no fresh mint, so the one way to break "at most one live token" is to leave none — to have
-            # revoked the very token it delivers again. P under it, on the first session, is not refused 401/403.
-            r = s.call(s.probe())
-            obs["P_under_the_one_token"] = S.ev_summary(r)
-            ok = not_refused_auth(r)
-            return Result("PASS" if ok else "FAIL", "T2 = T1 (§4.2 MAY): the one token, delivered twice, is honored"
-                          if ok else "T2 = T1, and the token delivered twice is refused: no live token is left", obs,
-                          ctl(False, None, None, "no fresh mint: nothing was revoked to compare with"))
-        s.token, s.grant = t1, g1
+        obs = {"T1": h1.hex(), "T2": th.hex() if isinstance(th, bytes) else th,
+               "mint_at": "renew" if via_renew else "authenticate"}
+        if th == h1:
+            return Result("not-applicable", "T2 = T1: the granter returned the token it had minted (§4.2 MAY), so "
+                          "nothing was minted", obs, ctl(False, None, None, "no mint, so nothing to compare with"))
         r = s.call(s.probe())
-        s.token, s.grant = t2, g2
-        rc = s.call(s.probe())
-        ok = S.refused_as(r, 403, "capability_revoked")
-        obs["P_under_T1"] = S.ev_summary(r)
-        return Result("PASS" if ok else "FAIL", "P under T1 refused 403 capability_revoked" if ok else
-                      "P under the replaced token T1 was not refused 403 capability_revoked", obs,
-                      ctl(True, not_refused_auth(rc), {"P_under_T2": S.ev_summary(rc)}))
+        obs["P_under_T1_after_the_mint"] = S.ev_summary(r)
+        if S.answered_ok(r):
+            out, msg = "PASS", "T1 still answers 200 after a fresh mint for its identity"
+        elif S.refused_as(r, 403, "capability_revoked"):
+            out, msg = "FAIL", "the mint revoked T1: P under T1 is 403 capability_revoked (§4.2: a mint revokes nothing)"
+        elif S.refused_as(r, 403, "capability_denied"):
+            out, msg = "inconclusive", ("P under T1 is 403 capability_denied after the mint: T1's record is gone, and the "
+                                        "wire does not show whether it was dropped because of the mint (§4.2 forbids) "
+                                        "or at any time (§5.1 permits) — finding in §4.3")
+        else:
+            out, msg = "FAIL", "P under T1 was not answered 200 after a fresh mint for its identity"
+        c = _earlier_live_control(ctx, s, t1, ident)
     finally:
         s.close()
         if s2:
             s2.close()
+    return Result(out, msg, obs, c)
 
 
-@item("CORE-GRANT-REPLACED-1", SEC, "security/handshake_tokens_from_sequential_authenticates_leave_one_live, "
-      "security/handshake_token_replaced_at_half_life_is_revoked")
-def grant_replaced_1(ctx):
-    return _replaced(ctx, False)
+@item("CORE-GRANT-EARLIER-LIVE-1", SEC, "none")
+def grant_earlier_live_1(ctx):
+    return _earlier_live(ctx, False)
 
 
-@item("CORE-GRANT-REPLACED-2", SEC, "security/handshake_token_replaced_at_half_life_is_revoked")
-def grant_replaced_2(ctx):
-    return _replaced(ctx, True)
-
-
-@item("CORE-GRANT-REPLACED-3", SEC, "security/handshake_tokens_from_concurrent_authenticates_leave_one_live")
-def grant_replaced_3(ctx):
-    a, b = S.Session(ctx), S.Session(ctx)
-    try:
-        for s in (a, b):
-            why = s.ready()
-            if why:
-                raise Skip("setup: " + why)
-        ea, _ = a.build_auth(ctx.ident)
-        eb, _ = b.build_auth(ctx.ident)
-        a.ident = b.ident = ctx.ident
-        na, nb = a.send(ea), b.send(eb)          # both sent before either response is read
-        ra, rb = a.next(S.T_RESPONSE, na), b.next(S.T_RESPONSE, nb)
-        obs = {"both_sent_before_either_read": True,
-               "authenticate_A": S.ev_summary(ra[1]) if ra[0] == "response" else ra[0],
-               "authenticate_B": S.ev_summary(rb[1]) if rb[0] == "response" else rb[0]}
-        for s, r in ((a, ra), (b, rb)):
-            if r[0] != "response" or not S.established(r[1]):
-                raise Skip("setup: both handshakes must establish: %r" % (obs,))
-            s.auth_resp = r[1]
-            s.take_grant(r[1])
-        ta, tb = a.token["content_hash"], b.token["content_hash"]
-        obs.update(Ta=ta.hex(), Tb=tb.hex())
-        pa, pb = a.call(a.probe()), b.call(b.probe())
-        if ta == tb:
-            # §4.2's MAY: one token for both. "At most one live" can then break only by leaving none live
-            obs.update(P_on_A=S.ev_summary(pa), P_on_B=S.ev_summary(pb))
-            ok = not_refused_auth(pa) and not_refused_auth(pb)
-            return Result("PASS" if ok else "FAIL", "Ta = Tb (§4.2 MAY): the one token is honored on both sessions"
-                          if ok else "Ta = Tb, and the one token is refused: no live token is left", obs,
-                          ctl(False, None, None, "no fresh mint: nothing was revoked to compare with"))
-    finally:
-        a.close()
-        b.close()
-    obs.update(P_on_A_under_Ta=S.ev_summary(pa), P_on_B_under_Tb=S.ev_summary(pb))
-    rev = [S.refused_as(pa, 403, "capability_revoked"), S.refused_as(pb, 403, "capability_revoked")]
-    live = [not_refused_auth(pa), not_refused_auth(pb)]
-    ok = (rev[0] and live[1]) or (rev[1] and live[0])
-    # the control is the probe under the token that was not revoked: admissible, so the other's refusal is its token's
-    differed = ok
-    if not ok and live[0] and live[1]:
-        msg = "both tokens live: the granter holds two live handshake tokens for one identity"
-    elif not ok:
-        msg = "not exactly one probe 403 capability_revoked with the other admitted"
-    else:
-        msg = "exactly one of the two tokens revoked (403 capability_revoked), the other admitted"
-    return Result("PASS" if ok else "FAIL", msg, obs,
-                  ctl(True, differed, {"the_unrevoked_token_admitted": any(live), "note": "the probe under the token "
-                      "that was not revoked is the control (0.7); a pass does not show the 0.8.3.41 interleaving was "
-                      "exercised (the item's caveat)"}))
+@item("CORE-GRANT-EARLIER-LIVE-2", SEC, "none")
+def grant_earlier_live_2(ctx):
+    return _earlier_live(ctx, True)
 
 
 @item("CORE-RENEW-GRANT-1", SEC, "session_layer/session_renew_returns_current_grant")
@@ -877,12 +862,14 @@ def connect_unknown_member(ctx):
 class Sentinel:
     """CORE-GRANT-UNTOUCHED-1's identity Q: one session established before the run's first item, and Q's token T
     presented after each item while T is unexpired. Where Q's session has ended, the probe is carried, authored by Q
-    under T, on a fresh session (§4.2a), so T is presented without a handshake that would replace it.
+    under T, on a fresh session (§4.2a), so T is presented without a further handshake by Q.
 
     §4.4: a handshake mint carries its policy entry's `ttl_ms`, so a conformant peer may give T any finite life. T's
     `expires_at` is read when T is delivered, and from the first item after which the responder's clock (estimated
     from the hello's timestamp plus the time elapsed since, less MARGIN_MS) reaches it, no probe is sent: an expiry is
-    not a revocation, and a shorter observation is never a FAIL."""
+    not a revocation, and a shorter observation is never a FAIL. The same holds of a probe answered 403
+    capability_denied: T's issuance record is gone, which §5.1 permits at any time ("that is not revocation"), so the
+    observation ends there (check set 0.10, reading 0.8.4.14)."""
 
     MARGIN_MS = 5000
 
@@ -939,32 +926,46 @@ class Sentinel:
                                                  "no probe sent from here" % self._clock[2]}
             return
         r, how = self.probe()
-        self.log.append({"after": after, "live": S.answered_ok(r), "how": how,
+        dropped = S.refused_as(r, 403, "capability_denied")
+        self.log.append({"after": after, "live": S.answered_ok(r), "how": how, "record_dropped": dropped,
                          "answer": S.ev_summary(r) if not S.answered_ok(r) else None})
+        if dropped:
+            self.ended = {"after": after, "why": "403 capability_denied: T's issuance record is gone, which §5.1 "
+                                                 "permits at any time and which is not revocation; no probe sent "
+                                                 "from here"}
 
     def control(self):
-        """Q authenticates again, on a new session. A fresh mint revokes T (§4.2); the probe under T must then be
-        403 capability_revoked. Returns (differed or None when not constructible, observed)."""
+        """Where T covers system/capability:revoke on its own marker, Q revokes T under T, and the probe under T must
+        then be 403 capability_revoked. A second handshake by Q is no control: 0.8.4.14 §4.2, "A mint revokes
+        nothing". Returns (differed or None when not constructible, observed)."""
+        if self.ended is not None and self.ended.get("why", "").startswith("403 capability_denied"):
+            return None, {"reason": "T's issuance record is already gone, so a revoke of T shows nothing about the "
+                                    "probe"}
         if not self.unexpired():
-            return None, {"reason": "T is expired, so a fresh mint revokes nothing (§4.2: every handshake token "
-                                    "that is unexpired and unrevoked)"}
-        s2 = S.Session(self.ctx)
+            return None, {"reason": "T is expired, so a revoke of it shows nothing about the probe"}
+        carrier = self.s
+        fresh_carrier = None
+        if carrier is None:
+            from ..chain import fresh
+            fresh_carrier = carrier = S.Session(self.ctx)
+            if carrier.establish(fresh()):
+                carrier.close()
+                return None, {"reason": "no carrier session for the revoke"}
         try:
-            why = s2.establish(self.Q)
-            if why:
-                return None, {"reason": "Q's second handshake did not establish: %s" % why}
-            t2 = s2.token["content_hash"]
-            if t2 == self.token["content_hash"]:
-                return None, {"reason": "the second handshake returned T itself (§4.2 MAY return a previously minted "
-                                        "token): no fresh mint, nothing to revoke"}
-            if self.s is not None:
-                r, how = self.s.call(self.s.probe()), "Q's first session"
+            if not covers_own_revoke(carrier, self.token):
+                return None, {"reason": "T does not cover system/capability:revoke on its own marker (the §4.4 floor "
+                                        "does not grant it; §6.2 authorizes revoke on the path it writes)"}
+            extra = () if fresh_carrier is None else self.chain
+            rv = carrier.call(revoke_env(carrier, self.token, self.Q, extra_included=extra))
+            if fresh_carrier is None:
+                r, how = carrier.call(carrier.probe()), "Q's own session"
             else:
-                r, how = self._carried(carrier=s2), "carried on Q's second session"
-            return S.refused_as(r, 403, "capability_revoked"), {"T2": t2.hex(), "probe_under_T": S.ev_summary(r),
-                                                                 "how": how}
+                r, how = self._carried(carrier=carrier), "carried"
+            return (S.answered_ok(rv) and S.refused_as(r, 403, "capability_revoked"),
+                    {"revoke": S.ev_summary(rv), "probe_under_revoked_T": S.ev_summary(r), "how": how})
         finally:
-            s2.close()
+            if fresh_carrier is not None:
+                fresh_carrier.close()
 
     def close(self):
         if self.s is not None:
@@ -979,7 +980,8 @@ def grant_untouched(ctx):
         raise Skip("setup: %s" % why)
     try:
         log = list(sen.log)
-        dead = [x for x in log if not x["live"]]
+        # 403 capability_denied (a dropped record) ends the observation and is never a FAIL; any other non-200 is
+        dead = [x for x in log if not x["live"] and not x.get("record_dropped")]
         differed, cobs = sen.control()
     finally:
         sen.close()
@@ -989,9 +991,10 @@ def grant_untouched(ctx):
     c = ctl(True, differed, cobs) if differed is not None else ctl(False, None, None, why=cobs["reason"])
     if dead:
         out = "FAIL"
-    elif not log:
-        out = "inconclusive"     # nothing was observed: T expired before the first item ended, or no item ran
+    elif not any(x["live"] for x in log):
+        # nothing was observed: T expired, or its record was dropped, before the first item ended; or no item ran
+        out = "inconclusive"
     else:
         out = "PASS"
     return arms_result([("l", out, obs)], c, "Q's token, which nothing revoked, answered after every item while "
-                                              "it was unexpired")
+                                              "it was unexpired and its record held")

@@ -1,4 +1,4 @@
-"""Check-set §3.13 (0.8, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — the capability handler: `request`, `delegate`,
+"""Check-set §3.13 (0.10, reading ENTITY-CORE-PROTOCOL.md 0.8.4.14) — the capability handler: `request`, `delegate`,
 `configure`, `revoke`.
 
 The §3.13 terms: E_cap, E_get, E_put; fresh identities B1.. and Z1.. (never authenticated); hex(X), b58(X); Cb(X);
@@ -418,16 +418,17 @@ def cap_request_ttl_zero(ctx):
         c.close()
     ca, ea, t = _lifetime(r)
     o = dict(_s(r), created_at=ca, expires_at=ea)
-    if t is not None and isinstance(ca, int) and ea == ca:
-        out = "PASS"
-    elif S.refused_as(r, 403, "capability_expired"):
-        out, o["note"] = "inconclusive", "403 capability_expired is held inconclusive (CSF-85)"
-    else:
-        out = "FAIL"
+    # 0.8.4.14 §6.2 step 4: an expires_at not later than created_at refuses the mint, 403 capability_expired (CSF-85,
+    # decided). The refusal carries no token; a 200 is FAIL whatever its expires_at.
+    no_token = isinstance(r, S.Response) and not any(
+        isinstance(e, dict) and e.get("type") == "system/capability/token" for e in r.included.values())
+    out = "PASS" if S.refused_as(r, 403, "capability_expired") and no_token else "FAIL"
+    if t is not None:
+        o["note"] = "a token was minted for ttl_ms: 0"
     cs, es, _ = _lifetime(rc)
     return arms_result([("zero", out, o)], ctl(True, isinstance(cs, int) and es == cs + 60000,
                                                {"ttl_60000": _s(rc), "created_at": cs, "expires_at": es}),
-                       "ttl_ms: 0 expires the token at once")
+                       "ttl_ms: 0 is an empty mint, refused 403 capability_expired")
 
 
 # ================================================================ form refusals
@@ -522,22 +523,23 @@ def cap_delegate_zero_parent(ctx):
         Cd, icd = st.child(st.G, [gd])
         params = model.entity("system/capability/delegate-request", {"parent": ZERO_HASH, "grants": Cd["data"]["grants"]})
         r = st.call(st.authored(Cd, st.G_inc + icd, uri="system/capability", operation="delegate", params=params))
+        # (g): grants absent — the gate precedes every judgement of params.data (CSF-101, decided)
+        params_g = model.entity("system/capability/delegate-request", {"parent": Cd["content_hash"]})
+        rg = st.call(st.authored(Cd, st.G_inc + icd, uri="system/capability", operation="delegate", params=params_g))
         rr = c.request([c.E_cap], cap=Cd, inc=st.G_inc + icd)
         Cr, icr = st.child(st.G, [c.E_cap])
         rc = st.call(st.authored(Cr, st.G_inc + icr, uri="system/capability", operation="delegate", params=params))
     finally:
         c.close()
-    o = {"answer": _s(r), "code_recorded": code(r)}
-    if S.refused_as(r, 501, "unsupported_operation"):
-        out = "PASS"
-    elif isinstance(r, S.Response) and r.signed and r.names_sent and 400 <= r.status < 500:
-        out, o["note"] = "inconclusive", "a 4xx: the text orders the caller test and the parent test nowhere (CSF-101)"
-    else:
-        out = "FAIL"
+    arms = []
+    for k, x in (("z", r), ("g", rg)):
+        o = {"answer": _s(x), "code_recorded": code(x)}
+        if isinstance(x, S.Response) and 400 <= x.status < 500:
+            o["note"] = "a 4xx: the params were judged ahead of the same-peer gate (§5.2's order; CSF-101, decided)"
+        arms.append((k, "PASS" if S.refused_as(x, 501, "unsupported_operation") else "FAIL", o))
     ok = grants_are(rr, [c.E_cap]) and S.refused_as(rc, 403, "capability_denied")
-    return arms_result([("zero_parent", out, o)],
-                       ctl(True, ok, {"c_delegate_under_Cr": _s(rc), "r_request_under_Cd": _s(rr)}),
-                       "a remote caller's delegate with a zero parent: the same-peer gate, 501 unsupported_operation")
+    return arms_result(arms, ctl(True, ok, {"c_delegate_under_Cr": _s(rc), "r_request_under_Cd": _s(rr)}),
+                       "a remote caller's defective delegate: the same-peer gate, 501 unsupported_operation")
 
 
 # ================================================================ configure: classification, and what it writes
@@ -883,7 +885,7 @@ def cap_policy_resolution(ctx):
         c.close()
     out_b, ob = _exp(rb, 403, "scope_exceeds_authority")
     if S.answered_ok(rb):
-        out_b, ob["note"] = "inconclusive", "200: §6.2 step 2's lookup names no Base58 step (CSF-118)"
+        ob["note"] = "200: the lookup skipped the Base58 entry and fell back (§6.2 step 2 names it; CSF-118, decided)"
     arms = [("h",) + _exp(rh, 403, "scope_exceeds_authority"),
             ("m", "PASS" if grants_are(rm, [c.E_get]) else "FAIL", _s(rm)),
             ("b", out_b, ob)]
@@ -926,8 +928,8 @@ def cap_policy_minted_under(ctx):
 
 @item("CORE-CAP-REVOKE-MARKER-1", SEC, "")
 def cap_revoke_marker(ctx):
-    """Arms (r), (n): the marker; (rs), (ns): its `reason`, over the same two markers. CORE-CAP-REVOKE-REASON-1 is
-    retired into (rs) and (ns) (check set 0.9)."""
+    """Arms (r), (n): the marker; (rs), (ns): its `reason`, over the same two markers, informational from check set
+    0.10 (recorded under `informational`, never scored). CORE-CAP-REVOKE-REASON-1 is retired into them (0.9)."""
     c = Cap(ctx, need=[("system/capability", "request", None),
                        ("system/capability", "revoke", "system/capability/revocations/x")])
     st = c.st
@@ -962,15 +964,17 @@ def cap_revoke_marker(ctx):
     okb, ob, db = mk(mb, Tb["content_hash"])
     arms = [("r", "PASS" if S.answered_ok(rr) and oka else "FAIL", dict(oa, revoke=_s(rr))),
             ("n", "PASS" if S.answered_ok(rn) and okb else "FAIL", dict(ob, revoke=_s(rn)))]
-    # (rs), (ns): the marker's `reason` (§3.6: "persisted into the revocation marker"), over the same two markers
+    # (rs), (ns): the marker's `reason` (§3.6's schema comment, "persisted into the revocation marker"), over the same
+    # two markers. No sentence states it at MUST, so they are informational: recorded, never an arm, never FAIL.
+    info = {}
     for k, ok_m, d, want in (("rs", oka, da, "cnf"), ("ns", okb, db, None)):
-        if not ok_m:
-            arms.append((k, "SKIP", {"precondition": "no marker to read the reason from (arm %s)" % k[0]}))
-        else:
-            arms.append((k, "PASS" if d.get("reason") == want else "FAIL", {"reason": d.get("reason"), "want": want}))
+        info[k] = ({"reason": d.get("reason"), "want": want, "matches": d.get("reason") == want} if ok_m
+                   else {"note": "no marker to read the reason from (arm %s)" % k[0]})
     ok = mb_mid == "absent" and st.probe_ok(pb_mid) and S.refused_as(pa, 403, "capability_revoked")
-    return arms_result(arms, ctl(True, ok, {"Tb_marker_after_r": mb_mid, "Tb_probe": _s(pb_mid), "Ta_probe": _s(pa)}),
-                       "revoke writes a system/capability/revocation marker for the token it names, with its reason")
+    res = arms_result(arms, ctl(True, ok, {"Tb_marker_after_r": mb_mid, "Tb_probe": _s(pb_mid), "Ta_probe": _s(pa)}),
+                      "revoke writes a system/capability/revocation marker for the token it names")
+    res.observed["informational"] = info
+    return res
 
 
 @item("CORE-CAP-HANDLER-TIMESTAMPS-1", SEC, "")
@@ -1054,27 +1058,27 @@ def cap_revoke_zero_token(ctx):
     st = c.st
     try:
         st.antecedent()
+        mz_before = marker(st, ZERO_HASH)
         rz = st.call(st.authored(st.G, st.G_inc, uri="system/capability", operation="revoke",
                                  params=model.entity("system/capability/revoke-request", {"token": ZERO_HASH})))
         mz = marker(st, ZERO_HASH)
+        # the control: the same revoke with `token` absent is refused (CORE-CAP-REVOKE-PARAMS-1 (a))
+        ra = st.call(st.authored(st.G, st.G_inc, uri="system/capability", operation="revoke",
+                                 params=model.entity("system/capability/revoke-request", {})))
         T, _ = st.T([c.E_get])
         rc = revoke(st, T["content_hash"])
         mc = marker(st, T["content_hash"])
     finally:
         c.close()
-    o = {"answer": _s(rz), "code_recorded": code(rz), "zero_marker": mz}
-    answered = isinstance(rz, S.Response) and rz.signed and rz.names_sent
-    if answered and rz.status == 200:
-        out, o["note"] = "inconclusive", "200: no 0.8.4 text decides whether revoke refuses ZERO_HASH (CSF-100)"
-    elif answered and 400 <= rz.status < 500 and mz != "bound":
-        out = "PASS" if rz.status == 400 else "inconclusive"
-        if out == "inconclusive":
-            o["note"] = "a refusal other than 400: CSF-100 leaves the code open"
-    else:
-        out = "FAIL"
+    # 0.8.4.14: revoke names no ZERO_HASH case, so it writes the marker and answers 200 (CSF-100, decided)
+    o = {"answer": _s(rz), "code_recorded": code(rz), "zero_marker_before": mz_before, "zero_marker_after": mz}
+    out = "PASS" if S.answered_ok(rz) and mz == "bound" else "FAIL"
+    if isinstance(rz, S.Response) and 400 <= rz.status < 500:
+        o["note"] = "a refusal: no rule refuses ZERO_HASH at revoke"
+    ok = S.refused_as(ra, 400, "invalid_params") and S.answered_ok(rc) and mc == "bound"
     return arms_result([("zero", out, o)],
-                       ctl(True, S.answered_ok(rc) and mc == "bound", {"revoke_fresh_T": _s(rc), "marker": mc}),
-                       "a revoke of ZERO_HASH: 400, and no marker")
+                       ctl(True, ok, {"token_absent": _s(ra), "revoke_fresh_T": _s(rc), "marker": mc}),
+                       "a revoke of ZERO_HASH writes its marker and answers 200")
 
 
 # ================================================================ paths the handler writes

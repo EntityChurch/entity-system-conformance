@@ -132,7 +132,7 @@ know than a coverage percentage.
 leans on, and getting it examined matters more than getting it finished quietly.
 
 - **The definition is a draft, and it is measured.** The check-set document for the core protocol
-  states 365 items. Run beside the reference oracle on three independent implementations, it has an
+  states 376 items. Run beside the reference oracle on three independent implementations, it has an
   item for every core check the oracle runs that the pinned text can decide, with no disagreement.
   `docs/STATUS.md` has the table, and what it does not claim.
 - **One suite has been built from it.** So everything is still measured one suite lineage deep, and

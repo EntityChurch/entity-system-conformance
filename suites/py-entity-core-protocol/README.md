@@ -99,7 +99,7 @@ connection is judged against the peer-id learnt there; the verdict says so (`pee
 
 ## Scope this round, and what is deliberately not implemented
 
-`IMPLEMENTS` lists the 365 items run, of the 376 item ids check set 0.12 defines (eight more are retired and never
+`IMPLEMENTS` lists the 366 items run, of the 377 item ids check set 0.12 defines (eight more are retired and never
 reissued), in the document's order. Not implemented, with the reason:
 
 | items | reason |

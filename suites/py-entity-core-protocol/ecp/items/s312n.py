@@ -310,6 +310,33 @@ def mint_caveat_ttl_clamp(ctx):
                        "the mint is clamped to the leaf's max_delegation_ttl and does not carry it")
 
 
+@item("CORE-MINT-CAVEAT-TTL-OVERFLOW-1", SEC, "capability/caveat_mint_request_under_a_ttl_past_the_range_admits")
+def mint_caveat_ttl_overflow(ctx):
+    """§5.6 rule 3 over §6.2 step 4's ttl_in_force term: created_at + (2^64 - 1) is not representable, so the term is
+    dropped, never saturated; the mint is what it is under no caveat, and carries none (§5.7 mint_caveats)."""
+    n = N(ctx)
+    try:
+        X, X0, Xc = fresh(), fresh(), fresh()
+        r = n.ask(X, n.L(X, [n.E_req, n.E0], {"max_delegation_ttl": 2 ** 64 - 1}), ttl=600000)
+        r0 = n.ask(X0, n.L(X0, [n.E_req, n.E0]), ttl=600000)
+        rc = n.ask(Xc, n.L(Xc, [n.E_req, n.E0], {"max_delegation_ttl": 60000}), ttl=600000)
+    finally:
+        n.close()
+    t, t0, tc = issued_token(r), issued_token(r0), issued_token(rc)
+    (c, e), (c0, e0), (cc, ec) = _life(t), _life(t0), _life(tc)
+    life = lambda a, b: (b - a) if isinstance(a, int) and isinstance(b, int) else None
+    L, L0, Lc = life(c, e), life(c0, e0), life(cc, ec)
+    dc = (t or {}).get("data", {}).get("delegation_caveats", "absent")
+    ok = t is not None and t0 is not None and L == L0 and e != 2 ** 64 - 1 and dc == "absent"
+    o = dict(_s(r), created_at=c, expires_at=e, lifetime=L, uncaveated_lifetime=L0, delegation_caveats=dc)
+    if e == 2 ** 64 - 1:
+        o["note"] = "saturated to 2^64 - 1: §5.6 rule 3 drops the term, never saturates it"
+    return arms_result([("o", "PASS" if ok else "FAIL", o)],
+                       ctl(True, tc is not None and Lc == 60000 and L0 is not None and L0 > 60000,
+                           {"caveat_60000": _s(rc), "lifetime": Lc, "uncaveated_lifetime": L0}),
+                       "a max_delegation_ttl whose sum overflows contributes no ceiling, and is not carried")
+
+
 @item("CORE-MINT-CAVEAT-TTL-EXPIRED-1", SEC, "capability/caveat_mint_request_left_with_no_lifetime_is_capability_expired")
 def mint_caveat_ttl_expired(ctx):
     n = N(ctx)

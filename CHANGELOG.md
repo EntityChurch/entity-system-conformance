@@ -5,6 +5,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.8.5] — 2026-12-23
+
 **The number.** `0.8.5`. This repository's version follows the Entity Core Protocol's release line, as `0.8.4` set
 out: the number is the protocol release the check set reads. The check set reads `ENTITY-CORE-PROTOCOL.md` 0.8.5, the
 protocol's release text, so this release takes its number. It is not a coverage claim, and it is not a statement about

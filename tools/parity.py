@@ -91,12 +91,20 @@ HELD = {
     # names it (an item joined to a draft would score a rule the text does not make), and cleared when the draft folds.
     # kind `oracle-inconclusive`: validate-peer gives no PASS/WARN/FAIL at any peer in the run, because the text defines
     # no surface through which the obligation can be observed; held while that stays so and no item names it. A run in
-    # which validate-peer scores it at any peer makes it ours.
+    # which validate-peer scores it at any peer makes it ours. kind `not-constructible`: the obligation's state cannot be
+    # built at any peer of the run under its declared posture, by either instrument: validate-peer gives no PASS/WARN/
+    # FAIL anywhere and our item, which names it, gives neither PASS nor FAIL anywhere. A run in which either scores it
+    # at any peer makes it ours.
     # Every 12-07 entry was ruled by arch `-08-q` and the checks rewritten to the rulings (go e34e032c); run n
     # (0.8.4.14) bears out none of them, so they are gone. History: this file at 06a75ed.
     # Cleared at the 0.8.5 re-pin (check set 0.12): core `-M` folded at 0.8.4.19 and `-C` rows 57-70 at 0.8.4.20, so
     # the seven `-M` draft holds, `-C` row 60, row 69 (x2) and CSF-100's two (row 59) are items now. History: this
     # file at 1ec0519.
+    "security/renew_of_an_empty_assembly_is_an_empty_grant": ("not-constructible",
+        "core §4.4 (0.8.4.19, `-M` RENEW-EMPTY-1): a peer whose floor and policy give the other end nothing. Under the "
+        "sign-off posture every peer serves, and a serving peer's floor is not empty, so neither instrument reaches the "
+        "state (validate-peer SKIP not-applicable, CORE-RENEW-EMPTY-1 not-applicable at both ends, run z). For arch: "
+        "name a posture a core peer runs that serves nothing, or rule the row not wire-testable at a serving peer"),
     # core -F (folded): validate-peer INCONCLUSIVE at every peer, "the target exposes no naming of an identity's roots
     # that this harness can call" (run u). For arch: define a naming surface, or rule the obligation not wire-testable.
     "security/withdrawal_naming_counts_an_entry_its_readers_refuse": ("oracle-inconclusive",
@@ -182,6 +190,7 @@ def score(items: dict, floor_checks: set, modes: list[tuple[dict, dict]]) -> dic
     measured_at: dict[str, set] = {}
     disagree_at: dict[str, set] = {}
     oracle_scored: set = set()     # checks validate-peer gave a PASS/WARN/FAIL at some peer, item or none
+    our_scored: dict[str, set] = {}  # per check, the outcomes our joined items gave, at every peer
     for oracle, runs in modes:
         for peer, (rep, prov) in oracle.items():
             v = runs.get(peer)
@@ -198,6 +207,7 @@ def score(items: dict, floor_checks: set, modes: list[tuple[dict, dict]]) -> dic
                         unresolved.setdefault(oc, set()).add(peer)
                         continue
                     ours = idf.suite_outcome(res.get(iid), idf.joined_outcome(items[iid], oc, res.get(iid)))
+                    our_scored.setdefault(oc, set()).add(ours)
                     full_cls = idf.classify(ours, checks.get(oc), same)
                     cls = full_cls.split(" (")[0]
                     verdict.setdefault(oc, {}).setdefault(cls, 0)
@@ -240,12 +250,18 @@ def score(items: dict, floor_checks: set, modes: list[tuple[dict, dict]]) -> dic
                 held.add(oc)
             elif HELD[oc][0] == "oracle-inconclusive" and oc not in oracle_scored and oc not in full and oc not in part:
                 held.add(oc)
+            elif HELD[oc][0] == "not-constructible" and oc not in oracle_scored and not compared_at.get(oc) \
+                    and not any(o in ("PASS", "FAIL") for o in our_scored.get(oc, set())):
+                held.add(oc)
             else:
                 misheld[oc] = (f"held as {HELD[oc][0]}, but " + (
                     "nothing disagrees in this run" if HELD[oc][0] == "disagree" else
                     "an item names it, and a draft is no obligation of the pinned text" if HELD[oc][0] == "draft" else
                     ("validate-peer scored it at a peer in this run" if oc in oracle_scored else "an item names it")
                     if HELD[oc][0] == "oracle-inconclusive" else
+                    ("validate-peer scored it at a peer in this run" if oc in oracle_scored else
+                     "our item scored it at a peer in this run")
+                    if HELD[oc][0] == "not-constructible" else
                     "our item disagrees at " + ", ".join(sorted(disagree_at[oc])) if disagree_at.get(oc) else
                     "the run shows no peer validate-peer measured and we did not"))
         elif oc in ADJUDICATE:
@@ -557,13 +573,25 @@ def self_test_() -> int:
     expect("an oracle-inconclusive hold validate-peer scored at one peer is ours, not held",
            "x/f" in S["misheld"] and "x/f" not in S["held"])
     del HELD["x/f"]
+    items_nc = dict(items, **{"CORE-F-1": item("x/f")})
+    o_nc = {p: rep(*[(c, "PASS") for c in ("x/a", "x/b", "x/c", "x/d")], ("x/f", "SKIP")) for p in ("p1", "p2")}
+    su_nc = {p: ver(*(good + [{"item_id": "CORE-F-1", "outcome": "not-applicable", "control": D}])) for p in ("p1", "p2")}
+    HELD["x/f"] = ("not-constructible", "planted")
+    S = score(items_nc, set(), [(o_nc, su_nc)])
+    expect("a check neither instrument scores at any peer, an item naming it, held as not-constructible is held",
+           "x/f" in S["held"])
+    su_nc["p2"] = ver(*(good + [{"item_id": "CORE-F-1", "outcome": "PASS", "control": D}]))
+    S = score(items_nc, set(), [(o_nc, su_nc)])
+    expect("a not-constructible hold our item scored at one peer is ours, not held",
+           "x/f" in S["misheld"] and "x/f" not in S["held"])
+    del HELD["x/f"]
     expect("validate-peer FAIL at a peer refuses the run",
            preflight("aa", [("m", {"p1": rep(("x/a", "FAIL"), failed=1)}, {"p1": ver()})]))
     expect("a verdict that read another check set refuses the run", preflight("bb", [("m", {"p1": rep()}, {"p1": ver()})]))
     expect("a peer with an oracle report and no verdict refuses the run", preflight("aa", [("m", {"p1": rep(), "p2": rep()}, {"p1": ver()})]))
     expect("a clean run is not refused", not preflight("aa", [("m", {"p1": rep()}, {"p1": ver()})]))
     print(f"parity self-test: {'OK' if ok else 'FAILED'} — planted: an arm PASS under a `same` control, a shortfall peer, "
-          "a held check the run does not bear out, an adjudication that agrees, an agreement that cannot fail, a draft held and a draft an item names, an oracle-inconclusive hold either way, an oracle FAIL, a foreign check-set "
+          "a held check the run does not bear out, an adjudication that agrees, an agreement that cannot fail, a draft held and a draft an item names, an oracle-inconclusive hold either way, a not-constructible hold either way, an oracle FAIL, a foreign check-set "
           "digest, a missing verdict")
     return 0 if ok else 1
 

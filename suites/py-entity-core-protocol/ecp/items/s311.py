@@ -514,7 +514,7 @@ def chain_pass_order(ctx):
                        "the earlier pass decides in each pair", arm_controls=own)
 
 
-@item("CORE-CHAIN-TIME-PASS-1", SEC, "capability/chain_unrepresentable_time_is_pass_1_after_collection")
+@item("CORE-CHAIN-TIME-PASS-1", SEC, "capability/chain_unrepresentable_time_is_pass_1_after_collection (arm c)")
 def chain_time_pass(ctx):
     """§5.2's chain step, §5.6 ingest: a temporal field that is not a primitive/uint is refused in pass 1, after the
     chain is collected and before pass 2; it is never validity, which follows scope and handler resolution. Two faults
@@ -539,22 +539,23 @@ def chain_time_pass(ctx):
             return L, st.G_inc + i1 + iL
         res["p"], ctl_res["p"] = under(*p_chain(expires_at=-1)), under(*p_chain())
 
-        # (v) not validity: at a handler nothing registers, a negative field is the chain's; an expired one is not
-        uri = "system/cnf-unregistered-%s" % secrets.token_hex(4)
+        # (v) not validity: at a path resource admission refuses (after the chain step, before handler resolution,
+        # scope and validity), a negative field is the chain's; an expired one is not
+        bad = ["system/type/cnf\u0001x"]
         Xv, iv = st.child(st.G, [e0], check=False, expires_at=-1)
         Xe, ie = st.child(st.G, [e0], check=False, created_at=st.t0() - 20 * MIN, expires_at=st.t0() - 10 * MIN)
-        res["v"], ctl_res["v"] = under(Xv, st.G_inc + iv, uri=uri), under(Xe, st.G_inc + ie, uri=uri)
+        res["v"], ctl_res["v"] = under(Xv, st.G_inc + iv, targets=bad), under(Xe, st.G_inc + ie, targets=bad)
     finally:
         st.close()
     want = {"c": (400, "unsupported_content_hash_format"), "p": (403, "capability_denied"),
             "v": (403, "capability_denied")}
     wctl = {"c": (403, "capability_denied"), "p": (400, "unsupported_content_hash_format"),
-            "v": (404, "handler_not_found")}
+            "v": (400, "invalid_path")}
     arms, own = [], {}
     for k in ("c", "p", "v"):
         out, o = _exp(res[k], *want[k])
-        if k == "v" and S.refused_as(res[k], 404, "handler_not_found"):
-            o = dict(o, note="404: the field was read where validity is, after handler resolution (§5.2)")
+        if k == "v" and S.refused_as(res[k], 400, "invalid_path"):
+            o = dict(o, note="400 invalid_path: the field was read after resource admission, where validity is (§5.2)")
         arms.append((k, out, o))
         own[k] = "differed" if S.refused_as(ctl_res[k], *wctl[k]) else "same"
     return arms_result(arms, ctl(True, all(v == "differed" for v in own.values()),

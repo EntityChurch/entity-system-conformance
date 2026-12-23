@@ -3943,14 +3943,14 @@ control. The id is not reissued; a result keyed to it means what those two arms 
 |---|---|
 | level | MUST |
 | class | behavioural (wire) |
-| drives | §5.2: *"Then the chain is collected once, over what the request carries (§5.5): too deep → `400 chain_depth_exceeded`; a `parent` under a format the peer does not run → `400 unsupported_content_hash_format`"*; *"Then the `minted_under` test, over that collection; then every other link test, in §5.5's passes:"* *"over every link, the structural tests: the type, a temporal field that is not a `primitive/uint` (§5.6), M3, and a path-scope pattern that canonicalizes to `NEVER_MATCH` (`403 capability_denied`)"*; *"over every link, the format of every address it carries (`400 unsupported_content_hash_format`)"*; pass 4: *"validity and delegation (on the request path, validity is step 4's, after scope, not this pass's)"*. §5.2's order: *"**handler resolution** (`404 handler_not_found`, §6.6) → scope (`403 capability_denied`, `check_permission`, §6.5) → validity of every link"*. §5.6: *"Refusal is the `capability_denied` disposition of §5.2, at the chain step's structural pass, not a decode-layer silent drop."* No suite §8 entry |
+| drives | §5.2: *"Then the chain is collected once, over what the request carries (§5.5): too deep → `400 chain_depth_exceeded`; a `parent` under a format the peer does not run → `400 unsupported_content_hash_format`"*; *"Then the `minted_under` test, over that collection; then every other link test, in §5.5's passes:"* *"over every link, the structural tests: the type, a temporal field that is not a `primitive/uint` (§5.6), M3, and a path-scope pattern that canonicalizes to `NEVER_MATCH` (`403 capability_denied`)"*; *"over every link, the format of every address it carries (`400 unsupported_content_hash_format`)"*; pass 4: *"validity and delegation (on the request path, validity is step 4's, after scope, not this pass's)"*. §5.2's order: *"**resource admission** (`400 invalid_path`: the resource's paths, §6.5, §5.4) → **handler resolution** (`404 handler_not_found`, §6.6) → scope (`403 capability_denied`, `check_permission`, §6.5) → validity of every link"*. §5.6: *"Refusal is the `capability_denied` disposition of §5.2, at the chain step's structural pass, not a decode-layer silent drop."* No suite §8 entry |
 | binding | any |
-| setup | PROBE antecedent; §3.11's terms (child(X), G); **F2** as `CORE-CHAIN-PASS-ORDER-1` (an address under format code 0x02, which no peer runs). **H** — a handler URI no peer registers, `system/cnf-unregistered-` followed by random hex |
-| drive | PROBE authored by S under: **(c)** X = child(G) with `expires_at` = −1 and `parent` = F2; **(p)** C1 = child(G) with `expires_at` = −1, and L = child(C1) whose `granter` is F2; **(v)** X = child(G) with `expires_at` = −1, the PROBE sent to URI H |
-| expect | **(c)** `400 unsupported_content_hash_format`: collection reaches the link's `parent` before any link test. **(p)** `403 capability_denied`: pass 1 over every link precedes pass 2. **(v)** `403 capability_denied`: the chain step precedes handler resolution; `404 handler_not_found` is FAIL, since it says the field was judged where validity is. Each named, signed |
-| negative control | per arm, one fault removed, and the code moves: **(c)** X with `parent` = G's hash → `403 capability_denied` (`CORE-AUTHZ-TIME-UNREPRESENTABLE-1` (en)); **(p)** C1 with a representable `expires_at` → `400 unsupported_content_hash_format` (F2 decides when pass 1 passes); **(v)** X with `created_at` = t0 − 20 min and `expires_at` = t0 − 10 min, representable and past → `404 handler_not_found` (validity follows handler resolution). Each arm is judged by its own control |
+| setup | PROBE antecedent; §3.11's terms (child(X), G); **F2** as `CORE-CHAIN-PASS-ORDER-1` (an address under format code 0x02, which no peer runs). **BAD** — the single target `system/type/cnf` followed by the control character U+0001 and `x`, a path resource admission refuses (`CORE-TREE-PATH-WRITE-1`'s `c01`) |
+| drive | PROBE authored by S under: **(c)** X = child(G) with `expires_at` = −1 and `parent` = F2; **(p)** C1 = child(G) with `expires_at` = −1, and L = child(C1) whose `granter` is F2; **(v)** X = child(G) with `expires_at` = −1, the PROBE's targets BAD |
+| expect | **(c)** `400 unsupported_content_hash_format`: collection reaches the link's `parent` before any link test. **(p)** `403 capability_denied`: pass 1 over every link precedes pass 2. **(v)** `403 capability_denied`: the chain step precedes resource admission; `400 invalid_path` is FAIL, since it says the field was judged after the step validity follows. Each named, signed |
+| negative control | per arm, one fault removed, and the code moves: **(c)** X with `parent` = G's hash → `403 capability_denied` (`CORE-AUTHZ-TIME-UNREPRESENTABLE-1` (en)); **(p)** C1 with a representable `expires_at` → `400 unsupported_content_hash_format` (F2 decides when pass 1 passes); **(v)** X with `created_at` = t0 − 20 min and `expires_at` = t0 − 10 min, representable and past → `400 invalid_path` (validity follows resource admission). A handler a peer registers at every path cannot decide this arm, since resource admission precedes handler resolution. Each arm is judged by its own control |
 | satisfaction mode | wire |
-| oracle_check | `capability/chain_unrepresentable_time_is_pass_1_after_collection` |
+| oracle_check | `capability/chain_unrepresentable_time_is_pass_1_after_collection` (arm c) |
 #### `CORE-KEYTYPE-AUTHOR-1` — a request whose `author` has a `key_type` the peer does not verify is `400 unsupported_key_type`, named
 
 | field | |
@@ -4837,6 +4837,21 @@ Rule 4 of §6.2 *Mints at a caller's request*, read with §5.7 `mint_caveats` an
 | satisfaction mode | wire |
 | oracle_check | `capability/caveat_mint_request_lifetime_within_the_ttl` |
 
+
+#### `CORE-MINT-CAVEAT-TTL-OVERFLOW-1` — a `max_delegation_ttl` whose sum with `created_at` is not representable contributes no ceiling, and the mint carries no caveat
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural (wire) |
+| drives | §6.2 `request` step 4: *"created_at + ttl_in_force)             ; rule 4's least max_delegation_ttl"*, *"taking only the **defined** values into the minimum (the §5.6 construction)"*. §5.6 `MIN_DEFINED`, rule 3: *"A term whose conversion `created_at + ttl_ms` is not representable is treated as **absent** from the minimum, exactly as a null term is. Implementations MUST NOT wrap, and MUST NOT saturate to a representable maximum."* §5.7 `mint_caveats`: *"return {denied: false, ttl: ttl,                 ; ttl clamps the lifetime; not carried"* and *"caveats: {max_delegation_depth: depth} if depth is not null else absent}"*; *"The ttl test passes by construction, since the peer sets the lifetime"*. **Suite §8:** none |
+| binding | any |
+| setup | as `CORE-MINT-CAVEAT-TTL-CLAMP-1`: fresh X, X0 and Xc. **Lo** = L(X, [E_req, E0]; `{max_delegation_ttl: 18446744073709551615}`), the largest `primitive/uint`; **L0** = L(X0, [E_req, E0]); **Lc** = L(Xc, [E_req, E0]; `{max_delegation_ttl: 60000}`) |
+| drive | **(o)** Ask(X, Lo; 600000) |
+| expect | **(o)** `200`; the issued token's lifetime (`expires_at` − `created_at`) equals the lifetime of the token Ask(X0, L0; 600000) issues, under the same terms and no caveat: the term was dropped. Its `expires_at` is not 2^64 − 1, and it carries no `delegation_caveats` (no link carries `max_delegation_depth`). A refusal, a saturated or wrapped `expires_at`, or a carried caveat is FAIL |
+| negative control | Ask(Xc, Lc; 600000) → `200` with a lifetime of 60,000 exactly, where the uncaveated lifetime is longer: a representable `max_delegation_ttl` clamps, so the arm's lifetime is the dropped term's and not a peer that ignores the caveat |
+| satisfaction mode | wire |
+| oracle_check | `capability/caveat_mint_request_under_a_ttl_past_the_range_admits` |
 #### `CORE-MINT-CAVEAT-TTL-EXPIRED-1` — a `request` the ttl clamp leaves with no lifetime is `403 capability_expired` and mints nothing
 
 | field | |
@@ -6820,12 +6835,12 @@ for the specification's authors; this document never decides one, and an item it
 | CSF-122 | open, for the architecture seat (new at 0.8.4.14) | see its entry below | a record dropped across a mint — forbidden or permitted, and the wire cannot tell |
 | CSF-123 | open, for the architecture seat (new at 0.8.4.14) | see its entry below | §3.9's `expected_hash` comment cites a §9.1 row that no longer exists |
 | CSF-124 | open, for the architecture seat (new at 0.8.4.14) | see its entry below | suite §8's *Dispatch routing* entry names an oracle's check, not a drive |
-| CSF-125 | open, for the architecture seat (new at 0.8.4.14) | see its entry below | §5.2's chain-step passes list |
-| CSF-126 | open, for the architecture seat (new at 0.8.4.14) | see its entry below | A copy that differs from its home is still printed. `ENTITY-NATIVE-TYPE-SYSTEM.md` §5.4 |
+| CSF-125 | **decided by 0.8.4.20** (see its entry) | see its entry below | §5.2's chain-step passes list |
+| CSF-126 | **decided by 0.8.4.20** (see its entry) | see its entry below | A copy that differs from its home is still printed. `ENTITY-NATIVE-TYPE-SYSTEM.md` §5.4 |
 | CSF-127 | open, for the architecture seat (new at 0.8.4.14) | see its entry below | The published-entity rule is stated for core blocks only. §9.5's *"A core block determines its |
 | CSF-128 | open, for the architecture seat (new at 0.8.4.14) | see its entry below | §6.2 does not give the tree and connection handlers' operation specs. §6.2's code block writes |
 | CSF-129 | open, for the architecture seat (new at 0.8.4.14) | see its entry below | The deletion vector asserts two outcomes its home does not state. `ENTITY-CORE-CONFORMANCE-SUITE.md` |
-| CSF-130 | open, for the architecture seat (new at 0.8.4.14) | see its entry below | does §5.2's member-types step judge `deliver_token`, which §3.2 now declares with `meaning: EXTENSION-INBOX`? |
+| CSF-130 | **decided by 0.8.4.20** (see its entry) | see its entry below | does §5.2's member-types step judge `deliver_token`, which §3.2 now declares with `meaning: EXTENSION-INBOX`? |
 | CSF-131 | open, for the architecture seat (new at 0.8.4.15) | `CORE-TREE-DELETION-MARKER-1` | is a `system/deletion-marker` put at a live path an ordinary binding (core §9.5), or one the live tree MUST NOT hold (`ENTITY-NATIVE-TYPE-SYSTEM.md` §4.9)? |
 
 ### 4.1 The channel, transport messages, and the `plain` and `ecs` bindings
@@ -7018,6 +7033,7 @@ for the specification's authors; this document never decides one, and an item it
 - **CSF-37** · **`CORE-PREADMISSION-REFUSAL-1` bundles seven arms under one id** — affects `CORE-PREADMISSION-REFUSAL-1`. `SPECIFICATION-FORMAT` §8.5a: *"One row is one requirement `[MUST]`. A row needing the word \"and\" between two independently failable obligations is two rows."* Arms (a1)–(f) fail independently and carry four different codes. This document keeps the specification's id and scores each arm separately; whether the arms become items of their own is the specification's to decide. **Status at 0.8.4.14:** open; the vector moved to `ENTITY-CORE-CONFORMANCE-SUITE.md` §7 unchanged in shape. TO-ARCH.
 
 - **CSF-130** · **Does member types judge `deliver_token`?** — affects `CORE-MEMBER-EXTENSION-NOT-CORE-1` (its control no longer requires it) and `CORE-MEMBER-TYPES-DELIVER-TOKEN-1` (set aside). §3.2's block, at 0.8.4.14: *"deliver_token: {type_ref: "system/hash", optional: true}"*, annotated *"meaning: EXTENSION-INBOX"*. §5.2's order: *"member types (`400 invalid_request`: a member of the EXECUTE's `data` that does not have its declared type, `uri`, `operation`, `audience` and `deliver_to` included"*. A declared member with a declared type reads as judged; the list names the members the core itself means and omits this one, whose meaning is an extension's. **The question:** under a bad signature, is a mistyped `deliver_token` `400 invalid_request` (member types) or `401` (the signature, member types not reaching an extension's member)?
+  **Decided by 0.8.4.20 §3.2**: *"deliver_token: {type_ref: "system/hash", optional: true}  ; meaning: EXTENSION-INBOX; typed at member types (§5.2)"*. Member types judges it: `CORE-MEMBER-TYPES-DELIVER-TOKEN-1` already expects `400 invalid_request` (set aside, no counterpart in the reference oracle), and `CORE-MEMBER-EXTENSION-NOT-CORE-1`'s control still does not depend on it.
 
 ### 4.6 Resource admission
 
@@ -7280,6 +7296,7 @@ Re-read against 0.8.4.14 for check set 0.10: each finding below carries its stat
   delegation test it also fails, and answers `capability_not_yet_valid` at the chain step. **Blocks:** nothing —
   `CORE-CHAIN-ORDER-VALIDITY-1` follows §5.5 *Validity*, which states the case. **The question:** is *"validity"* in
   pass 4 the walker's off-request-path use (`validity` true), and should the request path's pass 4 omit it?
+  **Decided by 0.8.4.20 §5.2**, pass 4: *"validity and delegation (on the request path, validity is step 4's, after scope, not this pass's)"*. The chain step's list and §5.5's walk now agree. No item moves: `CORE-CHAIN-TIME-PASS-1` (v) and `CORE-AUTHZ-ORDER-1` already score validity after scope.
 
 ### 4.12 Revocation, restrictions, mint authority, scope denial, and the granter's frame
 
@@ -7391,6 +7408,7 @@ Found while writing §3.15 (0.9).
   `core/entity`. §9.5 makes the home govern (*"the copy is a reference to the home"*), so no item is blocked. But
   the example is a copy that does not match what it refers to, and the type system's §5.4 does not say that it is
   illustrative.
+  **Decided by `ENTITY-NATIVE-TYPE-SYSTEM.md` 4.17 §5.4**: the copy now reads *"core/envelope's published form; its home is ENTITY-CORE-PROTOCOL.md §3.1"*, its `root` and `included` typed `core/entity`, so it agrees with its home. No item moves: REF(N) is read from the home (§3.15).
 - **CSF-127** · **The published-entity rule is stated for core blocks only.** §9.5's *"A core block determines its
   published entity `[MUST]`"* covers the 37 core-homed floor types. For the 17 the type system homes, the matching
   MUST is its Appendix A's (*"Implementations MUST produce matching content hashes for these definitions."*). That

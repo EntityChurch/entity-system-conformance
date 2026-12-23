@@ -65,16 +65,23 @@ def channel_foreign_opening(ctx):
             arms.append((name, out, obs))
         finally:
             conn.close()
-    # control: "E" alone is not closed within the same window; then a valid plain opening is answered
+    # control: "E" alone is not closed within the same window; then a valid opening of the binding the run dials
+    # (the listener serves it) is answered
+    if getattr(ctx, "channel", "plain") == "ecs":
+        from .. import ecs
+        f1 = ecs.offer_bytes([ecs.SUITE]) + ecs.M1_LEN.to_bytes(2, "big") + ecs.Initiator(b"").m1()
+        rest, want = f1[1:], 1
+    else:
+        rest, want = b"CP\x01" + S.random_bytes(32), 33
     conn = plain.Conn(ctx.addr)
     try:
         conn.send(b"E")
         state, extra = conn.wait_eof(time.monotonic() + S.W_CLOSE)
-        cobs = {"after_E": state, "bytes": len(extra)}
+        cobs = {"after_E": state, "bytes": len(extra), "binding": getattr(ctx, "channel", "plain")}
         answered = False
         if state == "timeout" and not extra:
-            conn.send(b"CP\x01" + S.random_bytes(32))
-            b = conn.read_exact(33, time.monotonic() + S.T_FIRST)
+            conn.send(rest)
+            b = conn.read_exact(want, time.monotonic() + S.T_FIRST)
             answered = b is not None and b[0] == 0
             cobs["opening_answered"] = b[:1].hex() if b else None
         c = ctl(True, state == "timeout" and answered, cobs)

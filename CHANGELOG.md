@@ -34,6 +34,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - `CORE-PEER-HASH-BASIS-1`: an identity entity's content hash is a function of `{public_key, key_type}` alone.
     `oracle_check` joins for `peer_canonicalization` on four existing items, and
     `CORE-CAP-CONFIGURE-PATTERN-INVALID-1`'s two accepted forms (y1, y2) are arms.
+  - §3.21, many requests on one session, and load (§4.8, §4.9, §6.11): demultiplexing, frame-write atomicity, a
+    request behind a handler that awaits an outbound dispatch, concurrent reentrant calls back to the caller,
+    sustained load, and connection churn. The text pins no count, rate or latency, so each item states its own.
+  - The `ecs` binding: the listener over TCP, the encapsulation-key check, an offer with no supported suite, a retry,
+    eleven malformed first flights, five transport messages that fail to decrypt, and the first frame sealed at
+    nonce 0. `CORE-PREAUTH-BOUND-G-1` gains arm p4c, the bytes-before-establishment bound counted through the tag
+    that protects the `authenticate`.
+  - New items: `CORE-GRANT-UNTOUCHED-1` (a token nothing revoked keeps answering after every other item),
+    `CORE-GRANT-REPLACED-5` (past half a token's life, the token a renewal or a fresh handshake replaces is revoked),
+    `CORE-HANDSHAKE-DEAD-ENTRY-1`, `CORE-AUTHZ-TIME-UNREPRESENTABLE-1`, `CORE-DISPATCH-ECHO-1`.
+  - Existing items whose drive changed: `CORE-CONCURRENT-REENTRY-1` names its target as §1.4 names another peer
+    (`entity://{peer}/…`) and presents the reentry credential; `CORE-CONCURRENT-NO-HEAD-OF-LINE-1`'s slow request is a
+    dispatch whose reentrant call the suite holds; `CORE-CHAIN-NEVER-MATCH-1` (rn: one grant, no resource; rd: a
+    `../` resources pattern); `CORE-ORDER-DEADLINE-BEFORE-CHAIN-1` (a), (c) and `CORE-CARRY-OWN-CAPABILITY-1` built
+    without a posture precondition; `CORE-BOUNDARY-AUTHOR-FORMAT-1` (h, i) and `CORE-CHAIN-SIGNATURE-FROM-STORE-1` (b)
+    through the co-signing seam; `CORE-CAVEAT-UNKNOWN-1` (l) scored as the deny §5.7's sentence gives;
+    `CORE-TYPE-FLOOR-DEFINITION-1` compares `core/envelope` with both readings of its field types.
 - **0.8**: group 2 completed. Five new sections, 101 items written from the 0.8.4 text: §3.10 signatures, handshake
   tokens, token form and `audience`; §3.11 chains; §3.12 revocation, restrictions, mint authority and the granter's
   frame; §3.13 the capability handler; §3.14 multi-granter roots. 275 items in all. Findings CSF-87 to CSF-112.
@@ -47,6 +64,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A result may carry `arms`, each named arm's outcome, so that a comparison can join a check that drives one arm to
   that arm. Optional and additive: a verdict without it reads as before.
+- `py-entity-core-protocol` accepts `-channel ecs` (an `ecs` client: X25519, ML-KEM-768 and ChaCha20-Poly1305, each
+  tested against its published vectors), and records the channel in its verdict. Additive.
 - The prototype suite now reports each arm under the name its item writes (`a1`, not `a1_scope_before_expired`), as the
   contract requires; sub-cases that share a name report the worst of their outcomes.
 - **Breaking?** No.

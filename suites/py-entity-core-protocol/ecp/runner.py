@@ -8,7 +8,7 @@ import traceback
 from . import cbor, diag, paths
 from .context import Ctx
 from . import items as I
-from .items import s31, s32, s33, s34, s35, s35b, s36, s37, s38, s39, s310, s311, s312, s313, s314, s315, s316, s317, s318, s319, s320, s321  # noqa: F401  (registration)
+from .items import s31, s31e, s32, s33, s34, s35, s35b, s36, s37, s38, s39, s310, s311, s312, s313, s314, s315, s316, s317, s318, s319, s320, s321  # noqa: F401  (registration)
 
 
 def _document_order():
@@ -202,8 +202,8 @@ def main(argv):
         if need not in opts:
             print("error: -%s is required" % need, file=sys.stderr)
             return 2
-    if opts["channel"] != "plain":
-        print("error: this suite implements the plain binding only (got %r)" % opts["channel"], file=sys.stderr)
+    if opts["channel"] not in ("plain", "ecs"):
+        print("error: this suite implements the plain and ecs bindings (got %r)" % opts["channel"], file=sys.stderr)
         return 2
     if opts["profile"] != "core":
         print("error: only -profile core", file=sys.stderr)
@@ -249,6 +249,7 @@ def main(argv):
                  "rfc8032_fixture_sha256": paths.sha256_file(paths.RFC8032_CBOR)}
 
     ctx = Ctx(opts["addr"], up.get("posture"))
+    ctx.channel = opts["channel"]
     # The discovery dial (§4.7 trust on first use): the run learns the peer_id it then dials by. It exits 2
     # only when no first frame can be read at all; a first frame that fails §4.7's checks, or an authenticate
     # that does not establish, is measured by the items, which SKIP their setups or FAIL.
@@ -305,7 +306,7 @@ def main(argv):
                       "sha256": paths.sha256_file(paths.CHECK_SET)},
         "spec": {"version": paths.SPEC_VERSION, "sha256": bytes.fromhex(paths.CORE_SPEC_SHA256)},
         "profile": "core",
-        "channel": "plain",
+        "channel": opts["channel"],
         "posture": _clean(up),
         "peers": [{"label": "subject", "addr": opts["addr"], "peer_id": ctx.peer_id,
                    "peer_id_source": "trust on first use: the run's discovery dial (ENTITY-CORE-PROTOCOL §4.7)"}],

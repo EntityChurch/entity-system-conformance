@@ -10,7 +10,7 @@ import secrets
 import time
 import uuid
 
-from . import cbor, model, plain
+from . import cbor, ecs, model, plain
 
 HELLO = "system/protocol/connect/hello"
 PROOF = "system/protocol/connect/session-proof"
@@ -296,7 +296,9 @@ class Response:
 class Session:
     def __init__(self, ctx, r_i=None):
         self.ctx = ctx
-        self.ch = plain.Channel(ctx.addr, r_i=r_i, timeout=T_CONNECT)
+        self.channel = getattr(ctx, "channel", "plain")
+        self.ch = (ecs.Channel(ctx.addr, timeout=T_CONNECT) if self.channel == "ecs" else
+                   plain.Channel(ctx.addr, r_i=r_i, timeout=T_CONNECT))
         ctx.channels.append(self.ch)
         self.first = None        # first frame envelope
         self.first_raw = None
@@ -329,7 +331,7 @@ class Session:
 
     def judge_first(self):
         dialed = self.ctx.peer_id
-        self.judgement = judge_first_frame(self.first, self.ch.binding, "plain", dialed)
+        self.judgement = judge_first_frame(self.first, self.ch.binding, self.channel, dialed)
         ok = all(v[0] for v in self.judgement.values())
         if ok:
             pid = self.first["root"]["data"]["peer_id"]
@@ -343,7 +345,8 @@ class Session:
         """Open the channel, read and judge the first frame. Returns None on success or a reason."""
         try:
             if not self.open():
-                return "plain opening not answered 0x00 ‖ r_r"
+                return ("plain opening not answered 0x00 ‖ r_r" if self.channel == "plain" else
+                        "ecs exchange did not complete: %r" % (self.ch.flight2,))
         except OSError as e:
             return "connect failed: %s" % e
         ev = self.read_first()
@@ -417,7 +420,7 @@ class Session:
         pent = model.entity(AUTH, pdata)
         prdata = {"role": "initiator", "peer_id": pdata.get("peer_id", pid),
                   "binding": binding if binding is not None else self.ch.binding,
-                  "channel": "plain", "declarations": declarations if declarations is not None else pent["content_hash"]}
+                  "channel": self.channel, "declarations": declarations if declarations is not None else pent["content_hash"]}
         if proof:
             prdata.update(proof)
         for k in proof_del:

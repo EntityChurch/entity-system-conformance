@@ -65,6 +65,9 @@ def main() -> int:
     ap.add_argument("--also-oracle", type=Path, action="append", default=[],
                     help="validate-peer reports from another run mode (e.g. -channel ecs): their checks join the "
                          "count of what validate-peer runs, so a check only that mode runs is on the to-do list")
+    ap.add_argument("--mode", nargs=2, action="append", default=[], metavar=("SUITES", "ORACLE"),
+                    help="a further run mode's suite verdicts and validate-peer reports (e.g. a -channel ecs run): "
+                         "its checks are counted AND compared, peer by peer, as the main run's are")
     a = ap.parse_args()
 
     items = idf.read_items(a.checkset)
@@ -79,14 +82,25 @@ def main() -> int:
         return 0
     if not a.suites or not a.oracle:
         ap.error("--suites and --oracle are required unless --list-items")
-    oracle = {}
-    for f in sorted(a.oracle.glob("*.json")):
-        prov = f.with_name(f.stem + ".provenance.diag")
-        oracle[f.stem] = (json.loads(f.read_text()), idf.cbordiag.parse(prov.read_text()) if prov.is_file() else {})
-    suites = {}
-    for sd in sorted(p for p in a.suites.iterdir() if p.is_dir()):
-        for f in sorted(sd.glob("*.diag")):
-            suites.setdefault(sd.name, {})[f.stem] = idf.cbordiag.parse(f.read_text())
+    def load(suites_dir, oracle_dir):
+        o = {}
+        for f in sorted(Path(oracle_dir).glob("*.json")):
+            prov = f.with_name(f.stem + ".provenance.diag")
+            o[f.stem] = (json.loads(f.read_text()), idf.cbordiag.parse(prov.read_text()) if prov.is_file() else {})
+        su = {}
+        for sd in sorted(p for p in Path(suites_dir).iterdir() if p.is_dir()):
+            for f in sorted(sd.glob("*.diag")):
+                su.setdefault(sd.name, {})[f.stem] = idf.cbordiag.parse(f.read_text())
+        return o, su
+
+    oracle, suites = load(a.suites, a.oracle)
+    modes = []
+    for sdir, odir in a.mode:
+        mo, ms = load(sdir, odir)
+        if not mo or len(ms) != 1:
+            print(f"parity: could not look — mode {sdir}: {len(mo)} oracle report(s), {len(ms)} suite(s)", file=sys.stderr)
+            return 2
+        modes.append((mo, next(iter(ms.values()))))
     if not oracle or not suites:
         print(f"parity: could not look — {len(oracle)} oracle report(s), {len(suites)} suite(s)", file=sys.stderr)
         return 2
@@ -106,6 +120,7 @@ def main() -> int:
     out_of_profile: set = set()
     carved: set = set()
     also = [json.loads(f.read_text()) for d in a.also_oracle for f in sorted(d.glob("*.json"))]
+    also += [r for mo, _ in modes for r, _ in mo.values()]
     for rep in [r for r, _ in oracle.values()] + also:
         for c in rep.get("checks", []):
             msg = str(c.get("message", ""))
@@ -133,8 +148,7 @@ def main() -> int:
     # per named check: comparable outcomes across peers
     verdict: dict[str, dict[str, int]] = {}
     unresolved: dict[str, set] = {}    # arm joins the result could not resolve: partial, as before
-    for peer, (rep, prov) in oracle.items():
-        v = runs.get(peer)
+    for peer, (rep, prov), v in [(pp, x, rn.get(pp)) for o_, rn in [(oracle, runs)] + modes for pp, x in o_.items()]:
         if v is None:
             continue
         checks = {f"{c['category']}/{c['name']}": c["severity"] for c in rep.get("checks", [])}
@@ -188,6 +202,7 @@ def main() -> int:
                     f" − {sum(1 for c in rep['checks'] if c.get('severity') == 'SKIP' and 'carve-out' in str(c.get('message','')) and 'outside --profile core' not in str(c.get('message','')))}"
                     f" = {sum(1 for c in rep['checks'] if 'outside --profile core' not in str(c.get('message','')) and not (c.get('severity') == 'SKIP' and 'carve-out' in str(c.get('message',''))))}"
                     for pp, (rep, _) in sorted(oracle.items())),
+        "- also counted and compared, further run modes: " + (", ".join(f"`{x}` + `{y}`" for x, y in a.mode) or "none") + "\n"
         "- also counted, from other run modes: " + (", ".join(f"`{d}`" for d in a.also_oracle) or "none")
         + " — a check only such a mode runs is on the to-do list, never left out",
         "- of those, `type_system` is two checks per §9.5 floor type (`…_fetch`, `…_match`), 54 × 2, plus the listing checks; "

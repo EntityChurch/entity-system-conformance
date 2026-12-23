@@ -177,6 +177,8 @@ def preauth_pipeline(ctx):
 @item("CORE-PREAUTH-BOUND-G-1", SEC, "session_layer/session_42a_g…, session_42a_p4a…, session_42a_p4b… (each by arm)")
 def preauth_bound_g(ctx):
     G = G_of(ctx)
+    if getattr(ctx, "channel", "plain") == "ecs":
+        return _bound_g_ecs(ctx, G)
     pad = G + 32 * 1024                          # the authenticate's own last byte past G
     big = 3 * G                                  # the frame behind it
     arms = []
@@ -210,9 +212,53 @@ def preauth_bound_g(ctx):
             s.close()
     arms.append(("p4a", "PASS" if all(x[0] for x in p4a) else "FAIL", {"pipe": p4a[0][1], "sep": p4a[1][1]}))
     arms.append(("p4b", "PASS" if all(x[0] for x in p4b) else "FAIL", {"pipe": p4b[0][1], "sep": p4b[1][1]}))
+    arms.append(("p4c", "SKIP", {"skip": "an ecs arm: over plain a transport message carries nothing after its body "
+                                         "(the item's note); run under -channel ecs"}))
     return arms_result(arms, ctl(True, g_state == "closed" and any(x[0] for x in p4a),
                                  {"g": arms[0][2].get("state"), "p4a": [x[0] for x in p4a]}),
                        "the bytes-before-establishment bound counts through the authenticate and no further")
+
+
+def _auth_stream(s, ctx, size):
+    """The frame stream (4-byte length ‖ CBOR) of A, padded in its params to exactly `size` bytes."""
+    pad = 0
+    for _ in range(8):
+        n = 4 + len(cbor.encode(A(s, ctx, params={"pad": b"\x00" * pad})))
+        if n == size:
+            return plain.frame(cbor.encode(A(s, ctx, params={"pad": b"\x00" * pad})))
+        pad += size - n
+    raise Skip("setup: could not size the authenticate's frame to %d bytes" % size)
+
+
+def _bound_g_ecs(ctx, G):
+    """p4c over ecs: the session's input is flight 1 (the floor offer and M1), then the authenticate's frame in ONE
+    protected DATA message. Its last byte sits within G and the tag that protects it past G, so the count that runs
+    "through ... the protection that follows it in the unit its binding reads whole" is past G -> no byte. Control:
+    the same with the message's end within G -> 200. Arms g, p4a, p4b are driven over plain."""
+    from .. import ecs
+    flight1 = len(ecs.offer_bytes([ecs.SUITE])) + 2 + ecs.M1_LEN
+    over = 1 + 16                                   # the type byte before the body, the tag after it
+    arms = [(x, "SKIP", {"skip": "driven over plain (this suite builds its transport messages for that binding)"})
+            for x in ("g", "p4a", "p4b")]
+
+    def drive(body_end):
+        s = fresh(ctx)
+        try:
+            stream = _auth_stream(s, ctx, body_end - flight1 - 2 - 1)
+            s.ch.conn.send(s.ch.protect(ecs.DATA, stream))
+            return observe_close(s, None) if body_end + 16 > G else (s.next(S.T_RESPONSE), None)
+        finally:
+            s.close()
+    last = G - 2                                   # the authenticate's last byte at G - 2 (65,534 at the default)
+    state, o = drive(last)
+    arms.append(("p4c", "PASS" if state == "closed" else "FAIL",
+                 dict(o, last_byte_at=last, message_end_at=last + 16, G=G, flight1=flight1)))
+    ok_end = G - 64                                # the message's end within G (65,472 at the default)
+    r, _ = drive(ok_end - 16)
+    ok = r[0] == "response" and S.established(r[1])
+    return arms_result(arms, ctl(True, ok, {"message_end_at": ok_end, "answer": S.ev_summary(r[1]) if r[0] == "response"
+                                            else r[0]}),
+                       "the bytes-before-establishment bound counts through the protection that follows the authenticate")
 
 
 def _no_byte(ctx, frame_bytes):

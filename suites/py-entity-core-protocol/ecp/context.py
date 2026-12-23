@@ -12,6 +12,7 @@ class Ctx:
         self.posture = posture
         self.peer_id = None          # learnt on the run's discovery dial (§4.7 trust on first use)
         self.channels = []
+        self.channel = "plain"       # the binding sessions are opened over: -channel plain | ecs
         # Fixed, run-independent seeds so a verdict's inputs are reproducible; distinct roles.
         self.ident = model.Identity(hashlib.sha256(b"py-entity-core-protocol/identity/1").digest())
         self.ident2 = model.Identity(hashlib.sha256(b"py-entity-core-protocol/identity/2").digest())

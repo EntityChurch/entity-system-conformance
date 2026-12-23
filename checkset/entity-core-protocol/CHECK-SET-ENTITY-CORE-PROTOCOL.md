@@ -118,7 +118,7 @@ All quotations are from the pinned `ENTITY-CORE-PROTOCOL.md` 0.8.4 unless anothe
 | expect | Every arm: closed with no byte. Arms (a) and (c) close **without the suite sending a second byte** (*"without waiting for a whole opening"*). |
 | negative control | On a fresh connection send only `E` (the first byte of both `"ECS"` and `"ECP"`) and wait the same window → the connection is **not** closed; then complete a valid opening of a binding the listener serves → it is answered (`0x00 …`). Same connection setup, the byte's fit to an opening is the only variable. |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_malformed_flight_closed_no_byte`, `session_layer/plain_http_request_line_closed_no_byte` (arm b), `session_layer/plain_open_unknown_version_closed_no_byte` (arm e) |
+| oracle_check | `session_layer/session_malformed_flight_closed_no_byte` (arms b, d), `session_layer/plain_http_request_line_closed_no_byte` (arm b), `session_layer/plain_open_unknown_version_closed_no_byte` (arm e) |
 
 #### `CORE-CHANNEL-PREAUTH-FRAME-1` — before establishment, any frame but `authenticate` ends the session with no byte
 
@@ -518,7 +518,7 @@ Every `plain` item: §9.3 *"The `tls13` channel binding … and the `plain` chan
 | expect | Every arm: closed with no byte (in particular no `0x00`, no retry byte, no `0xFF`). |
 | negative control | Admitted inputs just inside each bound (`GUIDE-CONFORMANCE` §2.4a mirror): `n` = 16 (15 × `U` + floor) → retry byte `0x0F`; a 64-byte `U` name then floor → `0x01`; a `U` name using bytes `0x21` and `0x7E` then floor → `0x01`; the unmodified flight → `0x00 ‖ M2`. |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_wrong_length_m1_closed_no_byte`, `session_layer/session_suite_name_space_closed_no_byte` |
+| oracle_check | `session_layer/session_wrong_length_m1_closed_no_byte` (arm 10), `session_layer/session_suite_name_space_closed_no_byte` (arm 6) |
 
 #### `CORE-ECS-RETRY-1` — offered an unsupported suite first, the responder skips M1 and answers retry `k` for the first supported suite, and the handshake completes under `P ‖ k`
 
@@ -608,7 +608,7 @@ Every `plain` item: §9.3 *"The `tls13` channel binding … and the `plain` chan
 | expect | Every arm: closed with no byte; neither the drive nor the following probe is answered. |
 | negative control | The same messages unaltered and in order → answered. |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_tampered_transport_ends_session` |
+| oracle_check | `session_layer/session_tampered_transport_ends_session` (arm b) |
 
 #### `CORE-ECS-MAX-DATA-1` — an `ecs` receiver accepts a `DATA` body of 65,518 bytes
 
@@ -5458,15 +5458,16 @@ names no `CORE-*` id for these obligations, so every id is new. The rule entered
 | drives | §4.10(g): *"bytes received before establishment, **counting every byte of the session's input from its first, the channel binding's own exchange included**"*, *"counting through the last byte of the session's first `authenticate` and the protection that follows it in the unit its binding reads whole (§4.0), and none of the bytes that unit carries after it (§4.2)"*; *"past each, close with no byte"*. §4.2: the refused `authenticate`'s drain *"holds nothing, so §4.10(g) does not end it"*. §9: §9.1's pre-establishment row; the row and its home agree |
 | binding | any |
 | setup | a fresh connection per arm, through the responder's first frame |
-| drive | **g** — A carrying, in its params, a byte string that takes its frame's last byte past G (96 KiB at the default); **p4a** — A, then a frame of 192 KiB that is NC's kind, as PIPE and again, on a new connection, as SEP; **p4b** — as p4a with A✗, then, after the responder's `CLOSE`, 128 KiB more and the initiator's `CLOSE` |
-| expect | **g** — no byte. **p4a** — in each packaging, A's `200` first, then `400 non_canonical_ecf`. **p4b** — in each packaging, exactly one frame, `401 authentication_failed`, then the responder's `CLOSE`, and nothing else; after the initiator's `CLOSE` the transport ends, and is not reset |
-| negative control | **g** against **p4a**: the same number of bytes past G, in the `authenticate` itself and behind it |
+| drive | **g** — A carrying, in its params, a byte string that takes its frame's last byte past G (96 KiB at the default); **p4a** — A, then a frame of 192 KiB that is NC's kind, as PIPE and again, on a new connection, as SEP; **p4b** — as p4a with A✗, then, after the responder's `CLOSE`, 128 KiB more and the initiator's `CLOSE`; **p4c** (over `ecs`) — A alone, in **one** protected `DATA` message sized so that, counting the session's input from its first byte (flight 1 included: the floor offer, `len16` and M1, 1,268 bytes), A's last byte is the (G − 2)th and the message's tag ends at the (G + 14)th (65,534 and 65,550 at the default) |
+| expect | **g** — no byte. **p4a** — in each packaging, A's `200` first, then `400 non_canonical_ecf`. **p4b** — in each packaging, exactly one frame, `401 authentication_failed`, then the responder's `CLOSE`, and nothing else; after the initiator's `CLOSE` the transport ends, and is not reset. **p4c** — no byte: the count runs through the tag that protects A, the end of the unit `ecs` reads whole |
+| negative control | **g** against **p4a**: the same number of bytes past G, in the `authenticate` itself and behind it. **p4c′**: the same with the message's end at the (G − 64)th byte → `200`, established |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_42a_g_authenticate_past_g_no_byte` (arm g), `session_layer/session_42a_p4a_accepted_authenticate_pipelined_past_g_answered_on_session` (arm p4a), `session_layer/session_42a_p4b_refused_authenticate_pipelined_past_g_refusal_then_close` (arm p4b) |
+| oracle_check | `session_layer/session_42a_g_authenticate_past_g_no_byte` (arm g), `session_layer/session_42a_p4a_accepted_authenticate_pipelined_past_g_answered_on_session` (arm p4a), `session_layer/session_42a_p4b_refused_authenticate_pipelined_past_g_refusal_then_close` (arm p4b), `session_layer/session_42a_p4c_authenticate_within_g_message_past_g_no_byte` (arm p4c) |
 
-**Not driven here.** §4.10(g)'s *"the protection that follows it in the unit its binding reads whole"* has no
-subject over `plain`, whose transport message carries nothing after its body: it is an `ecs` and `tls13` arm, owed
-with the `ecs` client.
+**Note on p4c.** §4.10(g)'s *"the protection that follows it in the unit its binding reads whole"* has no subject
+over `plain`, whose transport message carries nothing after its body, so p4c is an `ecs` arm (`tls13` would have one
+too). A suite runs g, p4a and p4b over whichever binding it builds their messages for; this item's arms are scored
+per binding.
 
 #### `CORE-PREAUTH-RENEW-1` — before establishment, a `renew` ends the session with no byte, whatever else is wrong with it
 

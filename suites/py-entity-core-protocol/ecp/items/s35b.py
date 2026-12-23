@@ -169,16 +169,6 @@ def refusal_arms(name, r, ok, o):
             (name + "__no_bare_close", bare, {"bare_close": bare == "FAIL"})]
 
 
-def declared_max_envelope(ctx):
-    """The peer's declared maximum envelope size (§4.10(a)), from the posture; None where it declares none."""
-    pos = ctx.posture or {}
-    for k in ("max_payload", "max_envelope_size", "max_payload_bytes"):
-        v = pos.get(k)
-        if isinstance(v, int) and not isinstance(v, bool):
-            return v, k
-    return None, None
-
-
 def oversized_R(b, size):
     """A copy of R whose encoded envelope is larger than `size` bytes: one extra, correctly keyed entity padded out."""
     R = b.R()
@@ -205,6 +195,38 @@ def send_partial(s, part, close):
             pass
 
 
+def in_flight(b, refused, status):
+    """(f) for one member: (outcome, observed). R, then `refused` behind it, before R's response is read; R is answered
+    200 named R; then R2 on the same session is answered 200 named R2 (the peer continued). Measures (f) only if R was
+    still in flight when the refused frame was read: R's response after the refusal's."""
+    R = b.R()
+    nR = model.name_of(R)
+    b.s.sent[R["root"]["data"]["request_id"]] = nR
+    b.s.ch.conn.read_while_sending = True
+    b.s.ch.conn.send(wire_bytes(b.s, S.encode_env(R)) + wire_bytes(b.s, refused))
+    evs = read_all(b.s, S.T_RESPONSE)
+    resp = [x[1] for x in evs if x[0] == "response"]
+    iR = next((i for i, x in enumerate(resp) if x.request == nR), None)
+    # the refusal is the response at the member's status that does not answer R: whether it names the refused frame is
+    # the member's own question ((b) does not assert it), not (f)'s
+    iF = next((i for i, x in enumerate(resp) if x.request != nR and x.status == status), None)
+    fo = {"events": describe(evs), "R_index": iR, "refusal_index": iF}
+    if iR is None:
+        return "FAIL", dict(fo, note="R received no response")
+    if not (resp[iR].signed and resp[iR].status == 200):
+        return "FAIL", fo
+    if iF is None or iR < iF:
+        return "inconclusive", dict(fo, note=("R's response arrived before the refusal (or no refusal came): R was no "
+                                              "longer in flight when the refused frame was read, so this run does not "
+                                              "measure (f) (the item)"))
+    R2 = b.R()
+    r2 = b.s.call(R2)
+    fo["after"] = S.ev_summary(r2)
+    if not b.ok(r2, R2):
+        return "FAIL", dict(fo, note="the peer did not continue: a request after the refusal was not answered 200")
+    return "PASS", fo
+
+
 def serving(ctx):
     """After an arm that may have ended the session: a fresh session's probe answered 200. A peer that crashed on
     the arm's input does not pass the arm by having closed."""
@@ -216,8 +238,15 @@ def serving(ctx):
     return True, "a fresh session's probe was answered 200"
 
 
-@item("CORE-PREADMISSION-REFUSAL-1", SEC, "session_layer/session_preadmission_refusal_names_only_an_established_envelope")
+@item("CORE-PREADMISSION-REFUSAL-1", SEC, "session_layer/session_preadmission_refusal_names_only_an_established_envelope (part), "
+      "session_layer/session_frame_cut_by_close_no_byte (arm a2-close), "
+      "session_layer/session_frame_cut_by_transport_end_invalid_request (arm a2-end), "
+      "session_layer/core_preadmission_wrong_root_type_invalid_request (arm b), "
+      "session_layer/core_preadmission_multiplex_inflight_survives (arms f-a1, f-b, f-c)")
 def preadmission_refusal(ctx):
+    from .s318 import envelope_over_size
+    # (c)'s bound, before the bench session opens: the edge search is many sessions long
+    over, over_src, over_search = envelope_over_size(ctx)
     b = Bench(ctx, "preadm")
     arms, ctrl = [], {}
     try:
@@ -228,26 +257,29 @@ def preadmission_refusal(ctx):
             o["note"] = "non_canonical_ecf and hash_mismatch are non-conformant on (a1): nothing was hashed"
         arms += refusal_arms("a1_not_cbor", r, unnamed(r, 400, "invalid_request"), o)
         b.fresh()
-        # (b) a canonical frame whose root is neither EXECUTE nor EXECUTE_RESPONSE; `request` not asserted
+        # (b) a canonical frame whose root is neither EXECUTE nor EXECUTE_RESPONSE; `request` not asserted. Two inputs:
+        # a root of a third type, and a hello the suite sends (§3.3: the one hello-rooted frame is the responder's
+        # first), written as the responder's own first frame, unchanged, so the root type is the only cause
         notroot = model.make_envelope(S.empty_params())
-        r = b.env(notroot)
-        arms += refusal_arms("b_root_not_execute", r, isinstance(r, S.Response) and r.signed and r.status == 400
-                             and r.code == "invalid_request", obs(r))
-        b.fresh()
-        # (c) larger than the peer's declared maximum envelope size: the declared value is posture data, and the
-        # recommended 16 MiB is not a bound to assume (the item)
-        B, key = declared_max_envelope(ctx)
-        if B is None:
-            arms.append(("c_over_declared_size", "SKIP", {"skip": "precondition: the peer's declared maximum envelope "
-                                                                  "size (§4.10(a)) is not in the posture"}))
+        for name, fb in (("b_root_not_execute", cbor.encode(notroot)), ("b_initiator_hello", b.s.first_raw)):
+            r = b.raw(fb)
+            arms += refusal_arms(name, r, isinstance(r, S.Response) and r.signed and r.status == 400
+                                 and r.code == "invalid_request", obs(r))
+            b.fresh()
+        # (c) larger than the peer's bound, as CORE-BOUND-PAYLOAD-1's setup defines it: one past the declared bound,
+        # else the smallest size refused at the peer's own edge. No edge found: inconclusive, as there
+        if over is None:
+            arms.append(("c_over_bound", "inconclusive", {"note": "no envelope-size bound found: " + over_src,
+                                                          "search": over_search}))
         else:
-            big = oversized_R(b, B)
+            big = oversized_R(b, over)
             n = len(cbor.encode(big))
+            b.s.ch.conn.read_while_sending = True
             b.s.ch.send_frame(cbor.encode(big))
             ev = b.s.next(60.0)
             r = ev[1] if ev[0] == "response" else ev
-            arms += refusal_arms("c_over_declared_size", r, unnamed(r, 413, "payload_too_large"),
-                                 dict(obs(r), declared_max=B, declared_by=key, envelope_bytes=n))
+            arms += refusal_arms("c_over_bound", r, unnamed(r, 413, "payload_too_large"),
+                                 dict(obs(r), over_size=over, bound_from=over_src, envelope_bytes=n))
             b.fresh()
         # (d) the four mis-keyed inputs of the arm's own entry
         for name, mutate in _miskeyed(ctx, b):
@@ -282,29 +314,17 @@ def preadmission_refusal(ctx):
         re_, _ = run_arm(ctx, e)
         out, o = score_refusal(re_, 401, "authentication_failed")
         arms.append(("e_authenticate_bad_proof_signature", out, dict(o, scored_as="CORE-AUTHN-POSSESSION-1 (b)")))
-        # (f) R, and (a1) written immediately behind it, before R's response is read
-        R = b.R()
-        nR = model.name_of(R)
-        b.s.sent[R["root"]["data"]["request_id"]] = nR
-        b.s.ch.conn.send(wire_bytes(b.s, S.encode_env(R)) + wire_bytes(b.s, b"\xff\xff\xff\xff"))
-        evs = read_all(b.s, S.T_RESPONSE)
-        resp = [x[1] for x in evs if x[0] == "response"]
-        iR = next((i for i, x in enumerate(resp) if x.request == nR), None)
-        iF = next((i for i, x in enumerate(resp) if x.request is None and x.status == 400), None)
-        fo = {"events": describe(evs), "R_index": iR, "refusal_index": iF}
-        if iR is None:
-            out = "FAIL"
-            fo["note"] = "R received no response"
-        elif not (resp[iR].signed and resp[iR].status == 200):
-            out = "FAIL"
-        elif iF is None or iR < iF:
-            out = "inconclusive"
-            fo["note"] = ("R's response arrived before the refusal (or no refusal came): R was no longer in flight when "
-                          "the refused frame was read, so this run does not measure (f) (the item)")
-        else:
-            out = "PASS"
-        arms.append(("f_in_flight_request_still_answered", out, fo))
-        b.fresh()
+        # (f) over each member whose frame is consumed whole (suite §7: (a1), (b), (c), (d)), each its own arm f-<member>
+        # so that one member that cannot be measured does not hide the others: R, and the member's frame
+        # written immediately behind it, before R's response is read; R is answered, and the peer continues (§4.11):
+        # a request after the refusal, on the same session, is answered 200
+        members = [("f-a1", b"\xff\xff\xff\xff", 400), ("f-b", cbor.encode(notroot), 400)]
+        if over is not None:
+            members.append(("f-c", cbor.encode(oversized_R(b, over)), 413))
+        members.append(("f-d", cbor.encode(dict(_miskeyed(ctx, b))["iv_unreferenced"]()), 400))
+        for name, fb, status in members:
+            arms.append((name,) + in_flight(b, fb, status))
+            b.fresh()
         # controls: each arm's frame corrected to R -> 200 named R; for (f): R alone, then the refused frame alone
         R = b.R()
         rc = b.s.call(R)
@@ -337,7 +357,7 @@ def preadmission_refusal(ctx):
     if out == "PASS" and not alive:
         out = "FAIL"
         o["note"] = "the peer did not serve a fresh session afterwards: a crash is not a close with no byte"
-    arms.append(("a2_cut_by_close", out, o))
+    arms.append(("a2-close", out, o))
     # (a2), the transport ending mid-frame: the declared length exceeds the bytes that arrived, and the suite ends its
     # sending direction of the transport with no CLOSE -> a best-effort coded 400 invalid_request, no `request`; the
     # close that follows is forced. Drop and bare close are scored separately, as for every refusal arm.
@@ -355,7 +375,7 @@ def preadmission_refusal(ctx):
     o = {"events": describe(evs)}
     alive, why = serving(ctx)
     o["serving_afterwards"] = why
-    t_arms = refusal_arms("a2_transport_ends", ev_like, coded is not None and unnamed(coded, 400, "invalid_request"), o)
+    t_arms = refusal_arms("a2-end", ev_like, coded is not None and unnamed(coded, 400, "invalid_request"), o)
     if not alive:
         t_arms[0] = (t_arms[0][0], "FAIL", dict(o, note="the peer did not serve a fresh session afterwards"))
     arms += t_arms
@@ -763,6 +783,49 @@ def member_params_hash(ctx):
         o["note"] = "never 500"
     return Result(out, "a params whose hash does not bind: 400 invalid_request, named" if out == "PASS" else
                   "not 400 invalid_request named", o, ctl(True, b.ok(rc, R), S.ev_summary(rc)))
+
+
+@item("CORE-MEMBER-PARAMS-FORMAT-1", SEC, "format_agility/params_content_hash_unrun_format_400_unsupported_content_hash_format "
+      "(arm f), format_agility/params_unrun_format_with_a_malformed_member_400_invalid_request (arms mu, mt), "
+      "format_agility/connect_params_unrun_format_400_unsupported_content_hash_format (arm c)")
+def member_params_format(ctx):
+    """§5.2 How deep member types goes, §4.7 step 1a: a params whose content_hash is under a format the peer does not
+    run is 400 unsupported_content_hash_format, never a hash that does not bind; a mistyped member wins over it."""
+    from .s311 import F2
+    b = Bench(ctx, "paramsfmt")
+    A = ctx.ident
+    res, cres = {}, {}
+    try:
+        unrun = dict(get_params(), content_hash=F2())
+        unbound = dict(get_params(), content_hash=b"\x00" + secrets.token_bytes(32))
+        for k, over in (("f", {}), ("mu", {"uri": 5}), ("mt", {"resource": {"targets": 5}})):
+            e = reroot(b.s, b.R(), A, params=unrun, **over)
+            res[k] = (b.env(e), e)
+            b.fresh()
+        e = reroot(b.s, b.R(), A, params=unbound)
+        cres["f"] = (b.env(e), e)
+        b.fresh()
+        # (c) the connect path: a bare renew on the established session (§4.7 step 1a)
+        for key, prm in (("c", unrun), ("c_ctl", unbound)):
+            env = b.s.renew(data_over={"params": dict(S.empty_params(), content_hash=prm["content_hash"])})
+            (res if key == "c" else cres)["c"] = (b.env(env), env)
+            b.fresh()
+    finally:
+        b.close()
+    fmt, inv = (400, "unsupported_content_hash_format"), (400, "invalid_request")
+    arms, own = [], {}
+    for k, want in (("f", fmt), ("mu", inv), ("mt", inv), ("c", fmt)):
+        arms.append((k,) + score_named(res[k][0], res[k][1], *want))
+    # (f), (c): the same request with a SHA-256 params hash that does not bind -> 400 invalid_request, named: only the
+    # format code differs. (mu), (mt): (f) is the control, a well-typed request with the same params -> (f)'s answer
+    own["f"] = "differed" if score_named(cres["f"][0], cres["f"][1], *inv)[0] == "PASS" else "same"
+    own["c"] = "differed" if score_named(cres["c"][0], cres["c"][1], *inv)[0] == "PASS" else "same"
+    f_fmt = score_named(res["f"][0], res["f"][1], *fmt)[0] == "PASS"
+    own["mu"] = own["mt"] = "differed" if f_fmt else "same"
+    return arms_result(arms, ctl(True, all(v == "differed" for v in own.values()),
+                                 {k: S.ev_summary(v[0]) for k, v in cres.items()}),
+                       "an unrun-format params is 400 unsupported_content_hash_format, and a mistyped member wins",
+                       arm_controls=own)
 
 
 @item("CORE-MEMBER-STATED-MINIMUMS-1", SEC, "session_layer/session_amend_d11_stated_minimums_member_types")

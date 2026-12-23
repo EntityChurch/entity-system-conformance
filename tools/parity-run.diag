@@ -14,6 +14,8 @@
     "has an arm validate-peer only measures over a secure binding. Every other item is channel-independent and is",
     "run over plain only.",
     "",
+    "Run r (2026-12-10): run p's builds unchanged; the key-type and unrun-format family (-L) added.",
+    "Run q (2026-12-10): run p's builds unchanged, so only our items moved: the near-joins and the chain-order family.",
     "Run p (2026-12-09): the three ground-up kernels at their dev tips, the check set at core 0.8.4.15; the oracle is",
     "go's tip (validate-peer at e76822a4), built to 0.8.4.15; py is built to 0.8.4.15, rust has not yet built -O (it",
     "still carries the open-only mark; validate-peer's 0-FAIL gate at rust says whether a core check reads it). Keystone's five are built to 0.8.4.13 on a branch",

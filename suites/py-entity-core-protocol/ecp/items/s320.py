@@ -110,15 +110,27 @@ def key_type_prefix(ctx):
                "the peer_id is varint(key_type) ‖ varint(canonical hash_type) ‖ digest")
 
 
-@item("CORE-AUTHN-PEERID-KEYTYPE-1", SEC, "format_agility/agility_unknown_1")
+@item("CORE-AUTHN-PEERID-KEYTYPE-1", SEC, "format_agility/agility_unknown_1 (arm fd), "
+      "session_layer/session_authenticate_wide_key_type_peer_id_400_unsupported (arms w2, w3, w9, w10)")
 def authn_peer_id_key_type(ctx):
-    fd = model.b58encode(model.varint(0xFD) + model.varint(0x01) + hashlib.sha256(ctx.ident.public).digest())
+    digest = model.varint(0x01) + hashlib.sha256(ctx.ident.public).digest()
+    fd = model.b58encode(model.varint(0xFD) + digest)
     r, _ = run_arm(ctx, _auth(ctx, peer_id=fd))
     out, obs = score_refusal(r, 400, "unsupported_key_type")
     if out == "FAIL" and isinstance(r, S.Response) and r.status == 401 and r.code == "identity_mismatch":
         out, obs["note"] = "inconclusive", "401 identity_mismatch: the peer verifies 0xFD by local agreement (§1.2)"
+    arms = [("fd", out, obs)]
+    # key-type varints wider than one byte: three that decode (§7.4 checks no form) and name no allocated key type,
+    # step 7; and one of ten bytes, which does not decode (§7.3 One encoding), step 4
+    for name, code, want in (("w2", model.varint(382), (400, "unsupported_key_type")),
+                             ("w3", model.varint(16384), (400, "unsupported_key_type")),
+                             ("w9", model.varint(1 << 56), (400, "unsupported_key_type")),
+                             ("w10", b"\x80" * 9 + b"\x01", (400, "invalid_request"))):
+        r, _ = run_arm(ctx, _auth(ctx, peer_id=model.b58encode(code + digest)))
+        o_, ob = score_refusal(r, *want)
+        arms.append((name, o_, dict(ob, key_type_varint=code.hex())))
     ok, cobs = a0_control(ctx)
-    return arms_result([("fd", out, obs)], ctl(True, ok, {"A0": cobs}),
+    return arms_result(arms, ctl(True, ok, {"A0": cobs}),
                        "a peer_id encoding a key type the responder does not verify: 400 unsupported_key_type")
 
 

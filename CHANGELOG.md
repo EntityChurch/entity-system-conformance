@@ -24,6 +24,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     and every type it names is published. `CORE-MEMBER-EXTENSION-NOT-CORE-1`'s negative control no longer depends on
     whether member types judges `deliver_token`, which the text leaves open (CSF-130).
   - §4's findings are restated at this text, with CSF-120 to CSF-130 new.
+  - `CORE-PREADMISSION-REFUSAL-1`: the frame cut by a `CLOSE` and the transport ending mid-frame are reported as the
+    arms the item names them, (a2-close) and (a2-end). Arm (b) adds a second input, a hello the caller sends (§3.3:
+    the one hello-rooted frame is the responder's first). Arm (c) finds the peer's bound as `CORE-BOUND-PAYLOAD-1`
+    does, the declared maximum or else the peer's own edge, where before it was SKIP without a declared value. Arm (f)
+    is one arm per member whose frame is consumed whole, (f-a1), (f-b), (f-c) and (f-d), and asserts that the peer
+    continues: a request after the refusal, on the same session, is answered.
+  - An arm name in a join cell may contain a hyphen, as the items write some of them.
+  - `CORE-GRANT-EARLIER-LIVE-1` and `-2` measured nothing at a peer that returns the token it had already minted, which
+    §4.2 permits for the same scope. Each now narrows the identity's own policy entry before the second mint, so the
+    granter must mint afresh (§4.2: *"grants the same scope"*), and the earlier token is unaltered by the write
+    (§6.2). A second mint that still returns the earlier token is `inconclusive`, no longer not-applicable.
+  - `CORE-ORDER-DEADLINE-BEFORE-CHAIN-1` gains three arms the text makes drivable: an expired request whose
+    `capability`, a carried link's `parent`, or the leaf's `grantee` is under a format the peer does not run is
+    `403 request_expired`, each with its live control `400 unsupported_content_hash_format`. Each arm is judged by its
+    own control.
+  - New, `CORE-CHAIN-PASS-ORDER-1`: after `minted_under`, the link tests run in §5.5's four passes and the earlier
+    pass decides — structure before address format (s), format before the root's trust (f), format before the lookup
+    of a granter that does not decode (m), and the root's trust before pass 4's lookups (t), each with its own control.
+  - `CORE-CAVEAT-FORM-1` gains (ln) and (lb): a carrier whose `delegation_caveats` is not a map, or carries
+    `no_delegation: 1`, is admitted presented alone, as a carrier with an unknown key is (§5.7).
+  - New, from §1.5's *Where this binds*: `CORE-KEYTYPE-AUTHOR-1` (an `author` whose `key_type` the peer does not verify,
+    allocated or unlisted, is `400 unsupported_key_type`), `CORE-KEYTYPE-GRANTER-1` (the same for a delegating link's
+    single-sig `granter`) and `CORE-KEYTYPE-MULTI-1` (a multi-granter signer of such a key type is not counted, and
+    nothing is refused for it).
+  - New, `CORE-MEMBER-PARAMS-FORMAT-1`: a `params` whose `content_hash` is under a format the peer does not run is
+    `400 unsupported_content_hash_format`, on an authored request and on `connect:renew` alike (§4.7 step 1a), and a
+    mistyped member is refused first, `400 invalid_request` (§5.2: malformed wins).
+  - `CORE-AUTHN-PEERID-KEYTYPE-1` gains four arms: a `peer_id` whose key-type varint is two, three or nine bytes and
+    names no allocated key type is `400 unsupported_key_type` (no experimental-range exception), and one of ten bytes,
+    which does not decode, is `400 invalid_request`.
+  - New, `CORE-VARINT-ONE-ENCODING-1`: a format-code varint has one encoding (§7.3). A minimal nine-byte code names a
+    format the peer does not run; a ten-byte or non-minimal one is malformed. Scored as an `included` key, as the
+    `capability`, and as a link's `parent`, each at the code that site's rule gives.
 - **Breaking?** Yes. Six item ids are retired, so a result keyed to one of them is not produced again; it still
   means what it meant at the text it read.
 - **0.9**: four sections of group 3.

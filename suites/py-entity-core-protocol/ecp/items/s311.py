@@ -179,6 +179,64 @@ def chain_address_malformed(ctx):
 
 # ================================================================ linkage, roots, carriage and depth
 
+@item("CORE-VARINT-ONE-ENCODING-1", SEC, "format_agility/varint_format_code_one_encoding_at_three_sites (arms k, c, p)")
+def varint_one_encoding(ctx):
+    """§7.3 One encoding: a format-code varint of more than nine bytes, or of more than one byte ending 0x00, is
+    malformed; a minimal nine-byte one decodes and names a format the peer does not run. At three sites: an `included`
+    key (the receive boundary), the `capability` (member types / the chain step), a link's `parent` (collection)."""
+    from . import established
+    from .s35b import named, unnamed
+    forms = {"n9": model.varint(1 << 56) + secrets.token_bytes(32),          # minimal, nine bytes: decodes
+             "t10": b"\x80" * 9 + b"\x01" + secrets.token_bytes(32),        # ten bytes
+             "t10w": b"\x80" * 9 + b"\x02" + secrets.token_bytes(23),       # ten bytes, at a 33-byte total
+             "nm": b"\x80\x00" + secrets.token_bytes(32)}                     # two bytes ending 0x00: not minimal
+    st = Seat(ctx, need=[NEED_PROBE])
+    res = {}
+    try:
+        st.antecedent()
+        e0 = st.C0()
+        k_envs = {}
+        for f, h in forms.items():
+            env = st.probe_env(st.G, st.G_inc)
+            env["included"][h] = test_entity("varint-" + f)
+            k_envs[f] = env
+            env = st.probe_env(st.G, st.G_inc, data_over={"capability": h})
+            res[("c", f)] = (st.call(env), env)
+            C, ic = st.child(st.G, [e0], check=False, parent_field=h)
+            env = st.probe_env(C, st.G_inc + ic)
+            res[("p", f)] = (st.call(env), env)
+    finally:
+        st.close()
+    # (k) at the receive boundary, after which a close is the peer's choice: each on a fresh session
+    for f, env in k_envs.items():
+        s2 = established(ctx, probe=False)
+        try:
+            s2.ch.send_frame(S.encode_env(env))
+            ev = s2.next(S.T_RESPONSE)
+        finally:
+            s2.close()
+        res[("k", f)] = (ev[1] if ev[0] == "response" else ev, env)
+    fmt, inv, den = (400, "unsupported_content_hash_format"), (400, "invalid_request"), (403, "capability_denied")
+    want = {"k": (fmt, inv), "c": (fmt, inv), "p": (fmt, den)}
+    arms, own = [], {}
+    for site in ("k", "c", "p"):
+        ok_n9, ok_bad = want[site]
+        judge = (lambda r, e, w: unnamed(r, *w)) if site == "k" else (lambda r, e, w: named(r, e, *w))
+        for f in forms:
+            r, e = res[(site, f)]
+            w = ok_n9 if f == "n9" else ok_bad
+            arms.append(("%s_%s" % (site, f), "PASS" if judge(r, e, w) else "FAIL", dict(_s(r), want=list(w))))
+        # the nine-byte code and the malformed ones differ only in whether the varint decodes, and their answers MUST
+        # differ: a peer that does not judge the encoding answers them alike
+        def sc(r):
+            return (r.status, r.code) if isinstance(r, S.Response) else (r[0],)
+        n9 = sc(res[(site, "n9")][0])
+        own[site] = "differed" if all(sc(res[(site, f)][0]) != n9 for f in forms if f != "n9") else "same"
+    return arms_result(arms, ctl(True, all(v == "differed" for v in own.values()), {}),
+                       "one encoding: a nine-byte code is a format not run, a longer or non-minimal one is malformed",
+                       arm_controls=own)
+
+
 @item("CORE-CHAIN-LINKAGE-1", SEC, "")
 def chain_linkage(ctx):
     B = ctx.ident2
@@ -385,6 +443,174 @@ def chain_step_order(ctx):
 
 
 # ================================================================ attenuation
+
+NOT_DECODING = b"\x80"                      # a truncated varint: a system/hash that does not decode (§1.2, §4.11)
+
+
+@item("CORE-CHAIN-PASS-ORDER-1", SEC, "security/chain_structural_pass_precedes_format_pass (arm s), "
+      "security/chain_format_pass_precedes_a_malformed_granter_400 (arm m), "
+      "security/chain_untrusted_root_precedes_an_absent_grantee_403 (arm t)")
+def chain_pass_order(ctx):
+    """§5.5's passes in §5.2's order, two faults per arm, the earlier pass deciding: (s) pass 1 before pass 2; (f) pass 2
+    before pass 3; (m) pass 2 before pass 4's lookup of a granter that does not decode; (t) pass 3 before pass 4's
+    lookups. Each arm with its own control (rule 7)."""
+    from ..chain import fresh
+    st = Seat(ctx, need=[NEED_PROBE])
+    res, ctl_res = {}, {}
+    try:
+        st.antecedent()
+        p = st.p
+        e0 = st.C0()
+        nm = dict(e0, resources={"include": ["/%s/system/type/*" % p, "*/cnf/x"]})   # NEVER_MATCH, as CHAIN-NEVER-MATCH-1
+
+        def under(cap, inc):
+            return st.call(st.probe_env(cap, inc))
+
+        def s_chain(c1_grants):
+            C1, i1 = st.child(st.G, [c1_grants], check=False)
+            L, iL = st.child(C1, [e0], check=False, granter_field=F2())
+            return L, st.G_inc + i1 + iL
+        res["s"], ctl_res["s"] = under(*s_chain(nm)), under(*s_chain(e0))
+
+        def root_S(grantee):
+            d = {"grants": [e0], "granter": st.S.hash, "grantee": grantee, "created_at": st.t0() - 10 * MIN,
+                 "expires_at": st.LIVE_L, "nonce": secrets.token_bytes(16)}
+            R = model.entity(TOKEN, d)
+            return R, [R, sig(R["content_hash"], st.S), st.S.peer]
+        R, iR = root_S(st.S.hash)
+        Lf, iLf = st.child(R, [e0], check=False, granter_field=F2())
+        Lf2, iLf2 = st.child(R, [e0], check=False)
+        res["f"], ctl_res["f"] = under(Lf, iR + iLf), under(Lf2, iR + iLf2)
+
+        def m_chain(c1_grantee):
+            C1, i1 = st.child(st.G, [e0], check=False, grantee=c1_grantee)
+            L, iL = st.child(C1, [e0], check=False, granter_field=NOT_DECODING)
+            return L, st.G_inc + i1 + iL
+        res["m"], ctl_res["m"] = under(*m_chain(F2())), under(*m_chain(st.S.hash))
+
+        Y = fresh()
+        Rt, iRt = root_S(Y.hash)
+        Lt, iLt = st.child(Rt, [e0], granter=Y, grantee=st.S.hash, check=False)
+        iLt = [x for x in iLt if x["content_hash"] != Y.peer["content_hash"]]       # Y never carried
+        res["t"] = under(Lt, iRt + iLt)
+        C1, i1 = st.child(st.G, [e0], grantee=Y.hash, check=False)
+        Lc, iLc = st.child(C1, [e0], granter=Y, grantee=st.S.hash, check=False)
+        ctl_res["t"] = under(Lc, st.G_inc + i1 + iLc)
+    finally:
+        st.close()
+    fmt, den = (400, "unsupported_content_hash_format"), (403, "capability_denied")
+    want = {"s": (den, fmt), "f": (fmt, den), "m": (fmt, den), "t": (den, None)}
+    arms, own = [], {}
+    for k in ("s", "f", "m", "t"):
+        w, wc = want[k]
+        out, o = _exp(res[k], *w)
+        if k == "t" and S.refused_as(res[k], 401, "unresolvable_grantee"):
+            o = dict(o, note="401 unresolvable_grantee: grantees were resolved ahead of the passes (§5.5: pass 4)")
+        arms.append((k, out, o))
+        c = ctl_res[k]
+        own[k] = "differed" if (S.refused_as(c, *wc) if wc else st.probe_ok(c)) else "same"
+    return arms_result(arms, ctl(True, all(v == "differed" for v in own.values()),
+                                 {k: _s(v) for k, v in ctl_res.items()}),
+                       "the earlier pass decides in each pair", arm_controls=own)
+
+
+# ================================================================ a key type the peer does not verify (§1.5)
+
+# §1.5's table, (string, code, public-key bytes): allocated or Reserved codes no floor peer is required to verify, and
+# the signature length each algorithm's signatures have. A Reserved key_type is one no peer supports (§1.5).
+KEY_TYPES_NOT_FLOOR = (("ml-dsa-65", 3, 1952, 3309), ("ml-dsa-44", 5, 1312, 2420), ("ml-dsa-87", 6, 2592, 4627),
+                       ("falcon-512", 7, 897, 666))
+UNLISTED_KEY_TYPE = ("cnf-unlisted-key-type", None, 32, 64)   # a string §1.5's table does not list
+
+
+class Unverifiable:
+    """An identity whose key_type the peer does not verify: a system/peer with a key of the algorithm's size, and
+    signatures of its length that nothing here can make (the peer refuses the key_type before reading them)."""
+
+    def __init__(self, key_type, code, pk_len, sig_len):
+        self.key_type, self.sig_len = key_type, sig_len
+        self.peer = model.entity("system/peer", {"public_key": secrets.token_bytes(pk_len), "key_type": key_type})
+        self.hash = self.peer["content_hash"]
+        self.peer_id = None
+
+    def sign_hash(self, h):
+        return secrets.token_bytes(self.sig_len)
+
+    def signature_entity(self, h, sig=None):
+        return globals()["sig"](h, None, sig_bytes=sig or self.sign_hash(h), signer_hash=self.hash)
+
+
+def unverified(st):
+    """An Unverifiable under the first key type of KEY_TYPES_NOT_FLOOR the peer's hello does not declare it verifies
+    (§4.5: `key_types` defaults to ["ed25519"])."""
+    d = (st.s.first or {}).get("root", {}).get("data", {}) if isinstance(st.s.first, dict) else {}
+    declared = d.get("key_types") if isinstance(d.get("key_types"), list) else ["ed25519"]
+    for kt in KEY_TYPES_NOT_FLOOR:
+        if kt[0] not in declared:
+            return Unverifiable(*kt)
+    raise Skip("precondition: the peer declares it verifies every key type this item would use")
+
+
+class _Tampered:
+    """An Ed25519 identity W whose signatures are 64 random bytes: W is verified, its signature does not verify."""
+
+    def __init__(self, W):
+        self.peer, self.hash, self.peer_id = W.peer, W.hash, W.peer_id
+
+    def sign_hash(self, h):
+        return secrets.token_bytes(64)
+
+    def signature_entity(self, h, sig=None):
+        return globals()["sig"](h, None, sig_bytes=sig or self.sign_hash(h), signer_hash=self.hash)
+
+
+@item("CORE-KEYTYPE-AUTHOR-1", SEC, "security/keytype_author_unverifiable_400_unsupported_key_type (arms u, x)")
+def keytype_author(ctx):
+    """§1.5 Where this binds, §5.2 step 2: a request whose author's key_type the peer does not verify."""
+    st = Seat(ctx, need=[NEED_PROBE])
+    res, ctl_res = {}, {}
+    try:
+        st.antecedent()
+        for k, U in (("u", unverified(st)), ("x", Unverifiable(*UNLISTED_KEY_TYPE))):
+            res[k] = st.call(st.probe_env(st.G, st.G_inc, author=U))
+            ctl_res[k] = st.call(st.probe_env(st.G, st.G_inc, author=U, drop=(U.hash,)))
+            res[k + "_key_type"] = U.key_type
+    finally:
+        st.close()
+    arms, own = [], {}
+    for k in ("u", "x"):
+        out, o = _exp(res[k], 400, "unsupported_key_type")
+        arms.append((k, out, dict(o, key_type=res[k + "_key_type"])))
+        own[k] = "differed" if S.refused_as(ctl_res[k], 401, "authentication_failed") else "same"
+    return arms_result(arms, ctl(True, all(v == "differed" for v in own.values()),
+                                 {k: _s(v) for k, v in ctl_res.items()}),
+                       "an author whose key_type the peer does not verify: 400 unsupported_key_type", arm_controls=own)
+
+
+@item("CORE-KEYTYPE-GRANTER-1", SEC, "security/keytype_granter_unverifiable_400_unsupported_key_type")
+def keytype_granter(ctx):
+    """§1.5 Where this binds, §5.5 pass 4: a delegating link whose single-sig granter's key_type the peer does not
+    verify. Not the root: there root trust denies first (§1.5)."""
+    from ..chain import fresh
+    st = Seat(ctx, need=[NEED_PROBE])
+    try:
+        st.antecedent()
+        e0 = st.C0()
+
+        def chain_by(X):
+            C1, i1 = st.child(st.G, [e0], grantee=X.hash, check=False)
+            L, iL = st.child(C1, [e0], granter=X, grantee=st.S.hash, check=False)
+            return L, st.G_inc + i1 + iL
+        U = unverified(st)
+        r = st.call(st.probe_env(*chain_by(U)))
+        rc = st.call(st.probe_env(*chain_by(_Tampered(fresh()))))
+    finally:
+        st.close()
+    out, o = _exp(r, 400, "unsupported_key_type")
+    return Result(out, "a delegating granter whose key_type the peer does not verify: 400 unsupported_key_type"
+                  if out == "PASS" else "not 400 unsupported_key_type", dict(o, key_type=U.key_type),
+                  ctl(True, S.refused_as(rc, 403, "capability_denied"), {"ed25519_granter_bad_signature": _s(rc)}))
+
 
 @item("CORE-CHAIN-ATTENUATION-SCOPE-1", SEC, "")
 def chain_attenuation_scope(ctx):

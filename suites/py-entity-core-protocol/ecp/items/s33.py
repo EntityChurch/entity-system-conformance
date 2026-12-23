@@ -318,8 +318,20 @@ def _earlier_live_control(ctx, s, tok, ident):
 
 
 def _earlier_live(ctx, via_renew):
-    from ..chain import fresh
+    from ..chain import Seat, configure_entry, fresh
+    from .s310 import _Ep, _Ex, _need_configure
     ident = fresh()                                # no other item's handshake shares this identity
+    # I's own policy entry, E1 = [Ep, Ex], before T1 is minted; narrowed to E2 = [Ep] before the second mint, so the
+    # granter cannot return T1 (§4.2: only a token that "grants the same scope"), and P stays covered by both
+    st = Seat(ctx)
+    try:
+        _need_configure(st)
+        ok1, r1, _ = configure_entry(st, ident.hash, [_Ep(st), _Ex(st)])
+        if not ok1:
+            raise Skip("setup: I's entry E1 was not written and read back: %r" % (S.ev_summary(r1),))
+    except Exception:
+        st.close()
+        raise
     s = established(ctx, ident=ident, probe=True)  # P under T1 -> 200: T1 is live (the antecedent)
     s2 = None
     try:
@@ -331,6 +343,9 @@ def _earlier_live(ctx, via_renew):
             if now is None or exp - now < 60000:
                 raise Skip("precondition: T1 carries expires_at %r, not 60 s past the responder's clock as estimated "
                            "(%r): an expiry inside the item would end T1 without a mint" % (exp, now))
+        ok2, r2, _ = configure_entry(st, ident.hash, [_Ep(st)])
+        if not ok2:
+            raise Skip("setup: I's entry narrowed to E2 was not written and read back: %r" % (S.ev_summary(r2),))
         if via_renew:
             rn = s.call(s.renew())
             if not (S.answered_ok(rn) and rn.result.get("type") == GRANT):
@@ -346,8 +361,10 @@ def _earlier_live(ctx, via_renew):
         obs = {"T1": h1.hex(), "T2": th.hex() if isinstance(th, bytes) else th,
                "mint_at": "renew" if via_renew else "authenticate"}
         if th == h1:
-            return Result("not-applicable", "T2 = T1: the granter returned the token it had minted (§4.2 MAY), so "
-                          "nothing was minted", obs, ctl(False, None, None, "no mint, so nothing to compare with"))
+            return Result("inconclusive", "T2 = T1 after I's entry changed scope: nothing was minted, so the item "
+                          "measured nothing (§4.2 lets a granter return an earlier token only if it grants the same "
+                          "scope; that is not this item's rule)", obs,
+                          ctl(False, None, None, "no mint, so nothing to compare with"))
         r = s.call(s.probe())
         obs["P_under_T1_after_the_mint"] = S.ev_summary(r)
         if S.answered_ok(r):
@@ -363,17 +380,19 @@ def _earlier_live(ctx, via_renew):
         c = _earlier_live_control(ctx, s, t1, ident)
     finally:
         s.close()
+        st.close()
         if s2:
             s2.close()
     return Result(out, msg, obs, c)
 
 
-@item("CORE-GRANT-EARLIER-LIVE-1", SEC, "none")
+@item("CORE-GRANT-EARLIER-LIVE-1", SEC, "security/handshake_token_scope_change_leaves_earlier_live, "
+      "security/handshake_token_renewal_leaves_earlier_live (its fresh authenticate conjunct)")
 def grant_earlier_live_1(ctx):
     return _earlier_live(ctx, False)
 
 
-@item("CORE-GRANT-EARLIER-LIVE-2", SEC, "none")
+@item("CORE-GRANT-EARLIER-LIVE-2", SEC, "security/handshake_token_renewal_leaves_earlier_live (its renew conjunct)")
 def grant_earlier_live_2(ctx):
     return _earlier_live(ctx, True)
 

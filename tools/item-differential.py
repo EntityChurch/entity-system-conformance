@@ -72,7 +72,7 @@ def parse_oracle_cell(cell: str) -> list[str]:
 # An arm join: `` `x/y` (arm l) `` or `` `x/y` (arms a1, a2) ``. The check is compared with the outcome of the named
 # arms, read from the result's `arms` member (DESIGN-THE-SUITE-CONTRACT §2). A result that carries no such arm leaves
 # the row PARTIAL, as before.
-ARM_NOTE = re.compile(r"`([a-z][a-z0-9_]*/[a-z0-9_.]+)`\s*\(arms?\s+([A-Za-z0-9_]+(?:\s*,\s*[A-Za-z0-9_]+)*)\)")
+ARM_NOTE = re.compile(r"`([a-z][a-z0-9_]*/[a-z0-9_.]+)`\s*\(arms?\s+([A-Za-z0-9_-]+(?:\s*,\s*[A-Za-z0-9_-]+)*)\)")
 # A parametric join over the §9.5 floor: `` `type_system/type_{floor}_fetch` ``. One check per floor type, the type's
 # name with `/` and `-` written `_`; each joins the item's arm named by the type.
 FLOOR_TEMPLATE = re.compile(r"`([a-z][a-z0-9_]*/[a-z0-9_]*)\{floor\}([a-z0-9_]*)`")
@@ -122,7 +122,7 @@ def annotations(cell: str) -> list[tuple[str, str, str]]:
             if depth == 0:
                 break
         ann = cell[i:j + 1]
-        if re.fullmatch(r"\(arms?\s+[A-Za-z0-9_]+(?:\s*,\s*[A-Za-z0-9_]+)*\)", ann):
+        if re.fullmatch(r"\(arms?\s+[A-Za-z0-9_-]+(?:\s*,\s*[A-Za-z0-9_-]+)*\)", ann):
             kind = "arm"
         elif PARTIAL.match(ann):
             kind = "partial"

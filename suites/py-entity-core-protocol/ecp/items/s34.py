@@ -557,13 +557,14 @@ def _bad_signed(s, env):
 
 
 @item("CORE-ORDER-DEADLINE-BEFORE-CHAIN-1", SEC, "session_layer/session_order_expired_outside_capability_403_request_expired, "
-      "session_layer/session_fold_deadline_before_chain_depth")
+      "session_layer/session_fold_deadline_before_chain_depth, "
+      "security/chain_expired_request_precedes_unrun_format_and_unresolvable_grantee (arms b, d, e, f)")
 def order_deadline_before_chain(ctx):
     from ..chain import Seat
     from .s311 import NEED_PROBE, chain_k, depth_N
     st = Seat(ctx, need=[NEED_PROBE])
     N, n_src = depth_N(ctx)
-    arms, cobs, differed = [], {"N": N, "N_source": n_src}, []
+    arms, cobs, differed, own = [], {"N": N, "N_source": n_src}, [], {}
     try:
         st.antecedent()
         clock_ok(st.s)
@@ -574,18 +575,28 @@ def order_deadline_before_chain(ctx):
         Cb, ib = st.child(st.G, [e0], check=False, omit=("grantee",))
         # (c) N+1 delegations
         lc, ic = chain_k(st, N + 1)
-        members = (("a_outside_capability", Ca, st.G_inc + ia, (403, "capability_denied")),
-                   ("b_grantee_absent_leaf", Cb, st.G_inc + ib, (401, "unresolvable_grantee")),
-                   ("c_chain_beyond_max_depth", lc[-1][0], ic, (400, "chain_depth_exceeded")))
-        for name, cap, inc, refusal in members:
-            rp = st.call(st.probe_env(cap, inc, expires_at=past()))
-            rl = st.call(st.probe_env(cap, inc, expires_at=live()))
+        # (d) the `capability` itself, (e) a carried link's `parent`, (f) the leaf's `grantee`: each an address under a
+        # format the peer does not run (0x02, Reserved), which the chain step refuses 400 unsupported_content_hash_format
+        from .s311 import F2
+        Ce, ie = st.child(st.G, [e0], check=False, parent_field=F2())
+        Cf, if_ = st.child(st.G, [e0], check=False, grantee=F2())
+        fmt = (400, "unsupported_content_hash_format")
+        members = (("a_outside_capability", Ca, st.G_inc + ia, {}, (403, "capability_denied")),
+                   ("b_grantee_absent_leaf", Cb, st.G_inc + ib, {}, (401, "unresolvable_grantee")),
+                   ("c_chain_beyond_max_depth", lc[-1][0], ic, {}, (400, "chain_depth_exceeded")),
+                   ("d_capability_unrun_format", st.G, st.G_inc, {"data_over": {"capability": F2()}}, fmt),
+                   ("e_parent_unrun_format", Ce, st.G_inc + ie, {}, fmt),
+                   ("f_leaf_grantee_unrun_format", Cf, st.G_inc + if_, {}, fmt))
+        for name, cap, inc, kw, refusal in members:
+            rp = st.call(st.probe_env(cap, inc, expires_at=past(), **kw))
+            rl = st.call(st.probe_env(cap, inc, expires_at=live(), **kw))
             arms.append((name, "PASS" if S.refused_as(rp, 403, "request_expired") else "FAIL", S.ev_summary(rp)))
             cobs[name[0] + "_live"] = S.ev_summary(rl)
             differed.append(S.refused_as(rl, *refusal))
+            own[name] = "differed" if differed[-1] else "same"
     finally:
         st.close()
-    return arms_result(arms, ctl(True, all(differed), cobs), "each 403 request_expired")
+    return arms_result(arms, ctl(True, all(differed), cobs), "each 403 request_expired", arm_controls=own)
 
 
 @item("CORE-ORDER-UNDECLARED-MEMBER-1", SEC, "session_layer/session_once_is_an_unknown_member")

@@ -193,6 +193,35 @@ def multisig_accept(ctx):
                        "a well-formed K-of-N root p co-signed, at threshold and recorded, authorizes")
 
 
+@item("CORE-KEYTYPE-MULTI-1", SEC, "security/keytype_multi_granter_unverifiable_signer_not_counted")
+def keytype_multi(ctx):
+    """§1.5 Where this binds: "Where a verdict counts signers (a multi-granter, §5.5), a signer whose key_type the peer
+    does not verify is not counted, and nothing is refused for it." MR(U, p, B; 2), U listed first, signed by U, p, B."""
+    from .s311 import unverified
+    ms = MS(ctx, need=[("system/tree", "put", "system/capability/issued/x")])
+    _needs_seam(ms)
+    st, p, B = ms.st, ms.p, ms.B
+    try:
+        st.antecedent()
+        U = unverified(st)
+        R, inc = ms.MR([U, p, B], 2, [p, B])
+        sU = U.signature_entity(R["content_hash"])
+        rec = ms.record(R)
+        r = ms.probe(R, inc + [sU])
+        sb = sig(R["content_hash"], B)
+        rc = ms.probe(R, [e for e in inc if e["content_hash"] != sb["content_hash"]] + [sU])
+    finally:
+        ms.close()
+    if not S.answered_ok(rec):
+        return Result("SKIP", "precondition: Record h not established", {"record": _s(rec)},
+                      {"ran": False, "outcome": "not-run", "observed": {}})
+    ok = st.probe_ok(r)
+    return Result("PASS" if ok else "FAIL", "the unverifiable signer is not counted, and p and B meet the threshold"
+                  if ok else "a 2-of-3 root met by p and B, beside a signer of a key type the peer does not verify, "
+                  "was not admitted", dict(_s(r), key_type=U.key_type),
+                  ctl(True, S.refused_as(rc, 403, "capability_denied"), {"without_B": _s(rc)}))
+
+
 # ================================================================ what a multi-granter must be (M3)
 
 @item("CORE-MULTISIG-FORM-1", SEC, "")

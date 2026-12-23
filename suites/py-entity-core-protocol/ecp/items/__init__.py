@@ -31,7 +31,7 @@ class Inconclusive(Exception):
 
 # An arm reported as `<letter>_<what>` is reported under the item's letter (suite contract §2, rule 5: "an arm name
 # as the item writes it"); sub-cases sharing a letter take the worst outcome. The full name stays in `observed`.
-_ARM_LETTER = re.compile(r"^([a-z]{1,2}\d?|[ivx]{1,4}|[A-Z]|\d+)_")
+_ARM_LETTER = re.compile(r"^([a-z]{1,2}\d?(?:-[a-z]+)?|[ivx]{1,4}|[A-Z]|\d+)_")   # `a2-end__no_drop` -> `a2-end`
 _ARM_WORDS = {"no", "op"}            # `no_leak`, `op_result`: item-written names, not a letter and a description
 
 

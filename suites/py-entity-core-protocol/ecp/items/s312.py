@@ -1055,7 +1055,8 @@ def constraint_undeclared_2(ctx):
                        "the skip holds in the listing filter and check_grant_covers")
 
 
-@item("CORE-CAVEAT-UNKNOWN-1", SEC, "")
+@item("CORE-CAVEAT-UNKNOWN-1", SEC, "security/restriction_unknown_caveat_denied (arm l), "
+      "security/restriction_caveat_carrier_admitted (arms i, l)")
 def caveat_unknown(ctx):
     st = Seat(ctx, need=[NEED_PROBE])
     try:
@@ -1087,7 +1088,8 @@ def caveat_unknown(ctx):
                        arm_controls=per)
 
 
-@item("CORE-CAVEAT-FORM-1", SEC, "")
+@item("CORE-CAVEAT-FORM-1", SEC, "security/chain_caveats_wrong_type_denied, "
+      "security/restriction_caveat_carrier_admitted (arms n, b, ln, lb)")
 def caveat_form(ctx):
     st = Seat(ctx, need=[NEED_PROBE])
     try:
@@ -1102,6 +1104,11 @@ def caveat_form(ctx):
         for k, dc in (("n", 1), ("a", []), ("b", {"no_delegation": 1}), ("d", {"max_delegation_depth": "5"}),
                       ("t", {"max_delegation_ttl": -1})):
             res[k] = under(dc)[0]
+        # (ln), (lb): the carriers of (n) and (b) presented as the leaf, nothing delegated from them (§5.7: "The carrier
+        # itself is not denied for its own caveats", as for an unknown key)
+        for k, dc in (("ln", 1), ("lb", {"no_delegation": 1})):
+            Cf, icf = st.child(st.G, e0, delegation_caveats=dc, check=False)
+            res[k] = st.call(st.probe_env(Cf, st.G_inc + icf))
         ctrl = {"b_prime": under({"no_delegation": False})[0], "d_prime": under({"max_delegation_depth": 5})[0]}
         # t': L = Cf1's expires_at - created_at + 1 h; child() gives Cf1 created_at t0 - 10 min, expires_at LIVE_L
         probe_child = st.child(st.G, e0, check=False)[0]
@@ -1110,8 +1117,12 @@ def caveat_form(ctx):
     finally:
         st.close()
     arms = [(k,) + _exp(res[k], 403, "capability_denied") for k in ("n", "a", "b", "d", "t")]
+    arms += [(k, "PASS" if st.probe_ok(res[k]) else "FAIL", _s(res[k])) for k in ("ln", "lb")]
+    # (ln) against (n), (lb) against (b): the same carrier, only whether a link is delegated from it differs
+    own = {k: "differed" if S.refused_as(res[k[1]], 403, "capability_denied") else "same" for k in ("ln", "lb")}
     return arms_result(arms, ctl(True, all(st.probe_ok(v) for v in ctrl.values()), {k: _s(v) for k, v in ctrl.items()}),
-                       "a delegation_caveats not a map, or a mistyped caveat, denies the link")
+                       "a delegation_caveats not a map, or a mistyped caveat, denies the link and not its carrier",
+                       arm_controls=own)
 
 
 # ================================================================ scope denial carries no fact about the path

@@ -181,6 +181,20 @@ def _payload_edge(ctx, W):
         {d: v[0] for d, v in sorted(search.items())}
 
 
+def envelope_over_size(ctx):
+    """(size, source, search): an envelope size the peer must refuse, by `CORE-BOUND-PAYLOAD-1`'s setup — one past
+    the declared bound, else R, the smallest size not admitted at the peer's own edge. size None where no edge was
+    found. Searched once per run and peer; the items that send an over-sized frame share it."""
+    if getattr(ctx, "_envelope_over_size", None) is None:
+        B, src = _max_payload(ctx)
+        if B is not None:
+            ctx._envelope_over_size = (B + 1, "declared by the posture", None)
+        else:
+            B, R, src, search = _payload_edge(ctx, "local/py-entity-core-protocol/bound-%s" % secrets.token_hex(4))
+            ctx._envelope_over_size = (R if B is not None else None, src, search)
+    return ctx._envelope_over_size
+
+
 def _sized_put(st, path, size):
     """An authored put whose encoded envelope is exactly `size` bytes (padding in the entity's data)."""
     pad = max(0, size - 2048)

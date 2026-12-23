@@ -321,7 +321,7 @@ def revoke_own_token(ctx):
         rv = revoke(st, To["content_hash"], cap=To, inc=ito)
         m = marker(st, To["content_hash"])
         p = st.call(st.probe_env(To, ito))
-        Tn, itn = st.T([st.C0()])
+        Tn, itn = st.T([st.C0(), AR])            # covers system/capability for request, not revoke (§6.7)
         rn = revoke(st, Tn["content_hash"], cap=Tn, inc=itn)
         mn = marker(st, Tn["content_hash"])
         pn = st.call(st.probe_env(Tn, itn))
@@ -381,10 +381,11 @@ def revoke_own_handshake(ctx):
 
 @item("CORE-REVOKE-AUTHZ-OPERATION-1", SEC, "")
 def revoke_authz_operation(ctx):
-    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "revoke", "system/capability/revocations/x")])
+    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "revoke", "system/capability/revocations/x"),
+                         ("system/capability", "request", None)])
     try:
         st.antecedent()
-        e0 = [st.C0()]
+        e0 = [st.C0(), AR]                       # AR: the capability handler for request, not revoke (§6.7)
         L0, i0 = st.child(st.G, e0)
         L1, i1 = st.child(L0, e0)
         a = st.call(st.probe_env(L1, st.G_inc + i0 + i1))
@@ -717,36 +718,69 @@ def _noop(st, n, targets=None):
 
 @item("CORE-MINTED-UNDER-REVOKED-REGISTER-1", SEC, "")
 def minted_under_revoked_register(ctx):
+    """(n) a handler with no body (§6.1: grant check before the missing body, so 403, never 501); (b) a handler whose
+    expression_path names a compute/literal (EXTENSION-COMPUTE 3.39). Both pairs are registered under Tr (n1, n3) and
+    Tr2 (n2, n4); one revoke of Tr reaches n1 and n3."""
     st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "request", None)])
     ns = []
+    pairs = {}
     try:
         Tr, itr = st.T([_reg_grant_t(st)])
         Tr2, itr2 = st.T([_reg_grant_t(st)])
-        n1, n2 = secrets.token_hex(4), secrets.token_hex(4)
-        # Each handler has a body: its expression_path names a compute/literal (EXTENSION-COMPUTE 3.39), so a peer that
-        # evaluates it answers 200 and one that cannot answers 501 (§6.1), as the check this item is written to.
+        n1, n2, n3, n4 = (secrets.token_hex(4) for _ in range(4))
+        pairs["n"] = {"names": (n1, n2), "setup": [reg(st, n1, cap=Tr, inc=itr), reg(st, n2, cap=Tr2, inc=itr2)]}
         body = "%s/body" % area(st)
         rb = st.tree_put(body, model.entity("compute/literal", {"value": "cnf"}))
-        if not S.answered_ok(rb):
-            raise Skip("setup: binding the handler body at %s under G was not answered 200: %r" % (body, _s(rb)))
-        r1 = reg(st, n1, cap=Tr, inc=itr, manifest_extra={"expression_path": body})
-        r2 = reg(st, n2, cap=Tr2, inc=itr2, manifest_extra={"expression_path": body})
-        ns = [n for n, r in ((n1, r1), (n2, r2)) if isinstance(r, S.Response) and r.status == 200]
-        if len(ns) != 2:
-            raise Skip("setup: reg(n1, Tr) and reg(n2, Tr2) did not both answer 200: %r" % ([_s(r1), _s(r2)],))
-        a1, a2 = _noop(st, n1), _noop(st, n2)
-        if code(a1) != code(a2) or (isinstance(a1, S.Response) and a1.status == 403):
-            raise Skip("the antecedent (noop at both -> the same answer, not 403) did not hold: %r" % ([_s(a1), _s(a2)],))
+        if S.answered_ok(rb):
+            pairs["b"] = {"names": (n3, n4),
+                          "setup": [reg(st, n3, cap=Tr, inc=itr, manifest_extra={"expression_path": body}),
+                                    reg(st, n4, cap=Tr2, inc=itr2, manifest_extra={"expression_path": body})]}
+        else:
+            pairs["b"] = {"skip": "setup: binding the handler body at %s under G was not answered 200: %r"
+                                  % (body, _s(rb))}
+        for k, pr in pairs.items():
+            if "skip" in pr:
+                continue
+            ok_names = [n for n, r in zip(pr["names"], pr["setup"]) if isinstance(r, S.Response) and r.status == 200]
+            ns += ok_names
+            if len(ok_names) != 2:
+                pr["skip"] = "setup: both registers did not answer 200: %r" % ([_s(r) for r in pr["setup"]],)
+                continue
+            a1, a2 = _noop(st, pr["names"][0]), _noop(st, pr["names"][1])
+            pr["antecedent"] = [_s(a1), _s(a2)]
+            if code(a1) != code(a2) or (isinstance(a1, S.Response) and a1.status == 403):
+                pr["skip"] = "the antecedent (noop at both -> the same answer, not 403) did not hold: %r" % (
+                    pr["antecedent"],)
+                continue
+            pr["a2"] = a2
+        if all("skip" in pr for pr in pairs.values()):
+            raise Skip("; ".join("(%s) %s" % (k, pr["skip"]) for k, pr in pairs.items()))
         rv = revoke(st, Tr["content_hash"])
-        d = _noop(st, n1)
-        c = _noop(st, n2)
+        mk = marker(st, Tr["content_hash"])
+        if mk != "bound":
+            raise Skip("setup: revoke hash(Tr) under G did not leave M(Tr) bound: %r" % ([_s(rv), mk],))
+        for pr in pairs.values():
+            if "skip" not in pr:
+                pr["d"] = _noop(st, pr["names"][0])
+                pr["c"] = _noop(st, pr["names"][1])
     finally:
         for n in ns:
             unreg(st, n)
         st.close()
-    out, o = _exp(d, 403, "permission_denied")
-    o["revoke"] = _s(rv)
-    return arms_result([("revoked", out, o)], ctl(True, code(c) == code(a2), {"antecedent": _s(a1), "n2_after": _s(c)}),
+    arms, cobs, differed = [], {}, True
+    for k in ("n", "b"):
+        pr = pairs[k]
+        if "skip" in pr:
+            arms.append((k, "SKIP", {"precondition": pr["skip"]}))
+            continue
+        out, o = _exp(pr["d"], 403, "permission_denied")
+        o["revoke"] = _s(rv)
+        if k == "n" and isinstance(pr["d"], S.Response) and pr["d"].status == 501:
+            o["note"] = "501 is FAIL: §6.1 reports a missing body after the handler-grant validation"
+        arms.append((k, out, o))
+        cobs[k] = {"antecedent": pr["antecedent"], "after": _s(pr["c"])}
+        differed = differed and code(pr["c"]) == code(pr["a2"])
+    return arms_result(arms, ctl(True, differed, cobs),
                        "dispatch to a handler registered under a revoked token: 403 permission_denied")
 
 
@@ -825,6 +859,17 @@ def handshake_dead_entry(ctx):
         r = area(st)
         D = {"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/%s/*" % (p, r)]},
              "operations": {"include": ["get"]}}
+        # the floor precondition of CORE-MINTED-UNDER-REVOKED-CONFIGURE-1, with a Z0 of this item's own
+        x = "%s/x" % r
+        bind(st, x)
+        Z0 = fresh()
+        rz0 = configure(st, Z0.hash.hex(), [], targets=["system/capability/policy/" + Z0.hash.hex()])
+        z0 = Seat(ctx, ident=Z0, need_live=False)
+        seats.append(z0)
+        g0 = z0.call(z0.authored(z0.G, z0.G_inc, targets=[x]))
+        if not S.refused_as(g0, 403, "capability_denied"):
+            raise Skip("the floor covers A_r: an entry's contribution is not observable: %r" % ([_s(rz0), _s(g0)],))
+        z0.close()
         cfg = {"handlers": {"include": ["system/capability"]},
                "resources": {"include": ["/%s/system/capability/policy/*" % p]}, "operations": {"include": ["configure"]}}
         Tc, itc = st.T([cfg, D], ttl_ms=3 * MIN)
@@ -899,7 +944,10 @@ def constraint_undeclared_1(ctx):
         K, kobs = ck_key(st, "system/tree")
         e0 = st.C0()
         Ek = dict(e0, constraints={K: True})
-        Cd, icd = st.child(st.G, [Ek], check=False)
+        # Ep: readable, the tree handler for put and not get, so (d) is 403 under §6.7 (no masking)
+        Ep = {"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/cnf/x" % p]},
+              "operations": {"include": ["put"]}}
+        Cd, icd = st.child(st.G, [Ek, Ep], check=False)
         Cs, ics = st.child(st.G, [Ek, e0], check=False)
         r = area(st)
         pp = "%s/p" % r
@@ -913,7 +961,7 @@ def constraint_undeclared_1(ctx):
         rd = st.call(st.probe_env(Cd, st.G_inc + icd))
         rs = st.call(st.probe_env(Cs, st.G_inc + ics))
         rx = st.call(st.authored(Cx, st.G_inc + icx, targets=[pp]))
-        Cd0, icd0 = st.child(st.G, [e0])
+        Cd0, icd0 = st.child(st.G, [e0, Ep])
         cd = st.call(st.probe_env(Cd0, st.G_inc + icd0))
         E2n = {k: v for k, v in E2.items() if k != "constraints"}
         Cxn, icxn = st.child(st.G, [E1, E2n], check=False)
@@ -1007,7 +1055,13 @@ def caveat_unknown(ctx):
         ci = st.call(st.probe_env(Cf1, st.G_inc + icf + icf1))
     finally:
         st.close()
-    arms = [("i",) + _exp(ri, 403, "capability_denied"), ("l",) + _exp(rl, 403, "capability_denied")]
+    arms = [("i",) + _exp(ri, 403, "capability_denied")]
+    o = _s(rl)
+    if st.probe_ok(rl) or S.refused_as(rl, 403, "capability_denied"):
+        o["note"] = "recorded verbatim and held inconclusive until CSF-99 is ruled (200: the pseudocode; 403: the sentence)"
+        arms.append(("l", "inconclusive", o))
+    else:
+        arms.append(("l", "FAIL", o))
     return arms_result(arms, ctl(True, st.probe_ok(ci), {"i_prime": _s(ci)}),
                        "an unknown delegation_caveats key denies the link it governs")
 
@@ -1045,11 +1099,16 @@ def caveat_form(ctx):
 def existence_level2(ctx):
     st = Seat(ctx, need=[NEED_PROBE, ("system/tree", "put", "cnf/x"), ("system/capability", "request", None)])
     ns = []
+    pre = {}                                     # arm -> the precondition that did not hold (the arm is SKIP)
+    rv_after = rv_ctl = None
     try:
         st.antecedent()
         p = st.p
         r = area(st)
         pp, qq, aa = "%s/p" % r, "%s/q" % r, "%s/a" % r
+        for path in (pp, aa):
+            if not covers(st.G["data"], p, p, "system/tree", "cnf-no-such-op", path):
+                pre["u"] = "G does not cover the operation cnf-no-such-op on system/tree at %s" % path
         ep = bind(st, pp)
         bind(st, qq)
         e0 = st.C0()
@@ -1066,15 +1125,47 @@ def existence_level2(ctx):
         rr = reg(st, n1, cap=Tr, inc=itr)
         if isinstance(rr, S.Response) and rr.status == 200:
             ns.append(n1)
-        revoke(st, Tr["content_hash"])
+        else:
+            pre["pd"] = "the (pd) handler could not be registered under Tr: %r" % (_s(rr),)
+        rvt = revoke(st, Tr["content_hash"])
+        mkt = marker(st, Tr["content_hash"])
+        if "pd" not in pre and mkt != "bound":
+            pre["pd"] = "revoke hash(Tr) under G did not leave M(Tr) bound: %r" % ([_s(rvt), mkt],)
+        # (rv): Cr covers revoke on X0's marker alone; Xb's marker bound, Xu's absent; resource absent, so the
+        # dispatcher admits and the Level-2 check_grant_covers on the marker path refuses (§6.2)
+        Xb, _ = st.child(st.G, [e0])
+        Xu, _ = st.child(st.G, [e0])
+        X0, _ = st.child(st.G, [e0])
+        rgr = {"handlers": {"include": ["system/capability"]},
+               "resources": {"include": ["/%s/%s" % (p, st.marker_path(X0["content_hash"]))]},
+               "operations": {"include": ["revoke"]}}
+        Cr = icr = None
+        if not covers(st.G["data"], p, p, "system/capability", "revoke", st.marker_path(X0["content_hash"])):
+            pre["rv"] = "G does not cover system/capability:revoke on M(X0)"
+        else:
+            try:
+                Cr, icr = st.child(st.G, [rgr])
+            except Skip as e:
+                pre["rv"] = str(e)
+        if "rv" not in pre:
+            rvb = revoke(st, Xb["content_hash"])
+            if marker(st, Xb["content_hash"]) != "bound" or marker(st, Xu["content_hash"]) != "absent":
+                pre["rv"] = "M(Xb) bound and M(Xu) absent did not both hold before the arm: %r" % (_s(rvb),)
         put_rm = model.entity("system/tree/put-request", {})
         res = {}
         for name, path in (("bound", pp), ("unbound", aa)):
             res[("g", name)] = st.call(st.authored(Ce, st.G_inc + ice, targets=[path]))
             res[("rm", name)] = st.call(st.authored(Ce, st.G_inc + ice, operation="put", targets=[path], params=put_rm))
             res[("u", name)] = st.call(st.authored(st.G, st.G_inc, operation="cnf-no-such-op", targets=[path],
-                                                   params=S.empty_params()))
-            res[("pd", name)] = _noop(st, n1, targets=[path]) if ns else None
+                                                   params=S.empty_params())) if "u" not in pre else None
+            res[("pd", name)] = _noop(st, n1, targets=[path]) if "pd" not in pre else None
+        if "rv" not in pre:
+            res[("rv", "bound")] = revoke(st, Xb["content_hash"], cap=Cr, inc=st.G_inc + icr)
+            res[("rv", "unbound")] = revoke(st, Xu["content_hash"], cap=Cr, inc=st.G_inc + icr)
+            rv_after = marker(st, Xu["content_hash"])
+            rv_ctl = [marker(st, Xb["content_hash"]), rv_after]
+        else:
+            res[("rv", "bound")] = res[("rv", "unbound")] = None
         # controls under G
         cg_p = st.tree_get(pp)
         cg_a = st.tree_get(aa)
@@ -1092,15 +1183,18 @@ def existence_level2(ctx):
         st.close()
     arms = []
     want = {"g": (403, "capability_denied"), "rm": (403, "capability_denied"), "u": (501, "unsupported_operation"),
-            "pd": (403, "permission_denied")}
-    for k in ("g", "rm", "u", "pd"):
+            "pd": (403, "permission_denied"), "rv": (403, "capability_denied")}
+    for k in ("g", "rm", "u", "pd", "rv"):
         b, u = res[(k, "bound")], res[(k, "unbound")]
         if b is None:
-            arms.append((k, "SKIP", {"precondition": "the (pd) handler could not be registered under Tr: %r" % (_s(rr),)}))
+            arms.append((k, "SKIP", {"precondition": pre.get(k, "not run")}))
             continue
         o = {"bound": _s(b), "unbound": _s(u)}
         if code(b) != code(u):
             arms.append((k, "FAIL", dict(o, note="unequal answers")))
+            continue
+        if k == "rv" and rv_after != "absent":
+            arms.append((k, "FAIL", dict(o, note="M(Xu) is not absent after the refused revoke: %s" % rv_after)))
             continue
         if k in ("g", "rm") and isinstance(b, S.Response) and b.status == 404 and b.code == "handler_not_found":
             arms.append((k, "inconclusive", dict(o, note="a pair of equal 404 handler_not_found is held inconclusive "
@@ -1118,6 +1212,10 @@ def existence_level2(ctx):
         read_state(cg_a)[0] != "entity" and S.answered_ok(crm_p2) and \
         isinstance(crm_a, S.Response) and crm_a.status == 404 and crm_a.code == "not_found" and \
         nls is not None and "p" in nls
-    return arms_result(arms, ctl(True, ok, {"get_p": _s(cg_p), "get_a": _s(cg_a), "remove_p2": _s(crm_p2),
-                                            "remove_a": _s(crm_a), "listing_names": sorted(nls or [])}),
+    cobs = {"get_p": _s(cg_p), "get_a": _s(cg_a), "remove_p2": _s(crm_p2), "remove_a": _s(crm_a),
+            "listing_names": sorted(nls or [])}
+    if rv_ctl is not None:
+        cobs["rv_markers_Xb_Xu"] = rv_ctl
+        ok = ok and rv_ctl == ["bound", "absent"]
+    return arms_result(arms, ctl(True, ok, cobs),
                        "for a path the caller has no authority over, bound and unbound answer alike")

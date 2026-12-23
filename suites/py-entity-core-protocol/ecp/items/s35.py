@@ -1,9 +1,9 @@
 """Check-set §3.5 (0.7, reading 0.8.4) — the receive boundary, member types and dispatch refusals.
 
 Names are the §3.5 head's: A is the suite's session identity (ctx.ident), G the grant delivered to A at
-authenticate, P a bound path G covers for get, R the honest request (get of P, resource {targets: [P]}, the
-empty-params shape, author A, capability G, audience the peer, A's signature, expires_at). B is a second suite
-identity (ctx.ident2), the grantee of a delegated child.
+authenticate, P a bound path G covers for get, R the honest request (get of P, resource {targets: [P]}, a params
+entity of get's input type, system/tree/get-request, whose data is the empty map, author A, capability G, audience
+the peer, A's signature, expires_at). B is a second suite identity (ctx.ident2), the grantee of a delegated child.
 """
 
 import secrets
@@ -19,10 +19,17 @@ DAY = 24 * 3600 * 1000
 
 # ---------------------------------------------------------------- shared construction
 
+def get_params():
+    """R's params (§3.5 head): an entity of `get`'s input type, `system/tree/get-request` (§6.3), whose data is the
+    empty map. Not §3.2's empty-params shape: that shape applies only where the operation's input_type is absent or
+    `primitive/any`, and §5.2 leaves `params.data` to the handler (`400 invalid_params`)."""
+    return model.entity("system/tree/get-request", {})
+
+
 def honest_R(s, path, *, ident=None, capability=None, extra_included=(), request_id=None, params=None,
              operation="get", uri="system/tree"):
     """R of the §3.5 head (or its variant under another author / capability / operation)."""
-    return s.authored(uri, operation, {"targets": [path]}, params or S.empty_params(), ident=ident,
+    return s.authored(uri, operation, {"targets": [path]}, params or get_params(), ident=ident,
                       capability=capability, extra_included=extra_included, request_id=request_id,
                       expires_at=S.now_ms() + DAY)
 
@@ -54,6 +61,34 @@ def tree_entry(s, need_ops_wildcard=False):
             return e
     raise Skip("precondition: G carries no grant entry over system/tree%s: %r"
                % (" covering every operation" if need_ops_wildcard else "", s.token["data"].get("grants")))
+
+
+def tree_entry_covering(s, op, path):
+    """G's grant entry that covers system/tree `op` at `path` (handler, operation, resource and peer), read from G
+    itself (§5.2 check_permission as chain.covers reads it). A child narrowed from it to `op` is a subset of G."""
+    from ..chain import covers
+    p = s.responder_peer_id
+    for e in s.token["data"].get("grants", []):
+        if covers({"grants": [e]}, p, p, "system/tree", op, path):
+            return e
+    raise Skip("precondition: no grant entry of G covers system/tree %s at %s: %r"
+               % (op, path, s.token["data"].get("grants")))
+
+
+def resolving_patterns(names, uri):
+    """The handler-index entries (`system/handler/` listing names) whose pattern resolves `uri` (§6.6: the longest
+    registered prefix; a trailing glob is read as its prefix). Only such a pattern makes the 404 row's input
+    unconstructible (§3.3 *Exception — the total handler*); a pattern that does not resolve the probe leaves it
+    unresolved and the row measured."""
+    segs = [x for x in uri.strip("/").split("/") if x]
+    out = []
+    for n in names:
+        p = [x for x in n.strip("/").split("/") if x]
+        while p and p[-1] in ("*", "**"):
+            p.pop()
+        if len(p) <= len(segs) and all(a in ("*", "**") or a == b for a, b in zip(p, segs)):
+            out.append(n)
+    return out
 
 
 def narrowed(entry, ops):
@@ -108,7 +143,7 @@ class Chain:
     def __init__(self, ctx, s, path):
         A = ctx.ident
         delegable(s)
-        entry = tree_entry(s, need_ops_wildcard=True)
+        entry = tree_entry_covering(s, "get", path)
         self.C, self.Csig = child_of_G(s, A, A.hash, [narrowed(entry, ["get"])])
         self.R = honest_R(s, path, capability=self.C["content_hash"], extra_included=[self.C, self.Csig])
         self.author_sig_key = next(k for k, e in self.R["included"].items()
@@ -252,7 +287,7 @@ def boundary_frame(s, request_id="text", path="system/type/"):
         d_del = ("request_id",)
     elif request_id != "text":
         d_over = {"request_id": request_id}
-    env = s.authored("system/tree", "get", {"targets": [path]}, S.empty_params(), data_over=d_over, data_del=d_del,
+    env = s.authored("system/tree", "get", {"targets": [path]}, get_params(), data_over=d_over, data_del=d_del,
                      expires_at=S.now_ms() + DAY)
     return mis_keyed(env)
 

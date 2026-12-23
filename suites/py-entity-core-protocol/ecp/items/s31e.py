@@ -1,5 +1,6 @@
 """Check-set §3.1 and §3.2 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4 and ENTITY-CHANNEL-ECS.md 1.2) — the `ecs`
-exchange and its transport messages, over ecp/ecs.py.
+exchange and its transport messages, over ecp/ecs.py. The §3.1 items whose binding is `any` (transport messages,
+close) are in s31.py and run over `ecs` too, sealing what they send.
 
 Every item here dials the peer's `ecs` address, so it runs only under `-channel ecs`; under another channel it is
 SKIP, naming that precondition. "Closed with no byte" is the §3.1 head's: EOF with zero bytes within the window
@@ -185,7 +186,7 @@ def ecs_retry(ctx):
                        "retry k for the first supported suite, and the handshake completed under P ‖ k")
 
 
-@item("CORE-ECS-MALFORMED-FLIGHT-1", "3.1", "")
+@item("CORE-ECS-MALFORMED-FLIGHT-1", "3.1", "session_layer/session_wrong_length_m1_closed_no_byte, session_layer/session_suite_name_space_closed_no_byte")
 def ecs_malformed_flight(ctx):
     _need_ecs(ctx)
     F = ecs.SUITE
@@ -209,6 +210,10 @@ def ecs_malformed_flight(ctx):
         arms.append((name, out, o))
     cut = ecs.MAGIC + b"\x01" + bytes([len(F)]) + F[:20]
     out, o = _closed_no_byte(ctx, cut, half_close=True)
+    # the item's stated limit: a truncated offer is knowable only when the stream ends, so a peer that ignores the
+    # truncation and closes at the transport's end passes alike; the arm fails a peer that answers it with any byte
+    o["limit"] = ("discriminates only a peer that sends a byte to a truncated offer; a peer that closes at the "
+                  "stream's end passes whether or not it judged the truncation")
     arms.insert(8, ("9_truncated", out, o))
     ctrl = {"n16": _first_byte(ctx, _flight(U[:15] + [F])),
             "name_64": _first_byte(ctx, _flight([b"N" * 64, F])),
@@ -229,7 +234,7 @@ def _established(ctx):
     return s
 
 
-@item("CORE-ECS-PROTECTION-1", "3.1", "")
+@item("CORE-ECS-PROTECTION-1", "3.1", "session_layer/session_tampered_transport_ends_session")
 def ecs_protection(ctx):
     _need_ecs(ctx)
     arms = []
@@ -292,7 +297,7 @@ def ecs_protection(ctx):
                        "every transport message that failed to decrypt ended the session with no byte")
 
 
-@item("CORE-FIRSTFRAME-ECS-SEALED-1", "3.2", "")
+@item("CORE-FIRSTFRAME-ECS-SEALED-1", "3.2", "session_layer/session_hello_is_first_frame_and_encrypted")
 def firstframe_ecs_sealed(ctx):
     _need_ecs(ctx)
     ch = ecs.Channel(ctx.addr, timeout=S.T_CONNECT)

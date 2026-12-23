@@ -204,25 +204,8 @@ def chain_linkage(ctx):
 
 @item("CORE-CHAIN-ROOT-FORGED-1", SEC, "")
 def chain_root_forged(ctx):
-    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "request", None)])
-    try:
-        st.antecedent()
-        E0 = [st.C0()]
-        d = {"grants": E0, "granter": st.S.hash, "grantee": st.S.hash, "created_at": st.t0() - 10 * MIN,
-             "expires_at": st.LIVE_L, "nonce": secrets.token_bytes(16)}
-        Rs = model.entity(TOKEN, d)
-        rs = st.call(st.probe_env(Rs, [Rs, sig(Rs["content_hash"], st.S), st.S.peer]))
-        Rsp, irsp = st.child(st.G, E0)
-        sc = st.call(st.probe_env(Rsp, st.G_inc + irsp))
-    finally:
-        st.close()
-    arms = [("s",) + _exp(rs, 403, "capability_denied")]
-    return arms_result(arms, ctl(True, st.probe_ok(sc), {"s_prime": _s(sc)}),
-                       "a root not granted by p: 403 capability_denied")
-
-
-@item("CORE-CHAIN-ROOT-SIGNATURE-1", SEC, "")
-def chain_root_signature(ctx):
+    """(s) a root not granted by p; (f1), (f2) a root naming p as granter with a signature p did not make (the arms
+    the retired CORE-CHAIN-ROOT-SIGNATURE-1 held)."""
     st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "request", None)])
     try:
         st.antecedent()
@@ -231,19 +214,26 @@ def chain_root_signature(ctx):
         ante = st.call(st.probe_env(Ta, ita))
         if not st.probe_ok(ante):
             raise Skip("the antecedent (PROBE under Ta -> 200) did not hold: %r" % (_s(ante),))
+        d = {"grants": E0, "granter": st.S.hash, "grantee": st.S.hash, "created_at": st.t0() - 10 * MIN,
+             "expires_at": st.LIVE_L, "nonce": secrets.token_bytes(16)}
+        Rs = model.entity(TOKEN, d)
+        rs = st.call(st.probe_env(Rs, [Rs, sig(Rs["content_hash"], st.S), st.S.peer]))
         ph = st.p_entity["content_hash"]
         forged = sig(Ta["content_hash"], st.S, signer_hash=ph)
         f1 = st.call(st.probe_env(Ta, [Ta, forged, st.p_entity]))
-        d = {"grants": E0, "granter": ph, "grantee": st.S.hash, "created_at": st.t0() - 10 * MIN,
-             "expires_at": st.LIVE_L, "nonce": secrets.token_bytes(16)}
-        Rf = model.entity(TOKEN, d)
+        df = {"grants": E0, "granter": ph, "grantee": st.S.hash, "created_at": st.t0() - 10 * MIN,
+              "expires_at": st.LIVE_L, "nonce": secrets.token_bytes(16)}
+        Rf = model.entity(TOKEN, df)
         f2 = st.call(st.probe_env(Rf, [Rf, sig(Rf["content_hash"], st.S, signer_hash=ph), st.p_entity]))
+        Rsp, irsp = st.child(st.G, E0)
+        sc = st.call(st.probe_env(Rsp, st.G_inc + irsp))
         f1c = st.call(st.probe_env(Ta, ita))
     finally:
         st.close()
-    arms = [(n,) + _exp(r, 403, "capability_denied") for n, r in (("f1", f1), ("f2", f2))]
-    return arms_result(arms, ctl(True, st.probe_ok(f1c), {"f1_prime": _s(f1c)}),
-                       "a root carrying a signature p did not make: 403 capability_denied")
+    arms = [(n,) + _exp(r, 403, "capability_denied") for n, r in (("s", rs), ("f1", f1), ("f2", f2))]
+    live = {"s_prime": st.probe_ok(sc), "f1_prime": st.probe_ok(f1c)}
+    return arms_result(arms, ctl(True, all(live.values()), {"controls": live, "s_prime": _s(sc), "f1_prime": _s(f1c)}),
+                       "a root not granted by p, or not signed by p: 403 capability_denied")
 
 
 @item("CORE-CHAIN-CARRIED-ONLY-1", SEC, "")
@@ -618,6 +608,17 @@ def chain_never_match(ctx):
         rn_g = dict(e0, resources={"include": ["/*/*"]})
         Crn, irn = st.child(st.G, [dict(rn_g, resources={"include": ["/*/*"], "exclude": ["*/cnf/x"]})], check=False)
         res["rn"] = st.call(st.authored(Crn, st.G_inc + irn))          # PROBE with no `resource` member
+        # (rn0): capability:request with no `resource`, the sentinel in the exclude of the entry that admits the
+        # dispatch. No matcher reads it (resource unchecked at dispatch, request touches no path): only §5.5's loop.
+        E1 = {"handlers": {"include": ["system/capability"]}, "resources": {"include": []},
+              "operations": {"include": ["request"]}}
+        rn0_ok = covers(st.G["data"], p, p, "system/capability", "request")
+        if rn0_ok:
+            E1x = dict(E1, resources={"include": [], "exclude": ["*/cnf/x"]})
+            Crn0, irn0 = st.child(st.G, [E1x, e0], check=False)
+            res["rn0"] = st.request_mint([e0], cap=Crn0, inc=st.G_inc + irn0)
+            Cq0, iq0 = st.child(st.G, [E1, e0], check=False)
+            rn0c = st.request_mint([e0], cap=Cq0, inc=st.G_inc + iq0)
         # controls: the sentinel removed
         ctrl = {}
         C, ic = st.child(st.G, [dict(e0, resources={"include": ["/%s/system/type/*" % p]})])
@@ -632,9 +633,19 @@ def chain_never_match(ctx):
     finally:
         st.close()
     arms = [(k,) + _exp(res[k], 403, "capability_denied") for k in ("ri", "rd", "hi", "he", "re", "i", "rn")]
+    cobs = dict({k: _s(v) for k, v in ctrl.items()}, rn_prime=_s(rnc))
     ok = all(st.probe_ok(v) for v in ctrl.values()) and S.answered_ok(rnc)
-    return arms_result(arms, ctl(True, ok, dict({k: _s(v) for k, v in ctrl.items()}, rn_prime=_s(rnc))),
-                       "a NEVER_MATCH handlers or resources pattern invalidates the link")
+    if not rn0_ok:
+        arms.append(("rn0", "SKIP", {"precondition": "G does not cover system/capability:request"}))
+    else:
+        tok = issued_token(rn0c)
+        cobs["rn0_prime"] = _s(rn0c)
+        if tok is not None and tok["data"].get("grants") == [e0]:
+            arms.append(("rn0",) + _exp(res["rn0"], 403, "capability_denied"))
+        else:
+            arms.append(("rn0", "SKIP", {"precondition": "(rn0') request [E0] under [E1, E0] did not answer 200 "
+                                                         "with grants [E0]", "rn0": _s(res["rn0"])}))
+    return arms_result(arms, ctl(True, ok, cobs), "a NEVER_MATCH handlers or resources pattern invalidates the link")
 
 
 # ================================================================ delegation caveats

@@ -1,5 +1,5 @@
 """Check-set §3.4 (0.7, reading 0.8.4) — what a session carries, signed responses, and the request order.
-(CORE-EXPIRY-ABSENT-2 is secure-binding only: out of scope this round.)"""
+CORE-EXPIRY-ABSENT-2 runs over a secure binding only (`ecs` here) and is not-applicable on a `plain` run."""
 
 import secrets
 import time
@@ -25,6 +25,14 @@ def clock_ok(s):
         raise Skip("precondition: the responder's hello.timestamp is not within 1 h of the suite's clock (%r)" % ts)
 
 
+def wire_bytes(s, cbor_bytes):
+    """One frame as the transport messages the session's binding writes for it (plain: DATA messages; ecs: protected
+    DATA messages, consuming their nonces). Concatenated, several frames go out in one write: pipelined."""
+    if s.channel == "ecs":
+        return b"".join(s.ch.seal_frame(cbor_bytes))
+    return plain.data_messages(plain.frame(cbor_bytes))
+
+
 def known_target(s, tag):
     """Bind an entity the suite authored at a suite path (S's grant must cover put and get), so the suite
     knows what is bound there."""
@@ -44,10 +52,15 @@ def get_env(s, path, ident=None, mode=None, **kw):
 class Carrier:
     """S's session (the carrier) and A's own capability, from A's own session (A authenticates once)."""
 
-    def __init__(self, ctx):
+    def __init__(self, ctx, clock=True):
         self.ctx = ctx
         self.s = established(ctx, probe=False)
-        clock_ok(self.s)
+        if clock:
+            try:
+                clock_ok(self.s)
+            except Skip:
+                self.s.close()
+                raise
         a = S.Session(ctx)
         why = a.establish(ctx.ident3)
         if why:
@@ -56,6 +69,28 @@ class Carrier:
             raise Skip("setup: A's own session: " + why)
         self.a_token, self.a_grant = a.token, a.grant
         a.close()
+
+    def t0(self):
+        """T's clock now: the responder's hello.timestamp on S's session plus the time elapsed since (check-set §3.9
+        t0). Times the drive depends on to the second are taken from it, not from the suite's clock, which the
+        clock precondition only bounds to 1 h."""
+        return self.s.t0()
+
+    def need(self, path, *ops):
+        """The carried items' precondition (CORE-CARRY-EXECUTES-1 setup): A's own capability covers system/tree `op`
+        at the probe target, read from the grants in A's token. Returns None, or the SKIP reason naming it."""
+        from ..chain import covers
+        p = self.s.responder_peer_id
+        miss = [op for op in ops if not covers(self.a_token["data"], p, p, "system/tree", op, path)]
+        if miss:
+            return ("precondition: A's own capability does not cover system/tree %s at the probe target %s (the suite "
+                    "reads the grants in A's token)" % ("/".join(miss), path))
+        return None
+
+    def require(self, path, *ops):
+        why = self.need(path, *ops)
+        if why:
+            raise Skip(why)
 
     def carried(self, path, *, op="get", params=None, expires_at="live", sign=True, sig_bytes=None,
                 data_over=None, data_del=(), request_id=None, capability=None, extra_inc=()):
@@ -80,7 +115,7 @@ class Carrier:
         """A link A grants itself under its own token: A's own capability, narrowed to `grants`. (entity, included)"""
         A, t = self.ctx.ident3, self.a_token
         d = {"grants": grants, "granter": A.hash, "grantee": A.hash, "parent": t["content_hash"],
-             "created_at": S.now_ms() - 600000, "nonce": secrets.token_bytes(16)}
+             "created_at": self.t0() - 600000, "nonce": secrets.token_bytes(16)}
         if isinstance(t["data"].get("expires_at"), int):
             d["expires_at"] = t["data"]["expires_at"]
         c = model.entity("system/capability/token", d)
@@ -103,10 +138,7 @@ def carry_executes(ctx):
     c = Carrier(ctx)
     try:
         path, e = known_target(c.s, "carry")
-        from ..chain import covers
-        if not covers(c.a_token["data"], c.s.responder_peer_id, c.s.responder_peer_id, "system/tree", "get", path):
-            raise Skip("precondition: A's own capability does not cover system/tree get at the probe target %s "
-                       "(the item: the suite reads the grants in A's token)" % path)
+        c.require(path, "get")
         r = c.s.call(c.carried(path))
         rc = c.s.call(c.carried(path, sig_bytes=bad_sig()))
     finally:
@@ -122,6 +154,7 @@ def carry_own_capability(ctx):
     c = Carrier(ctx)
     try:
         path, e = known_target(c.s, "carry-own")
+        c.require(path, "get")          # Aw is a link A grants itself: A's own capability must cover get on P
         p = c.s.responder_peer_id
         ante = c.s.call(get_env(c.s, path))
         get_p = lambda res: [{"handlers": {"include": ["system/tree"]}, "operations": {"include": ["get"]},
@@ -144,7 +177,7 @@ def carry_own_capability(ctx):
                        "a carried request ran under its own capability: refused where that does not cover it")
 
 
-def _replay_sequence(ctx, c, path, once, expiry_ms=None, wait_s=0):
+def _replay_sequence(ctx, c, path, once, expiry_ms=None, wait_until=None):
     E1 = model.entity("test/py-entity-core-protocol", {"e": 1, "n": secrets.token_bytes(8)})
     E2 = model.entity("test/py-entity-core-protocol", {"e": 2, "n": secrets.token_bytes(8)})
     put = lambda E: model.entity("system/tree/put-request", {"entity": E})
@@ -154,8 +187,10 @@ def _replay_sequence(ctx, c, path, once, expiry_ms=None, wait_s=0):
     nR = model.name_of(R)
     r1 = c.s.call(R)
     r2 = c.s.call(c.s.authored("system/tree", "put", {"targets": [path]}, put(E2)))
-    if wait_s:
-        time.sleep(wait_s)
+    t_wait = time.monotonic()
+    if wait_until is not None:
+        while not wait_until():
+            time.sleep(0.25)
     c.s.sent[R["root"]["data"]["request_id"] + "#again"] = nR
     c.s.ch.send_frame(raw)
     ev = c.s.next(S.T_RESPONSE, nR)
@@ -163,7 +198,7 @@ def _replay_sequence(ctx, c, path, once, expiry_ms=None, wait_s=0):
     r4 = c.s.call(get_env(c.s, path, mode="hash"))
     h, witness = bound_by_hash_read(c.s, path, r4)
     return {"r1": r1, "r2": r2, "r3": r3, "r4": r4, "bound": h, "E1": E1["content_hash"], "E2": E2["content_hash"],
-            "nR": nR, "witness": witness}
+            "nR": nR, "witness": witness, "waited_s": round(time.monotonic() - t_wait, 1)}
 
 
 def bound_by_hash_read(s, path, r4):
@@ -195,20 +230,25 @@ def carry_replay(ctx):
         arms = []
         for name, once in (("a_plain", False), ("b_once_member", True)):
             path, _ = known_target(c.s, "replay")
+            c.require(path, "put", "get")
             q = _replay_sequence(ctx, c, path, once)
             ok = (S.answered_ok(q["r1"]) and S.answered_ok(q["r2"]) and isinstance(q["r3"], S.Response)
                   and S.answered_ok(q["r3"]) and q["r3"].request == q["nR"] and q["bound"] == q["E1"])
             arms.append((name, "PASS" if ok else "FAIL", {
                 "first": S.ev_summary(q["r1"]), "own_put": S.ev_summary(q["r2"]), "again": S.ev_summary(q["r3"]),
                 "bound_is_E1": q["bound"] == q["E1"], "bound_is_E2": q["bound"] == q["E2"], "witness": q["witness"]}))
-        # control: R expires a few seconds after (1); (3) sent after expires_at + S + margin
+        # control: R expires a few seconds after (1) BY T'S CLOCK (t0: hello.timestamp plus the time elapsed since);
+        # (3) is sent once T's clock, so estimated, has passed expires_at + S + margin. The suite's own clock is only
+        # bounded to 1 h of T's (the clock precondition), so it cannot time a drive that turns on seconds.
         path, _ = known_target(c.s, "replay-ctl")
-        t_exp = S.now_ms() + 3000
-        wait = max(0.0, (t_exp - S.now_ms()) / 1000.0) + skew_s + 3.0
-        q = _replay_sequence(ctx, c, path, False, expiry_ms=t_exp, wait_s=wait)
-        cok = S.refused_as(q["r3"], 403, "request_expired") and q["bound"] == q["E2"]
-        cobs = {"again_after_expiry": S.ev_summary(q["r3"]), "bound_is_E2": q["bound"] == q["E2"], "witness": q["witness"],
-                "waited_s": round(wait, 1), "skew_s_used": skew_s,
+        t_exp = c.t0() + 3000
+        q = _replay_sequence(ctx, c, path, False, expiry_ms=t_exp,
+                             wait_until=lambda: c.t0() >= t_exp + int(skew_s * 1000) + 3000)
+        r1_ok = S.answered_ok(q["r1"]) and q["r1"].request == q["nR"]
+        cok = r1_ok and S.refused_as(q["r3"], 403, "request_expired") and q["bound"] == q["E2"]
+        cobs = {"first": S.ev_summary(q["r1"]), "first_executed": r1_ok,
+                "again_after_expiry": S.ev_summary(q["r3"]), "bound_is_E2": q["bound"] == q["E2"], "witness": q["witness"],
+                "waited_s": q["waited_s"], "skew_s_used": skew_s, "expires_at_by": "T's clock (t0)",
                 "skew_source": "hello.skew_ms" if isinstance(skew, int) else "the 300 s protocol bound (no skew_ms)"}
     finally:
         c.close()
@@ -238,38 +278,85 @@ def expiry_absent(ctx):
     c = Carrier(ctx)
     arms = []
     cobs = {}
+    on_plain = ctx.channel == "plain"
     try:
         path, e = known_target(c.s, "expiry")
-        r = c.s.call(c.carried(path, expires_at=None))
-        arms.append(("a_carried", "PASS" if S.refused_as(r, 400, "invalid_request") else "FAIL", S.ev_summary(r)))
-        r = c.s.call(get_env(c.s, path, expires=False))
-        arms.append(("b_own_plain", "PASS" if S.refused_as(r, 400, "invalid_request") else "FAIL", S.ev_summary(r)))
-        ra = c.s.call(c.carried(path))
-        rb = c.s.call(get_env(c.s, path))
-        cobs = {"a_live": S.ev_summary(ra), "b_live": S.ev_summary(rb)}
-        differed = got_entity(ra, e) and got_entity(rb, e)
+        why_a = c.need(path, "get")
+        differed = True
+        if why_a:
+            arms.append(("a_carried", "SKIP", {"skip": why_a}))
+        else:
+            r = c.s.call(c.carried(path, expires_at=None))
+            arms.append(("a_carried", "PASS" if S.refused_as(r, 400, "invalid_request") else "FAIL", S.ev_summary(r)))
+            ra = c.s.call(c.carried(path))
+            cobs["a_live"] = S.ev_summary(ra)
+            differed = differed and got_entity(ra, e)
+        if on_plain:
+            r = c.s.call(get_env(c.s, path, expires=False))
+            arms.append(("b_own_plain", "PASS" if S.refused_as(r, 400, "invalid_request") else "FAIL", S.ev_summary(r)))
+            rb = c.s.call(get_env(c.s, path))
+            cobs["b_live"] = S.ev_summary(rb)
+            differed = differed and got_entity(rb, e)
+        else:
+            # member (b) is `plain` only: over a secure binding the same own request needs no expires_at (§4.2a), and
+            # that input is CORE-EXPIRY-ABSENT-2
+            arms.append(("b_own_plain", "not-applicable", {"condition": "this run is over %s, a secure binding: "
+                                                                        "the own request is CORE-EXPIRY-ABSENT-2's"
+                                                                        % ctx.channel}))
     finally:
         c.close()
     return arms_result(arms, ctl(True, differed, cobs), "each 400 invalid_request")
+
+
+@item("CORE-EXPIRY-ABSENT-2", SEC, "session_layer/session_own_request_without_expires_at")
+def expiry_absent_secure(ctx):
+    if ctx.channel != "ecs":
+        return Result("not-applicable", "secure bindings only: this run is over %s (the same input over plain is "
+                      "CORE-EXPIRY-ABSENT-1 (b))" % ctx.channel, {"channel": ctx.channel},
+                      ctl(False, None, None, "not run: the declared not-applicable condition"))
+    c = Carrier(ctx, clock=False)      # nothing here carries an expires_at, so no clock precondition
+    try:
+        path, e = known_target(c.s, "expiry2")
+        env = get_env(c.s, path, expires=False)
+        r = c.s.call(env)
+        # the control: A's carried request for the same get with no expires_at, on the same session. Its refusal is
+        # the structure step's (§5.2), ahead of the chain, so it does not depend on what A's capability covers
+        rc = c.s.call(c.carried(path, expires_at=None))
+    finally:
+        c.close()
+    ok = got_entity(r, e) and r.request == model.name_of(env)
+    control = ctl(True, S.refused_as(rc, 400, "invalid_request"),
+                  {"carried_no_expires_at": S.ev_summary(rc),
+                   "note": "differs only in whether the author is the session's peer"})
+    return Result("PASS" if ok else "FAIL", "the own request with no expires_at executed over %s: 200, X's entity, "
+                  "named, signed" % ctx.channel if ok else "the own request with no expires_at over a secure binding "
+                  "did not return X's entity, named and signed", S.ev_summary(r), control)
 
 
 @item("CORE-EXPIRY-PAST-1", SEC, "session_layer/session_carried_request_expired_403, "
       "session_layer/session_own_request_expired_403")
 def expiry_past(ctx):
     c = Carrier(ctx)
+    arms, cobs, differed = [], {}, True
     try:
         path, e = known_target(c.s, "past")
-        ra = c.s.call(c.carried(path, expires_at="past"))
+        why_a = c.need(path, "get")
+        if why_a:
+            arms.append(("a_carried", "SKIP", {"skip": why_a}))
+        else:
+            ra = c.s.call(c.carried(path, expires_at="past"))
+            ca = c.s.call(c.carried(path))
+            arms.append(("a_carried", "PASS" if S.refused_as(ra, 403, "request_expired") else "FAIL", S.ev_summary(ra)))
+            cobs["a_live"] = S.ev_summary(ca)
+            differed = got_entity(ca, e)
         rb = c.s.call(get_env(c.s, path, expires_at=past()))
-        ca = c.s.call(c.carried(path))
         cb = c.s.call(get_env(c.s, path, expires_at=live()))
+        arms.append(("b_own", "PASS" if S.refused_as(rb, 403, "request_expired") else "FAIL", S.ev_summary(rb)))
+        cobs["b_live"] = S.ev_summary(cb)
+        differed = differed and got_entity(cb, e)
     finally:
         c.close()
-    arms = [("a_carried", "PASS" if S.refused_as(ra, 403, "request_expired") else "FAIL", S.ev_summary(ra)),
-            ("b_own", "PASS" if S.refused_as(rb, 403, "request_expired") else "FAIL", S.ev_summary(rb))]
-    return arms_result(arms, ctl(True, got_entity(ca, e) and got_entity(cb, e),
-                                 {"a_live": S.ev_summary(ca), "b_live": S.ev_summary(cb)}),
-                       "each 403 request_expired")
+    return arms_result(arms, ctl(True, differed, cobs), "each 403 request_expired")
 
 
 def _response_domain(ctx):
@@ -280,8 +367,11 @@ def _response_domain(ctx):
         path, e = known_target(c.s, "resp")
         env = get_env(c.s, path)
         out["a_own_success"] = (c.s.call(env), env)
-        env = c.carried(path)
-        out["b_carried_success"] = (c.s.call(env), env)
+        why = c.need(path, "get")       # the carried members' precondition (CORE-CARRY-EXECUTES-1's setup)
+        out["carried_skip"] = why
+        if not why:
+            env = c.carried(path)
+            out["b_carried_success"] = (c.s.call(env), env)
         env = get_env(c.s, path, expires_at=past())
         out["c_403_request_expired"] = (c.s.call(env), env)
         root = model.entity(S.EXECUTE, {"request_id": S.new_request_id(), "uri": "system/tree", "operation": "get",
@@ -289,6 +379,8 @@ def _response_domain(ctx):
                                         "params": model.entity("system/tree/get-request", {})})
         env = model.make_envelope(root)
         out["c_401_unauthored"] = (c.s.call(env), env)
+        if why:
+            return out, c.s.responder, e
         R = c.carried(path)
         Rp = S.deep(R)
         for k in [k for k, x in Rp["included"].items() if x["type"] == "system/signature"
@@ -321,6 +413,9 @@ def response_signed(ctx):
     arms = []
     mut = {}
     for name in ("a_own_success", "b_carried_success", "c_403_request_expired", "c_401_unauthored", "d_authenticate"):
+        if name not in dom:
+            arms.append((name, "SKIP", {"skip": dom["carried_skip"]}))
+            continue
         r, _ = dom[name]
         if not isinstance(r, S.Response):
             arms.append((name, "FAIL", S.ev_summary(r)))
@@ -374,9 +469,16 @@ def response_named(ctx):
     dom, responder, e = _response_domain(ctx)
     arms = []
     for name in ("a_own_success", "b_carried_success", "c_403_request_expired", "c_401_unauthored"):
+        if name not in dom:
+            arms.append((name, "SKIP", {"skip": dom["carried_skip"]}))
+            continue
         r, env = dom[name]
         ok = isinstance(r, S.Response) and r.request == model.name_of(env)
         arms.append((name, "PASS" if ok else "FAIL", S.ev_summary(r)))
+    if "pair_R" not in dom:
+        arms.append(("pair_R_and_R_prime", "SKIP", {"skip": dom["carried_skip"]}))
+        return arms_result(arms, ctl(False, None, None, "not run: " + dom["carried_skip"]),
+                           "every response names the envelope exactly as sent")
     (rR, R), (rP, Rp) = dom["pair_R"], dom["pair_R_prime"]
     nR, nP = model.name_of(R), model.name_of(Rp)
     pair_ok = (isinstance(rR, S.Response) and rR.status == 200 and rR.request == nR
@@ -402,7 +504,7 @@ def response_request_id(ctx):
         q1, q2 = get_env(s, px, request_id=r1), get_env(s, py, request_id=r2)
         q3 = get_env(s, px, request_id=r3, expires_at=past())
         names = {model.name_of(q): (rid, want) for q, rid, want in ((q1, r1, ex), (q2, r2, ey), (q3, r3, None))}
-        s.ch.send_raw(b"".join(plain.data_messages(plain.frame(S.encode_env(q))) for q in (q1, q2, q3)))
+        s.ch.conn.send(b"".join(wire_bytes(s, S.encode_env(q)) for q in (q1, q2, q3)))
         got = {}
         for _ in range(3):
             ev = s.next(S.T_RESPONSE)

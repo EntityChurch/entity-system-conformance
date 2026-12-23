@@ -55,6 +55,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     peer under test dials a second, existing peer through its outbound seam, under a credential that peer minted (§1.4),
     and a relay on the path reads its `authenticate` (`plain`). REPLACED reads the revocation marker (§5.1) where it used
     to present the replaced token on a fresh session, whose own handshake would have revoked it regardless (§4.2).
+- **Read back against the text.** Every item was re-read against the 0.8.4 text. Where an item had been narrowed or
+  widened to agree with the reference checker or with the peers, its reading of the text is restored as its own arm, with
+  no join, beside the checker's input, so that a difference shows instead of being absorbed. Arms that could not fail
+  were made to discriminate, or now report `inconclusive`. In detail:
+  - §3.1: items that run over any binding build their transport messages in the dialed binding's form, and `plain` items
+    are `not-applicable` off `plain`. `CORE-PLAIN-BINDING-1` and `CORE-PLAIN-CHANNEL-1` score the first frame
+    themselves, so a wrong binding, signature or channel is a FAIL rather than a SKIP. `CORE-CHANNEL-FOREIGN-OPENING-1`
+    (a), (c) are `inconclusive` when the connection is still open at the window, since the text pins no deadline.
+  - §3.2–§3.3: *the peer dialed* is the identity the run declares for the peer, not what the peer said on the run's first
+    connection. `CORE-CONNECT-UNIMPLEMENTED-1` requires exactly `501 unsupported_operation`. `CORE-GRANT-OPERABLE-1` and
+    `CORE-GRANT-FLOOR-1` require `200`. `CORE-GRANT-UNTOUCHED-1` no longer fails a token that expires during the run.
+    `CORE-NEGOTIATE-KEY-TYPES-2` runs with an Ed448 identity.
+  - §3.4–§3.8: §3.5's honest request carries `get`'s own params type. `CORE-EXPIRY-ABSENT-2` is implemented over `ecs`.
+    `CORE-PREADMISSION-REFUSAL-1` drives the transport ending mid-frame, reads the declared payload bound, scores drop
+    and bare close separately, and requires the peer to keep serving.
+  - §3.9–§3.10: `CORE-AUTHZ-TIME-UNREPRESENTABLE-1` accepts only `403 capability_denied`. `CORE-GRANT-REPLACED-5`
+    presents the token a `renew` replaced before any other mint, and no longer states a half-life rule the text does
+    not have. `CORE-AUTHZ-EXPIRED-1` (i) is `inconclusive` under CSF-86, with a new arm (ie) the text decides.
+  - §3.11–§3.12: restored as unjoined arms beside the checker's input: a request with no resource that only the chain
+    step's `NEVER_MATCH` loop can refuse (`CORE-CHAIN-NEVER-MATCH-1` (rn0)), a handler with no body revoked under its
+    registering token (`403 permission_denied`, never `501`), and the forged-root-signature arms of
+    `CORE-CHAIN-ROOT-FORGED-1`. `CORE-CHAIN-ROOT-SIGNATURE-1` is retired into them. `CORE-CAVEAT-UNKNOWN-1` (l) is
+    `inconclusive` again while CSF-99 is open. Revocation and constraint refusals present a capability covering the
+    handler for another operation, so `403` is required rather than maskable as `404`.
+  - §3.13–§3.14: a zero-hash `revoke` and a zero-`parent` `delegate` are `inconclusive` where the text is silent. New
+    items `CORE-CAP-PEERS-MINT-1` and `CORE-CAP-PEERS-MATCH-1` drive §3.6's cap-pattern peer references, and the joins
+    two `configure` arms carried for them are removed. `CORE-CAP-CONFIGURE-WRITES-1` drives the literal `default`.
+    `CORE-CAP-REVOKE-REASON-1` is retired into `CORE-CAP-REVOKE-MARKER-1`'s arms. Finding CSF-118.
+  - §3.15–§3.21: a bare close on an oversized EXECUTE fails (`CORE-BOUND-PAYLOAD-1`); a type definition that matches
+    neither document's shape is `inconclusive`, and an added required field or type-defining member fails
+    (`CORE-TYPE-FLOOR-DEFINITION-1`); pre-authentication depth is measured at the peer's declared bound. New unjoined
+    arms keep the text's own drives beside the joined ones: a whole oversized frame behind `authenticate`, the §7a.1
+    bare `dispatch-outbound` target, the bare listing-entry shape, handler output types, and the verbatim echo. The
+    §3.20 items computed by a suite say so in their join cells. §3.19's drives are sent in the dialed binding's form.
+    Finding CSF-119.
 - **0.8**: group 2 completed. Five new sections, 101 items written from the 0.8.4 text: §3.10 signatures, handshake
   tokens, token form and `audience`; §3.11 chains; §3.12 revocation, restrictions, mint authority and the granter's
   frame; §3.13 the capability handler; §3.14 multi-granter roots. 275 items in all. Findings CSF-87 to CSF-112.
@@ -70,6 +105,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that arm. Optional and additive: a verdict without it reads as before.
 - `py-entity-core-protocol` accepts `-channel ecs` (an `ecs` client: X25519, ML-KEM-768 and ChaCha20-Poly1305, each
   tested against its published vectors), and records the channel in its verdict. Additive.
+- The posture record may also carry `extensions`, the extension texts the peer declares; an item whose outcome depends
+  on one reads it. Optional and additive.
 - The posture record a suite reads may carry `partner`: a second, existing peer in the run, with its identity and the
   address it listens on, for the items whose subject is the peer under test as the one that dials. Optional and
   additive; a record without it reads as before, and those items are then `SKIP`.

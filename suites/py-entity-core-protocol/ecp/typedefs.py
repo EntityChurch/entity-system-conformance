@@ -198,39 +198,60 @@ def load():
     return names, refs
 
 
+def _optional(spec):
+    return isinstance(spec, dict) and spec.get("optional") is True
+
+
 def compare(data, ref_data):
-    """check-set CORE-TYPE-FLOOR-DEFINITION-1 expect (ii): ("tolerated", [notes]) when `data` differs from
-    `ref_data` only by members added (at the top level or under `fields`), by a field REF declares optional being
-    absent, or by a field's `optional` or `default`; ("differs", [differences]) otherwise. Field-specs are compared
-    by their type references (§12.2)."""
+    """check-set CORE-TYPE-FLOOR-DEFINITION-1 expect (ii), and the residue it does not decide:
+      ("tolerated", notes) — `data` differs from `ref_data` only by top-level members added that are not
+          type-defining (§2.10: an entity MAY carry members its type does not define); `fields`, `extends`,
+          `layout`, `type_params` and `type_args` are type-defining and never tolerated as added;
+      ("open", notes)      — it differs, besides, only under `fields`: a field declared `optional: true` added, a
+          field the text declares optional absent, or a field's `optional` or `default` changed;
+      ("differs", diffs)   — anything else: a required field added or absent, a type reference changed, a
+          type-defining member added, absent or changed.
+    Field-specs are compared by their type references (§12.2)."""
     if not isinstance(data, dict):
         return "differs", ["data is not a map"]
-    diffs, notes = [], []
+    diffs, notes, opens = [], [], []
     for k in sorted(set(data) | set(ref_data)):
-        if k == "fields" or (k not in ref_data):
-            if k != "fields":
+        if k == "fields":
+            continue
+        if k not in ref_data:
+            if k in TYPE_MEMBERS:
+                diffs.append("added %s: %r (a type-defining member the text does not give)" % (k, data[k]))
+            else:
                 notes.append("added " + k)
             continue
         if k not in data:
             diffs.append("%s: absent (the text: %r)" % (k, ref_data[k]))
         elif data[k] != ref_data[k]:
             diffs.append("%s: %r (the text: %r)" % (k, data[k], ref_data[k]))
+    if "fields" in data and "fields" not in ref_data:
+        # a type-defining member the text does not give; (iii) still reconciles an empty one
+        diffs.append("added fields: %r (the text gives none)" % (data["fields"],))
     mine, theirs = data.get("fields") or {}, ref_data.get("fields") or {}
     if not isinstance(mine, dict):
         return "differs", diffs + ["fields is not a map"]
     for fk in sorted(set(mine) | set(theirs)):
         if fk not in theirs:
-            notes.append("added fields." + fk)
+            if _optional(mine[fk]):
+                opens.append("added optional fields.%s: %r" % (fk, mine[fk]))
+            else:
+                diffs.append("added required fields.%s: %r" % (fk, mine[fk]))
         elif fk not in mine:
-            if isinstance(theirs[fk], dict) and theirs[fk].get("optional") is True:
-                notes.append("absent optional fields." + fk)
+            if _optional(theirs[fk]):
+                opens.append("absent optional fields." + fk)
             else:
                 diffs.append("fields.%s: absent (the text declares it required: %r)" % (fk, theirs[fk]))
         elif type_references(mine[fk]) != type_references(theirs[fk]):
             diffs.append("fields.%s: %r (the text: %r)" % (fk, mine[fk], theirs[fk]))
         elif mine[fk] != theirs[fk]:
-            notes.append("fields.%s: %r (the text: %r)" % (fk, mine[fk], theirs[fk]))
-    return ("differs", diffs) if diffs else ("tolerated", notes)
+            opens.append("fields.%s: %r (the text: %r)" % (fk, mine[fk], theirs[fk]))
+    if diffs:
+        return "differs", diffs
+    return ("open", notes + opens) if opens else ("tolerated", notes)
 
 
 # ---------------------------------------------------------------- §6.1 resolution, §12.2 structural compatibility

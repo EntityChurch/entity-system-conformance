@@ -122,7 +122,7 @@ def _ms(x):
 
 # ================================================================ one session, many requests
 
-@item("CORE-CONCURRENT-DEMUX-1", SEC, "")
+@item("CORE-CONCURRENT-DEMUX-1", SEC, "concurrency/t1_1_concurrent_demux")
 def concurrent_demux(ctx):
     N = 16
     s = _session(ctx)
@@ -142,15 +142,26 @@ def concurrent_demux(ctx):
         order.append(k)
         ok = S.answered_ok(r) and read_state(r) == ("entity", e["content_hash"])
         arms.append(("r_%d" % i, "PASS" if ok else "FAIL", {"answer": _s(r), "witness_is_its_own": ok}))
-    distinct = len({e["content_hash"] for _, e in bound}) == N
-    return arms_result(arms, ctl(True, distinct, {"distinct_witnesses": distinct, "arrival_order": order,
-                                                  "other": other[:5],
-                                                  "note": "the N witnesses differ, so a response routed to the "
-                                                          "wrong request cannot carry its request's witness"}),
+    return arms_result(arms, _rotated_control(bound, names, got, {"arrival_order": order, "other": other[:5]}),
                        "N pipelined requests on one session: each answered, named, with its own witness")
 
 
-@item("CORE-CONCURRENT-FRAME-ATOMIC-1", SEC, "")
+def _witness_ok(r, e):
+    return r is not None and S.answered_ok(r) and read_state(r) == ("entity", e["content_hash"])
+
+
+def _rotated_control(bound, names, got, extra):
+    """The negative control the §3.21 witness items share: the responses received, each judged against the NEXT
+    request's witness (as a peer that routed by position, or under another request's name, would have them) — the
+    judgement MUST fail every one. It shows the arms' judgement separates a response from its neighbour's."""
+    answered = [i for i, n in enumerate(names) if n in got]
+    if len(answered) < 2:
+        return ctl(False, None, None, why="fewer than two responses arrived to rotate")
+    passed = [i for i in answered if _witness_ok(got[names[i]][0], bound[(i + 1) % len(bound)][1])]
+    return ctl(True, not passed, dict(extra, rotated=len(answered), rotated_judged_passing=passed[:5]))
+
+
+@item("CORE-CONCURRENT-FRAME-ATOMIC-1", SEC, "concurrency/t1_4_frame_write_atomicity")
 def concurrent_frame_atomic(ctx):
     N, SIZE, ROUNDS = 64, 16384, 3
     s = _session(ctx)
@@ -176,9 +187,24 @@ def concurrent_frame_atomic(ctx):
         undecodable = [o for o in other if isinstance(o, str) and o.startswith("undecodable")]
         out = "PASS" if not bad and not undecodable else "FAIL"
         arms.append(("w_%d" % j, out, {"responses": len(got), "bad": bad[:5], "undecodable": undecodable[:3]}))
-    return arms_result(arms, ctl(True, len({e["content_hash"] for _, e in bound}) == N,
-                                 {"note": "the N bodies differ, so bytes of one response spliced into another fail "
-                                          "its own witness or its decode"}),
+    # the control: the first round's responses rotated onto their neighbours' witnesses, and one response with 1 KiB
+    # of its neighbour's frame spliced into its middle; the judgement MUST fail both
+    names0, got0, _ = rounds[0]
+    c = _rotated_control(bound, names0, got0, {})
+    pair = [n for n in names0 if n in got0][:2]
+    if c["ran"] and len(pair) == 2:
+        ra, rb = got0[pair[0]][0], got0[pair[1]][0]
+        ia = names0.index(pair[0])
+        mid = len(ra.raw) // 2
+        spliced = ra.raw[:mid] + rb.raw[mid:mid + 1024] + ra.raw[mid + 1024:]
+        env, viol, err = S.decode_frame(spliced)
+        rs = None if env is None else S.Response(spliced, env, viol, err, None, None)
+        body = rs.result.get("data", {}).get("body") if rs is not None and isinstance(rs.result.get("data"), dict) \
+            else None
+        splice_judged_whole = rs is not None and not viol and body == bound[ia][1]["data"]["body"]
+        c = ctl(True, c["outcome"] == "differed" and not splice_judged_whole,
+                dict(c["observed"], splice_judged_whole=splice_judged_whole))
+    return arms_result(arms, c,
                        "N concurrent 16 KiB responses: every frame whole, each byte-identical to its own entity")
 
 
@@ -196,10 +222,13 @@ def _reentry_cred(s, me):
             "reentry_cap_signatures": [me.signature_entity(tok["content_hash"])]}
 
 
-def _dispatch(s, me, value, cred):
-    """A `dispatch-outbound` whose target is the echo handler AT THE CALLER, named as §1.4 names another peer's."""
+def _dispatch(s, me, value, cred, bare=False):
+    """A `dispatch-outbound` whose target is the echo handler AT THE CALLER: named as §1.4 names another peer's
+    (`entity://{Q}/…`), or, `bare`, as `GUIDE-CONFORMANCE` §7a.1's own example writes it (`system/validate/echo`,
+    the §7a.1-literal arm; check-set CSF-119)."""
+    target = ECHO if bare else "entity://%s/%s" % (me.peer_id, ECHO)
     return s.authored("system/validate/dispatch-outbound", "dispatch",
-                      params=model.entity("primitive/any", dict({"target": "entity://%s/%s" % (me.peer_id, ECHO),
+                      params=model.entity("primitive/any", dict({"target": target,
                                                                  "operation": "echo", "value": value}, **cred)))
 
 
@@ -231,88 +260,144 @@ def _not_installed(r):
     return None
 
 
-@item("CORE-CONCURRENT-NO-HEAD-OF-LINE-1", SEC, "")
+HOL_CEILING = 60.0      # how long FAST is waited for while the reentrant call is held (the text pins no latency)
+
+
+def _hol_trial(s, me, cred, fast_path, fast, t, bare=False):
+    """One CORE-CONCURRENT-NO-HEAD-OF-LINE-1 trial. Returns the record, whose `outcome` is PASS | FAIL |
+    inconclusive, or whose `reached` is False when SLOW's reentrant call never reached the suite."""
+    v = {"cnf": secrets.token_hex(8), "t": t}
+    ns = s.send(_dispatch(s, me, v, cred, bare))
+    rec, held, slow_r, fast_r = {"target": ECHO if bare else "entity://{Q}/" + ECHO}, None, None, None
+    end = time.monotonic() + S.T_RESPONSE * 2
+    while held is None and slow_r is None and time.monotonic() < end:
+        ev = s.next(max(0.01, end - time.monotonic()))
+        if ev[0] != "response":
+            rec.setdefault("other", []).append(ev[0])
+            if ev[0] in ("eof", "close", "undecodable"):
+                break
+            continue
+        r = ev[1]
+        ok, d = _is_echo(r.env, me)
+        if ok:
+            held = r.env
+        elif r.is_response and r.request == ns:
+            slow_r = r
+    if held is None:
+        rec["reached"] = False
+        rec["slow"] = _s(slow_r) if slow_r is not None else None
+        rec["slow_response"] = slow_r
+        return rec
+    rec["reached"] = True
+    # SLOW's handler now awaits the suite's answer; FAST goes behind it on the same session, and is waited for until
+    # it arrives, SLOW arrives (its handler stopped waiting), or the ceiling passes
+    nf = s.send(_get(s, fast_path))
+    t0 = time.monotonic()
+    end = t0 + HOL_CEILING
+    while fast_r is None and slow_r is None and time.monotonic() < end:
+        ev = s.next(max(0.01, end - time.monotonic()))
+        if ev[0] == "response" and ev[1].is_response and ev[1].request == nf:
+            fast_r = ev[1]
+        elif ev[0] == "response" and ev[1].is_response and ev[1].request == ns:
+            slow_r = ev[1]
+        elif ev[0] in ("eof", "close", "undecodable"):
+            rec["ended"] = ev[0]
+            break
+    fast_while_held = fast_r is not None
+    slow_before_release = slow_r is not None
+    rec["fast_ms"] = _ms(time.monotonic() - t0) if fast_r is not None else None
+    rec["fast_while_held"] = fast_while_held
+    rec["slow_before_release"] = slow_before_release
+    s.ch.send_frame(S.encode_env(_echo_reply(held, me)))
+    end = time.monotonic() + S.T_RESPONSE * 2
+    while (slow_r is None or fast_r is None) and time.monotonic() < end:
+        ev = s.next(max(0.01, end - time.monotonic()))
+        if ev[0] == "response" and ev[1].is_response and ev[1].request == nf:
+            fast_r = ev[1]
+        elif ev[0] == "response" and ev[1].is_response and ev[1].request == ns:
+            slow_r = ev[1]
+        elif ev[0] in ("eof", "close", "undecodable"):
+            break
+    st, data = _relayed(slow_r)
+    fast_ok = _witness_ok(fast_r, fast)
+    slow_ok = S.answered_ok(slow_r) and st == 200 and data == v
+    rec.update(fast_ok=fast_ok, slow_ok=slow_ok, slow_inner_status=st)
+    if fast_while_held:
+        rec["outcome"] = "PASS" if fast_ok and slow_ok else "FAIL"
+    elif slow_before_release:
+        rec["outcome"] = "inconclusive"
+        rec["why"] = ("SLOW was answered while its call was held: its handler stopped waiting on the outbound "
+                      "dispatch before FAST was answered, so whether FAST was held behind it is not shown")
+    else:
+        rec["outcome"] = "FAIL"
+        rec["why"] = ("FAST was not answered within %d s while the handler waited%s" %
+                      (HOL_CEILING, ", and arrived only after the release" if fast_r is not None else ", nor after"))
+    return rec
+
+
+def _worst(outs):
+    return max(outs, key=lambda o: {"FAIL": 4, "inconclusive": 3, "SKIP": 2, "PASS": 1}.get(o, 0)) if outs else "inconclusive"
+
+
+@item("CORE-CONCURRENT-NO-HEAD-OF-LINE-1", SEC, "concurrency/t1_3_no_head_of_line (arm h)")
 def concurrent_no_head_of_line(ctx):
-    TRIALS, HOLD = 3, 5.0
-    me = fresh()
-    s = _session(ctx, me)
-    trials = []
-    try:
-        fast_path = "/%s/%s/fast" % (_peer(s), _area())
-        fast = model.entity("test/py-entity-core-protocol", {"tag": "fast", "nonce": secrets.token_bytes(16)})
-        if not S.answered_ok(s.call(_put(s, fast_path, fast))):
-            raise Skip("setup: binding the fast target was not answered 200")
-        cred = _reentry_cred(s, me)
-        for t in range(TRIALS):
-            v = {"cnf": secrets.token_hex(8), "t": t}
-            ns = s.send(_dispatch(s, me, v, cred))
-            rec, held, slow_r, fast_r = {}, None, None, None
-            end = time.monotonic() + S.T_RESPONSE * 2
-            while held is None and slow_r is None and time.monotonic() < end:
-                ev = s.next(max(0.01, end - time.monotonic()))
-                if ev[0] != "response":
-                    rec.setdefault("other", []).append(ev[0])
-                    if ev[0] in ("eof", "close", "undecodable"):
-                        break
-                    continue
-                r = ev[1]
-                ok, d = _is_echo(r.env, me)
-                if ok:
-                    held = r.env
-                elif r.is_response and r.request == ns:
-                    slow_r = r
-            if held is None:
-                miss = _not_installed(slow_r)
-                if miss is not None:
-                    return miss
-                raise Skip("setup: the slow dispatch did not reach the suite (%r), so no handler was waiting on an "
-                           "outbound dispatch" % (_s(slow_r) if slow_r is not None else rec.get("other", "no answer"),))
-            # SLOW's handler is now awaiting the suite's answer; FAST goes behind it on the same session
-            nf = s.send(_get(s, fast_path))
-            t0 = time.monotonic()
-            end = t0 + HOLD
-            while fast_r is None and time.monotonic() < end:
-                ev = s.next(max(0.01, end - time.monotonic()))
-                if ev[0] == "response" and ev[1].is_response and ev[1].request == nf:
-                    fast_r = ev[1]
-                elif ev[0] == "response" and ev[1].is_response and ev[1].request == ns:
-                    slow_r = ev[1]
-                elif ev[0] in ("eof", "close", "undecodable"):
-                    break
-            rec["fast_while_held"] = fast_r is not None and S.answered_ok(fast_r) and \
-                read_state(fast_r) == ("entity", fast["content_hash"])
-            rec["fast_ms"] = _ms(time.monotonic() - t0) if fast_r is not None else None
-            rec["slow_before_release"] = slow_r is not None
-            s.ch.send_frame(S.encode_env(_echo_reply(held, me)))
-            end = time.monotonic() + S.T_RESPONSE * 2
-            while (slow_r is None or fast_r is None) and time.monotonic() < end:
-                ev = s.next(max(0.01, end - time.monotonic()))
-                if ev[0] == "response" and ev[1].is_response and ev[1].request == nf:
-                    fast_r = ev[1]
-                elif ev[0] == "response" and ev[1].is_response and ev[1].request == ns:
-                    slow_r = ev[1]
-                elif ev[0] in ("eof", "close", "undecodable"):
-                    break
-            st, data = _relayed(slow_r)
-            rec["slow_ok"] = S.answered_ok(slow_r) and st == 200 and data == v
-            rec["fast_answered"] = fast_r is not None
-            trials.append(rec)
-    finally:
-        s.close()
-    blocked = [i for i, t in enumerate(trials) if not t["fast_while_held"]]
-    unanswered = [i for i, t in enumerate(trials) if not (t["slow_ok"] and t["fast_answered"])]
-    obs = {"trials": trials, "hold_s": HOLD, "fast_held_behind_slow": blocked, "unanswered": unanswered}
-    return arms_result([("h", "PASS" if not blocked and not unanswered else "FAIL", obs)],
-                       ctl(True, not any(t["slow_before_release"] for t in trials),
-                           {"note": "the slow request was answered only after the suite released its reentrant call, "
-                                    "so its handler was waiting on an outbound dispatch while the fast one was read, "
-                                    "dispatched and answered"}),
+    TRIALS = 3
+    runs = {}
+    for arm, bare in (("h", False), ("bare", True)):
+        me = fresh()
+        s = _session(ctx, me)
+        trials = []
+        try:
+            fast_path = "/%s/%s/fast" % (_peer(s), _area())
+            fast = model.entity("test/py-entity-core-protocol", {"tag": "fast", "nonce": secrets.token_bytes(16)})
+            if not S.answered_ok(s.call(_put(s, fast_path, fast))):
+                raise Skip("setup: binding the fast target was not answered 200")
+            cred = _reentry_cred(s, me)
+            for t in range(TRIALS):
+                rec = _hol_trial(s, me, cred, fast_path, fast, t, bare)
+                trials.append(rec)
+                if not rec["reached"] or rec.get("outcome") == "FAIL":
+                    break       # one trial is the whole answer: the dispatch does not reach the suite, or FAST waited
+        finally:
+            s.close()
+        runs[arm] = trials
+    # the arm joined to the check: the target named as §1.4 names another peer's
+    h = runs["h"]
+    if not h[0]["reached"]:
+        miss = _not_installed(h[0].get("slow_response"))
+        if miss is not None:
+            return miss
+        raise Skip("setup: the slow dispatch did not reach the suite (%r), so no handler was waiting on an outbound "
+                   "dispatch" % (h[0].get("slow") or h[0].get("other", "no answer"),))
+    arms = [("h", _worst([x.get("outcome", "inconclusive") for x in h]), {"trials": _strip(h), "ceiling_s": HOL_CEILING})]
+    # the §7a.1-literal arm, joined to no check: the bare target `system/validate/echo` (CSF-119)
+    b = runs["bare"]
+    if b and not b[0]["reached"]:
+        r = b[0].get("slow_response")
+        if r is not None:
+            arms.append(("bare", "inconclusive", {"trials": _strip(b), "reason": "CSF-119: the bare target was "
+                         "served without reaching the suite (§1.4's peer-relative reading); §7a.1 sends it back to the "
+                         "caller, and no handler then waited on an outbound dispatch"}))
+        else:
+            arms.append(("bare", "FAIL", {"trials": _strip(b), "reason": "the dispatch neither reached the suite "
+                                                                         "nor was answered"}))
+    else:
+        arms.append(("bare", _worst([x.get("outcome", "inconclusive") for x in b]), {"trials": _strip(b), "ceiling_s": HOL_CEILING}))
+    reached = [x for arm in runs.values() for x in arm if x["reached"]]
+    return arms_result(arms, ctl(True, not any(x["slow_before_release"] for x in reached),
+                                 {"note": "the slow request was answered only after the suite released its reentrant "
+                                          "call, so its handler was waiting on an outbound dispatch while the fast "
+                                          "one was read, dispatched and answered"}),
                        "a request behind a handler awaiting an outbound dispatch was answered while it waited")
 
 
-@item("CORE-CONCURRENT-REENTRY-1", SEC, "")
-def concurrent_reentry(ctx):
-    M = 8
+def _strip(trials):
+    return [{k: v for k, v in x.items() if k != "slow_response"} for x in trials]
+
+
+def _reentry_run(ctx, M, bare):
+    """M `dispatch-outbound` calls pipelined on a fresh session; the suite answers each reentrant `echo` it
+    receives. Returns (values, names, got, served, other)."""
     me = fresh()
     s = _session(ctx, me)
     served = []
@@ -323,15 +408,27 @@ def concurrent_reentry(ctx):
             served.append({"unexpected": {"uri": (d or {}).get("uri"), "operation": (d or {}).get("operation")}})
             return None
         params = d.get("params")
-        served.append({"value": params.get("data") if isinstance(params, dict) else None})
+        served.append({"value": params.get("data") if isinstance(params, dict) else None, "uri": d.get("uri")})
         return _echo_reply(env, me)
     try:
         cred = _reentry_cred(s, me)
         values = [{"cnf": secrets.token_hex(8), "i": i} for i in range(M)]
-        envs = [_dispatch(s, me, v, cred) for v in values]
+        envs = [_dispatch(s, me, v, cred, bare) for v in values]
         names, got, other = _pipeline(s, envs, S.T_RESPONSE * 6, serve=serve)
     finally:
         s.close()
+    return values, names, got, served, other
+
+
+def _echoed(r, v):
+    st, data = _relayed(r)
+    return r is not None and S.answered_ok(r) and st == 200 and data == v
+
+
+@item("CORE-CONCURRENT-REENTRY-1", SEC, "concurrency/t1_2_concurrent_reentry (arms d, e)")
+def concurrent_reentry(ctx):
+    M = 8
+    values, names, got, served, other = _reentry_run(ctx, M, bare=False)
     miss = _not_installed(got.get(names[0], (None,))[0])
     if miss is not None:
         return miss
@@ -339,24 +436,114 @@ def concurrent_reentry(ctx):
     for i, (v, n) in enumerate(zip(values, names)):
         r = got.get(n, (None,))[0]
         st, data = _relayed(r)
-        ok = r is not None and S.answered_ok(r) and st == 200 and data == v
+        ok = _echoed(r, v)
         arms.append(("d_%d" % i, "PASS" if ok else "FAIL", {"answer": _s(r) if r is not None else None,
                                                             "inner_status": st, "echoed": data == v}))
     seen = [x.get("value") for x in served if "value" in x]
     once = len(served) == M and all(seen.count(v) == 1 for v in values)
     arms.append(("e", "PASS" if once else "FAIL", {"served": len(served), "exactly_one_per_dispatch": once,
                                                    "unexpected": [x for x in served if "unexpected" in x][:3]}))
-    return arms_result(arms, ctl(True, len({str(v) for v in values}) == M,
-                                 {"note": "the M values differ, so each dispatch's answer and each reentrant call is "
-                                          "attributable to one dispatch", "other": other[:5]}),
+    # the §7a.1-literal arm, joined to no check: the same M calls with the bare target (CSF-119)
+    bvalues, bnames, bgot, bserved, bother = _reentry_run(ctx, M, bare=True)
+    bseen = [x.get("value") for x in bserved if "value" in x]
+    banswers = [bgot.get(n, (None,))[0] for n in bnames]
+    bobs = {"served": len(bserved), "inner_status": [_relayed(r)[0] for r in banswers],
+            "answered": sum(1 for r in banswers if isinstance(r, S.Response)), "other": bother[:5]}
+    if len(bserved) == M and all(bseen.count(v) == 1 for v in bvalues) and \
+            all(_echoed(r, v) for r, v in zip(banswers, bvalues)):
+        arms.append(("bare", "PASS", bobs))
+    elif not bserved and all(isinstance(r, S.Response) and r.signed for r in banswers):
+        arms.append(("bare", "inconclusive", dict(bobs, reason="CSF-119: every dispatch was answered and none reached "
+                                                  "the suite — served at the peer, §1.4's peer-relative reading; §7a.1 "
+                                                  "sends the call back to the caller")))
+    else:
+        arms.append(("bare", "FAIL", bobs))
+    # the control: each dispatch's answer judged against the NEXT dispatch's value MUST fail
+    answered = [i for i, n in enumerate(names) if n in got]
+    if len(answered) >= 2:
+        passed = [i for i in answered if _echoed(got[names[i]][0], values[(i + 1) % M])]
+        control = ctl(True, not passed, {"rotated": len(answered), "rotated_judged_passing": passed[:5],
+                                         "other": other[:5]})
+    else:
+        control = ctl(False, None, None, why="fewer than two dispatches were answered to rotate")
+    return arms_result(arms, control,
                        "M concurrent dispatch-outbound calls: each reentered the suite once and returned its echo")
 
 
 # ================================================================ load
 
-@item("CORE-LOAD-SUSTAINED-1", SEC, "")
+PROBE_WAIT = 30.0       # how long one probe's answer is waited for (§4.9 permits back-pressure: slowing the producer)
+SETTLE = 2.0            # "when offered load subsides": the pause between the load and the after-probes
+FLOOR_S = 0.020         # (e)'s absolute allowance: a sub-millisecond median is not compared by its ratio alone
+
+
+def _load_worker(s, plan):
+    """One load session: its probes one at a time. Every probe SENT is accounted for (an unsent one was never
+    admitted, §4.9(c)): answered (200), signalled (a coded refusal naming it, or a coded frame before the session
+    ended), late (answered after the suite's wait, found among the session's late answers), waiting (unanswered,
+    the session still open past the suite's patience), unknown (outstanding at the peer's CLOSE: §4.0 leaves its
+    outcome unknown over a binding that is not secure), or dropped (outstanding when the transport ended with no
+    coded frame). An answer that is not signed or does not name its request is `bad`."""
+    out = {"lat": [], "answered": 0, "signalled": 0, "late": 0, "waiting": 0, "unknown": 0, "dropped": 0, "bad": 0,
+           "sent": 0, "ended": None}
+    waiting = []
+    for e in plan:
+        if s.ch.peer_closed or s.ch.conn.eof:
+            out["ended"] = out["ended"] or "before the next probe"
+            break
+        t = time.monotonic()
+        name = model.name_of(e)
+        out["sent"] += 1
+        r = s.call(e, timeout=PROBE_WAIT)
+        if isinstance(r, S.Response) and r.is_response and r.request == name:
+            if not r.signed:
+                out["bad"] += 1
+            elif r.status == 200:
+                out["answered"] += 1
+                out["lat"].append(time.monotonic() - t)
+            else:
+                out["signalled"] += 1
+            continue
+        if isinstance(r, S.Response) and r.is_response and r.signed and r.status != 200 and r.code is not None:
+            out["signalled"] += 1               # a coded frame naming no request: the signal §4.9(c) names
+            out["ended"] = "a coded frame naming no request (%s %s)" % (r.status, r.code)
+            break
+        if isinstance(r, S.Response):
+            out["bad"] += 1
+            continue
+        kind = r[0] if isinstance(r, tuple) and r else "?"
+        if kind == "timeout":
+            waiting.append(name)
+            continue
+        out["ended"] = kind
+        out["unknown" if kind == "close" else "dropped"] += 1
+        break
+    if waiting and not (s.ch.peer_closed or s.ch.conn.eof):
+        end = time.monotonic() + PROBE_WAIT
+        pending = set(waiting)
+        while pending and time.monotonic() < end:
+            ev = s.next(max(0.01, end - time.monotonic()))
+            if ev[0] == "response" and ev[1].is_response and ev[1].request in pending:
+                pending.discard(ev[1].request)
+                s.late.append(ev[1].summary())
+            elif ev[0] in ("eof", "close", "malformed", "undecodable"):
+                break
+    late = {x.get("request") for x in s.late if isinstance(x, dict)}
+    for n in waiting:
+        if n.hex() in late:
+            out["late"] += 1
+        elif s.ch.conn.eof and not s.ch.peer_closed:
+            out["dropped"] += 1
+        elif s.ch.peer_closed:
+            out["unknown"] += 1
+        else:
+            out["waiting"] += 1
+    return out
+
+
+@item("CORE-LOAD-SUSTAINED-1", SEC, "concurrency/t2_1_sustained_load")
 def load_sustained(ctx):
-    C, K, BASE, R = 16, 400, 20, 4.0
+    C, K, BASE, R = 16, 400, 50, 4.0
 
     def solo():
         s = _session(ctx)
@@ -377,20 +564,10 @@ def load_sustained(ctx):
     results = [None] * C
 
     def worker(i):
-        s, lat, unanswered, refused = sessions[i], [], 0, 0
-        for e in plans[i]:
-            t = time.monotonic()
-            r = s.call(e, timeout=S.T_RESPONSE * 2)
-            if not (isinstance(r, S.Response) and r.is_response and r.signed and r.names_sent):
-                unanswered += 1
-                if isinstance(r, tuple) and r and r[0] in ("eof", "close"):
-                    unanswered += len(plans[i]) - len(lat) - refused - unanswered
-                    break
-                continue
-            if r.status != 200:
-                refused += 1
-            lat.append(time.monotonic() - t)
-        results[i] = {"lat": lat, "unanswered": unanswered, "refused": refused}
+        try:
+            results[i] = _load_worker(sessions[i], plans[i])
+        except Exception as ex:                 # a suite defect in one worker: recorded, never a PASS
+            results[i] = {"error": repr(ex)}
     t0 = time.monotonic()
     ths = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(C)]
     for t in ths:
@@ -400,24 +577,41 @@ def load_sustained(ctx):
     took = time.monotonic() - t0
     for s in sessions:
         s.close()
+    time.sleep(SETTLE)
     after = solo()
-    lat = [x for r in results for x in r["lat"]]
-    unanswered = sum(r["unanswered"] for r in results)
-    refused = sum(r["refused"] for r in results)
+    errors = [("worker did not finish" if r is None else r["error"]) for r in results if r is None or "error" in r]
+    ok_results = [r for r in results if r is not None and "error" not in r]
+    tot = {k: sum(r[k] for r in ok_results) for k in ("sent", "answered", "signalled", "late", "waiting", "unknown",
+                                                       "dropped", "bad")}
+    lat = [x for r in ok_results for x in r["lat"]]
     w = max(1, len(lat) // 10)
-    obs = {"C": C, "K": K, "requests": C * K, "seconds": round(took, 1), "offered_per_s": round(C * K / took, 1),
-           "unanswered": unanswered, "coded_refusals": refused, "load_first_window_p50_ms": _ms(_p50(lat[:w])),
-           "load_last_window_p50_ms": _ms(_p50(lat[-w:])), "before_p50_ms": _ms(_p50(before)),
-           "after_p50_ms": _ms(_p50(after)), "after_answered": len(after), "R": R}
-    arms = [("c", "PASS" if unanswered == 0 else "FAIL", {"unanswered": unanswered, "coded_refusals": refused}),
-            ("e", "PASS" if len(after) == BASE and _p50(before) and _p50(after) <= R * _p50(before) else "FAIL",
-             {k: obs[k] for k in ("before_p50_ms", "after_p50_ms", "after_answered", "R")})]
+    obs = dict(tot, C=C, K=K, seconds=round(took, 1), offered_per_s=round(tot["sent"] / took, 1) if took else None,
+               ended=[r["ended"] for r in ok_results if r["ended"]][:5], suite_errors=errors[:3],
+               load_first_window_p50_ms=_ms(_p50(lat[:w])), load_last_window_p50_ms=_ms(_p50(lat[-w:])),
+               before_p50_ms=_ms(_p50(before)), after_p50_ms=_ms(_p50(after)), after_answered=len(after), R=R,
+               floor_ms=_ms(FLOOR_S))
+    # (c): deliver or signal. A probe dropped, or answered unsigned or unnamed, is FAIL; one the suite stopped
+    # waiting for with the session still open, or outstanding at a CLOSE that proves nothing more, is inconclusive
+    if tot["dropped"] or tot["bad"]:
+        c_out = "FAIL"
+    elif tot["waiting"] or tot["unknown"] or errors:
+        c_out = "inconclusive"
+    else:
+        c_out = "PASS"
+    # (e): recover. Every after-probe answered, and their median within R times the median before, or within the
+    # absolute allowance above it
+    b50, a50 = _p50(before), _p50(after)
+    e_ok = len(after) == BASE and b50 is not None and a50 is not None and a50 <= max(R * b50, b50 + FLOOR_S)
+    arms = [("c", c_out, {k: obs[k] for k in ("sent", "answered", "signalled", "late", "waiting", "unknown",
+                                               "dropped", "bad", "ended")}),
+            ("e", "PASS" if e_ok else "FAIL",
+             {k: obs[k] for k in ("before_p50_ms", "after_p50_ms", "after_answered", "R", "floor_ms")})]
     return arms_result(arms, ctl(True, len(before) == BASE, dict(obs, note="the baseline before the load answered every "
                                                                           "probe: the after arm compares like with like")),
                        "C × K requests under load: none dropped, and latency after the load is back within R of before")
 
 
-@item("CORE-LOAD-CHURN-1", SEC, "")
+@item("CORE-LOAD-CHURN-1", SEC, "concurrency/t2_2_connection_churn")
 def load_churn(ctx):
     CYCLES = 100
     F = fresh()

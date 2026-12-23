@@ -2,7 +2,10 @@
 
 Three items are driven over the wire. The rest are computations over §1.2 and §1.5's registries, run by the suite
 against its own codec (peer_attributable=False): the corpus `test-vectors/crypto-agility/agility-vectors.cbor`, or the
-tables themselves.
+tables themselves. Their `oracle_check` is provenance only, never agreement about a peer. `model.interpret`,
+`model.construct_peer_id` and `model.chain_freeze_holds` are used by these items alone: an item over one of them
+shows that the suite computes the rule, not that its wire path rests on it. CORE-PEER-HASH-BASIS-1's arms (i) and
+(t) are computed the same way and are joined to no check.
 """
 
 import hashlib
@@ -271,7 +274,7 @@ def cap_freeze(ctx):
                   ctl(True, model.chain_freeze_holds(s), {"target_under_0x01_not_refused": model.chain_freeze_holds(s)}))
 
 
-@item("CORE-PEER-HASH-BASIS-1", SEC, "peer_canonicalization/peer_canon_1_content_hash_invariance, composition_1")
+@item("CORE-PEER-HASH-BASIS-1", SEC, "peer_canonicalization/peer_canon_1_content_hash_invariance (arm w)")
 def peer_hash_basis(ctx):
     def judge(env):
         _, c = _identity(env)

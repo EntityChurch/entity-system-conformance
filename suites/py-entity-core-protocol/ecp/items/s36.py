@@ -17,6 +17,7 @@ import secrets
 from .. import session as S
 from ..chain import HOUR, MIN, Seat
 from . import Result, Skip, arms_result, ctl, item
+from .s35 import resolving_patterns
 
 SEC = "3.6"
 PS = "system/type/primitive/string"
@@ -131,7 +132,9 @@ def tree_path_flex(ctx):
             idx = st.call(st.authored(st.G, st.G_inc, targets=["system/handler/"]))
             ents = idx.result.get("data", {}).get("entries") if S.answered_ok(idx) else None
             names = sorted(ents.keys()) if isinstance(ents, dict) else []
-            if any("*" in n for n in names) or any(n.startswith("conformance-probe") for n in names):
+            # only a registered pattern that RESOLVES {u} (§6.6) makes the arm's input unconstructible; any other
+            # pattern leaves {u} unresolved, and the arm is scored
+            if resolving_patterns(names, _NO_HANDLER):
                 arms = [a for a in arms if not a[0].startswith("c_")] + [
                     ("c_unresolved_uri", "not-applicable", {"condition": "a handler resolves %s" % _NO_HANDLER,
                                                             "index": names, "base": S.ev_summary(base_c)})]
@@ -253,7 +256,7 @@ def admit_order(ctx):
     arms, cobs = [], {}
     try:
         t0 = st.t0()
-        for name, kw, want in (("a_bad_signature", {"sig_bytes": secrets.token_bytes(64)}, (401, None)),
+        for name, kw, want in (("a_bad_signature", {"sig_bytes": secrets.token_bytes(64)}, (401, "authentication_failed")),
                                ("b_expired_request", {"expires_at": t0 - HOUR}, (403, "request_expired"))):
             rr = st.get_raw([REF], **kw)
             rm = st.get_raw([MIR], **kw)

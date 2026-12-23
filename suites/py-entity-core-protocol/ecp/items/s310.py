@@ -968,11 +968,29 @@ def _past_half(seat, tok, ttl_ms, margin_ms=800):
         time.sleep((ttl_ms // 2 + margin_ms) / 1000)
 
 
+def _renewed(r):
+    """The token a `connect:renew` response delivers, with the entities an authored request presents beside it
+    (the token, its granter's identity, the granter's signature over it), or (None, [])."""
+    if not S.answered_ok(r) or not isinstance(r.result.get("data"), dict):
+        return None, []
+    th = r.result["data"].get("token")
+    tok = r.included.get(th) if isinstance(th, bytes) else None
+    if not isinstance(tok, dict) or not model.hash_binds(tok):
+        return None, []
+    inc = [tok]
+    gr = r.included.get(tok.get("data", {}).get("granter"))
+    if isinstance(gr, dict):
+        inc.append(gr)
+    inc += [e for e in r.included.values() if e.get("type") == "system/signature" and e.get("data", {}).get("target") == th]
+    return tok, inc
+
+
 @item("CORE-GRANT-REPLACED-5", SEC, "")
 def grant_replaced_5(ctx):
     L = 12000
     st = Seat(ctx, need=[NEED_PROBE])
     held, arms, ctrl = [], [], {}
+    rr2 = rg = None
     try:
         _need_configure(st)
         H = fresh()
@@ -985,22 +1003,33 @@ def grant_replaced_5(ctx):
         pa = a.call(a.probe_env(T1, T1_inc))
         if not S.answered_ok(pa):
             raise Skip("setup: PROBE by H under T1 on session A was not 200: %r" % (_s(pa),))
-        # (r) past half of T1's life, a bare renew on A
+        # (r) past half of T1's life (the corresponding check's timing; the text sets none), a bare renew on A. T1 is
+        # presented on A at once, before H authenticates anywhere again, so the renew is the only mint after T1: a
+        # fresh authenticate would revoke T1 by itself (§4.2), and could not tell a renew that revokes from one that
+        # does not.
         _past_half(a, T1, L)
         rn = a.s.call(a.s.renew())
         if not S.answered_ok(rn):
             raise Skip("setup: renew on A was not answered 200: %r" % (_s(rn),))
+        T2, T2_inc = _renewed(rn)
         t2 = rn.result.get("data", {}).get("token") if isinstance(rn.result.get("data"), dict) else None
-        f = _session_as(ctx, H)
-        held.append(f)
         if t2 == T1["content_hash"]:
             arms.append(("r", "not-applicable", {"note": "renew returned T1 (§4.2 MAY): no fresh mint, nothing replaced"}))
+        elif T2 is None:
+            arms.append(("r", "inconclusive", {"not_constructible": "the renew response does not carry the token it "
+                                                                    "names, so T2 cannot be presented as the control",
+                                               "renew": _s(rn)}))
         else:
-            out, o = _exp(f.call(f.probe_env(T1, T1_inc)), 403, "capability_revoked")
-            arms.append(("r", out, dict(o, T1=T1["content_hash"].hex(), T2=t2.hex() if isinstance(t2, bytes) else t2)))
-        rf = f.call(f.probe_env(f.G, f.G_inc))
-        ctrl["r_own_token_on_fresh_session"] = _s(rf)
-        # (a) past half of the fresh session's token's life, a fresh authenticate
+            out, o = _exp(a.call(a.probe_env(T1, T1_inc)), 403, "capability_revoked")
+            o.update(T1=T1["content_hash"].hex(), T2=T2["content_hash"].hex(),
+                     marker_T1=_s(st.tree_get(st.marker_path(T1["content_hash"]))))
+            arms.append(("r", out, o))
+            rr2 = a.call(a.probe_env(T2, T2_inc))
+            ctrl["r_T2_on_A"] = _s(rr2)
+        # (a) H opens F and authenticates -> Tx; past half of Tx's life, H opens G and authenticates -> Ty. G's
+        # authenticate is the only mint after Tx.
+        f = _session_as(ctx, H)
+        held.append(f)
         Tx, Tx_inc = f.G, list(f.G_inc)
         _past_half(f, Tx, L)
         g = _session_as(ctx, H)
@@ -1012,13 +1041,14 @@ def grant_replaced_5(ctx):
             out, o = _exp(g.call(g.probe_env(Tx, Tx_inc)), 403, "capability_revoked")
             arms.append(("a", out, dict(o, replaced=Tx["content_hash"].hex(), fresh=Ty["content_hash"].hex())))
         rg = g.call(g.probe_env(g.G, g.G_inc))
-        ctrl["a_own_token_on_fresh_session"] = _s(rg)
+        ctrl["a_own_token_on_G"] = _s(rg)
     finally:
         for x in held:
             x.close()
         st.close()
-    return arms_result(arms, ctl(True, S.answered_ok(rf) and S.answered_ok(rg), ctrl),
-                       "past half a token's life, the token a renew or a fresh authenticate replaces is revoked")
+    differed = (rr2 is None or S.answered_ok(rr2)) and S.answered_ok(rg)
+    return arms_result(arms, ctl(True, differed, ctrl),
+                       "the token a renew or a fresh authenticate replaces is revoked by that mint")
 
 
 @item("CORE-HANDSHAKE-LIFETIME-1", SEC, "")

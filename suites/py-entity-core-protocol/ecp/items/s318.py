@@ -8,7 +8,7 @@ import hashlib
 import secrets
 import time
 
-from .. import cbor, model, plain, session as S
+from .. import cbor, model, session as S
 from ..chain import Seat, covers
 from . import Result, Skip, arms_result, ctl, established, item
 from .s317 import Tree
@@ -37,10 +37,14 @@ def negotiate_floor(ctx):
     try:
         root = s.first.get("root") if isinstance(s.first, dict) else None
         hello = root.get("data") if isinstance(root, dict) and isinstance(root.get("data"), dict) else {}
-        hf, kt = hello.get("hash_formats"), hello.get("key_types")
+        # §4.5 Hello Defaults: an absent member is its default, which names the floor value
+        hf = hello.get("hash_formats", ["ecfv1-sha256"])
+        kt = hello.get("key_types", ["ed25519"])
         ident = s.responder.get("data") if isinstance(s.responder, dict) else {}
-        arms = [_arm("format_advertised", isinstance(hf, list) and len(hf) > 0 and "ecfv1-sha256" in hf, hash_formats=hf),
-                _arm("keytype_advertised", isinstance(kt, list) and len(kt) > 0 and "ed25519" in kt, key_types=kt),
+        arms = [_arm("format_advertised", isinstance(hf, list) and "ecfv1-sha256" in hf, hash_formats=hf,
+                     absent_read_as_default="hash_formats" not in hello),
+                _arm("keytype_advertised", isinstance(kt, list) and "ed25519" in kt, key_types=kt,
+                     absent_read_as_default="key_types" not in hello),
                 _arm("floor_identity", isinstance(ident, dict) and ident.get("key_type") == "ed25519",
                      key_type=ident.get("key_type") if isinstance(ident, dict) else None)]
         return arms_result(arms, ctl(False, None, None, why="the item reads what the peer declares (check-set §3.18)"),
@@ -103,8 +107,11 @@ def encoding_received(ctx):
     bad_code = [h[:1].hex() for h in hashes if isinstance(h, bytes) and h and h[0] not in model.FORMAT_DIGEST]
     bad_hash = [e.get("type") for e in ents if not model.hash_binds(e)]
     sigs = [e for e in ents if e.get("type") == "system/signature"]
+    def _is_hash(x):
+        return isinstance(x, bytes) and len(x) >= 1 and x[0] in model.FORMAT_DIGEST and \
+            len(x) == 1 + model.FORMAT_DIGEST[x[0]]
     bad_signer = [repr(e["data"].get("signer"))[:40] for e in sigs
-                  if not (isinstance(e.get("data"), dict) and isinstance(e["data"].get("signer"), bytes))]
+                  if not (isinstance(e.get("data"), dict) and _is_hash(e["data"].get("signer")))]
     toks = [e for e in ents if e.get("type") == "system/capability/token" and isinstance(e.get("data"), dict)]
     bad_cav = [repr(e["data"].get("delegation_caveats"))[:40] for e in toks
                if "delegation_caveats" in e["data"] and not isinstance(e["data"]["delegation_caveats"], dict)]
@@ -150,47 +157,97 @@ def bound_payload(ctx):
         rc = st.s.call(_sized_put(st, W + "/under", B - 1024), timeout=120)
         over = _sized_put(st, W + "/over", B + 1)
         ro = st.s.call(over, timeout=120)
+        reset = st.s.ch.conn.reset
     finally:
         st.close()
-    closed = not isinstance(ro, S.Response)
-    over_ok = (isinstance(ro, S.Response) and ro.signed and ro.status == 413 and ro.code == "payload_too_large"
-               and ro.request is None) or closed
+    # §4.10(a) and §4.11: a signed 413 payload_too_large with no `request` is the only conformant answer. A bare
+    # close and a silent drop are each non-conformant (§4.11; §9.1's pre-admission row). The frame is "a best-effort
+    # coded frame" (§4.10(a)), so where the transport was RESET while the suite was still writing, the suite cannot
+    # tell a frame the reset discarded from none: that one case is inconclusive
+    if isinstance(ro, S.Response):
+        over_out = "PASS" if (ro.signed and ro.status == 413 and ro.code == "payload_too_large"
+                              and ro.request is None) else "FAIL"
+        over_obs = {"answer": S.ev_summary(ro)}
+    elif reset:
+        over_out, over_obs = "inconclusive", {"answer": ro, "reset": True,
+                                              "reason": "the transport was reset with no coded frame read: a "
+                                                        "best-effort 413 may have been discarded by the reset"}
+    else:
+        over_out, over_obs = "FAIL", {"answer": ro, "reason": "a bare close or no answer, where §4.11 requires a "
+                                                              "coded, signed frame"}
     s2 = established(ctx, probe=False)
     try:
         r2 = s2.call(s2.probe())
     finally:
         s2.close()
-    arms = [_arm("over", over_ok, B=B, B_source=src, answer=S.ev_summary(ro) if not closed else ro),
+    arms = [("over", over_out, dict(over_obs, B=B, B_source=src)),
             _arm("serving", S.answered_ok(r2), answer=S.ev_summary(r2))]
     under_413 = isinstance(rc, S.Response) and rc.status == 413
     return arms_result(arms, ctl(True, not under_413, {"under": S.ev_summary(rc) if isinstance(rc, S.Response) else rc}),
                        "an EXECUTE over the declared maximum is 413 payload_too_large, and the peer keeps serving")
 
 
+FLOOD = 256
+FLOOD_WINDOW = 30.0
+
+
+def _flood_one(ctx, deadline, held, lock):
+    """One flood connection over the run's binding: its exchange, then its first frame. Returns its outcome:
+    session (the first frame arrived) | refused (the transport ended) | refused_503 (a frame answering 503
+    too_many_connections) | connect_failed | other (neither, within the window)."""
+    try:
+        s = S.Session(ctx)
+    except OSError:
+        return "connect_failed"
+    with lock:
+        held.append(s)
+    try:
+        opened = s.ch.open(deadline)
+    except OSError:
+        return "refused"
+    if not opened:
+        return "refused" if s.ch.conn.eof else "other"
+    ev = s.ch.next_event(deadline)
+    if ev[0] == "frame":
+        env, _, _ = S.decode_frame(ev[1])
+        root = env.get("root") if isinstance(env, dict) else None
+        d = root.get("data") if isinstance(root, dict) and isinstance(root.get("data"), dict) else {}
+        res = d.get("result") if isinstance(d.get("result"), dict) else {}
+        rd = res.get("data") if isinstance(res.get("data"), dict) else {}
+        if isinstance(root, dict) and root.get("type") == S.RESPONSE and d.get("status") == 503 \
+                and rd.get("code") == "too_many_connections":
+            return "refused_503"
+        return "session"
+    if ev[0] in ("eof", "close"):
+        return "refused"
+    return "other"
+
+
 @item("CORE-BOUND-CONNECTIONS-1", SEC, "resource_bounds/r3_connection_flood")
 def bound_connections(ctx):
-    conns, outcome = [], {"session": 0, "refused": 0, "refused_503": 0, "connect_failed": 0, "other": 0}
+    import threading
+    outcome = {"session": 0, "refused": 0, "refused_503": 0, "connect_failed": 0, "other": 0}
+    held, lock, results = [], threading.Lock(), []
+    deadline = time.monotonic() + FLOOD_WINDOW
+
+    def run():
+        o = _flood_one(ctx, deadline, held, lock)
+        with lock:
+            results.append(o)
+    ths = [threading.Thread(target=run, daemon=True) for _ in range(FLOOD)]
     try:
-        for _ in range(256):
-            try:
-                c = plain.Conn(ctx.addr, 5.0)
-            except OSError:
-                outcome["connect_failed"] += 1
-                continue
-            c.send(plain.OPENING + secrets.token_bytes(32))
-            conns.append(c)
-        deadline = time.monotonic() + 10.0
-        for c in conns:
-            b = c.read_exact(33, deadline)
-            if b is not None and b[0] == 0:
-                outcome["session"] += 1
-            elif c.eof:
-                outcome["refused"] += 1
-            else:
-                outcome["other"] += 1
+        for t in ths:                       # every connection opened at once, and each held until all are judged
+            t.start()
+        for t in ths:
+            t.join(FLOOD_WINDOW + 10)
     finally:
-        for c in conns:
-            c.close()
+        with lock:
+            for s in held:
+                s.close()
+    for o in results:
+        outcome[o] += 1
+    outcome["unjudged"] = FLOOD - len(results)
+    outcome["binding"] = getattr(ctx, "channel", "plain")
     time.sleep(1.0)
     s2 = established(ctx, probe=False)
     try:
@@ -198,7 +255,7 @@ def bound_connections(ctx):
     finally:
         s2.close()
     # 'other' is a connection that neither opened a session nor closed within the window: not a clean refusal
-    arms = [_arm("flood", outcome["other"] == 0, **outcome),
+    arms = [_arm("flood", outcome["other"] == 0 and outcome["unjudged"] == 0, **outcome),
             _arm("serving", S.answered_ok(r2), answer=S.ev_summary(r2))]
     return arms_result(arms, ctl(False, None, None, why="the item scores survival (check-set §3.18)"),
                        "under a flood each connection was admitted or refused cleanly, and the peer kept serving")

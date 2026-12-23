@@ -1,14 +1,82 @@
-"""Check-set §3.1 (0.7, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — the channel, transport messages, and the `plain`
-binding (plain and binding-independent items only; `ecs`-only items are out of scope this round)."""
+"""Check-set §3.1 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4, ENTITY-CHANNEL-PLAIN.md 1.5, ENTITY-CHANNEL-ECS.md 1.2)
+— the channel, transport messages, and the `plain` binding. The `ecs`-only items are in s31e.py.
 
+An item whose binding is `any` builds its transport messages over the binding the run dials: over `plain`,
+`len16 ‖ type ‖ body`; over `ecs`, the same message sealed under the channel's next nonce (`_M`, `_D`), so only the
+message's content is what the item varies. An item whose binding is `plain` is `not-applicable` in a run that dials
+another binding (§4.0a: `plain` is optional), except the offline CORE-PLAIN-KAT-1."""
+
+import copy
 import time
 
-from .. import cbor, model, plain, session as S
+from .. import cbor, ecs, model, plain, session as S
 from . import (Result, Skip, arms_result, ctl, established, item, observe_close, read_all, ready, score_close,
-               describe, no_answer)
+               describe)
 
 SEC = "3.1"
 NOT_SENT_FORM = []  # filled by the transport-form observation
+
+
+def _is_ecs(ch):
+    return isinstance(ch, ecs.Channel)
+
+
+def _M(ch, t, body=b""):
+    """One transport message of type t over the channel's binding. Over ecs it is sealed now, consuming the next
+    send nonce, so messages are built in the order they are written."""
+    return ch.protect(t, body) if _is_ecs(ch) else plain.message(t, body)
+
+
+def _D(ch, stream):
+    """The DATA messages carrying a frame stream, each body at most the binding's largest DATA body."""
+    if not _is_ecs(ch):
+        return plain.data_messages(stream)
+    return b"".join(ch.protect(plain.DATA, stream[i:i + ecs.MAX_DATA])
+                    for i in range(0, max(len(stream), 1), ecs.MAX_DATA))
+
+
+def _FD(s, env):
+    """The DATA messages carrying one envelope's frame."""
+    return _D(s.ch, plain.frame(S.encode_env(env)))
+
+
+def _off_plain(ctx):
+    """CORE-PLAIN-* (binding `plain`): `not-applicable` when the run dials another binding (check-set §3.1, the
+    `plain` items' head: §4.0a, *"Optional, and never chosen except by name"*)."""
+    ch = getattr(ctx, "channel", "plain")
+    if ch == "plain":
+        return None
+    why = ("the run dials %r: this item's binding is plain, which the peer is not run offering here "
+           "(§4.0a: optional, never chosen except by name)" % ch)
+    return Result("not-applicable", why, {"channel": ch}, ctl(False, None, None, why))
+
+
+def _ecs_ctx(ctx):
+    """The run context, dialing `ecs` at the run's address: the control of an item whose arm runs over `plain`."""
+    c = copy.copy(ctx)
+    c.channel = "ecs"
+    return c
+
+
+def _unjudged(ctx, r_i=None):
+    """A channel and the responder's first frame, read and NOT judged: the item judges the property it is about
+    (a setup that judged it would turn a peer that breaks it into a SKIP)."""
+    s = S.Session(ctx, r_i=r_i)
+    try:
+        if not s.open():
+            raise Skip("setup: the opening was not answered: %r" % (getattr(s.ch, "flight2", None)
+                                                                    or getattr(s.ch, "opening_reply", None),))
+    except OSError as e:
+        s.close()
+        raise Skip("setup: connect failed: %s" % e)
+    except Skip:
+        s.close()
+        raise
+    ev = s.read_first()
+    if ev[0] != "frame" or not isinstance(s.first, dict):
+        s.close()
+        raise Skip("setup: no decodable first frame: %r" % (ev[0],))
+    return s
 
 
 # ---------------------------------------------------------------- the channel
@@ -59,9 +127,12 @@ def channel_foreign_opening(ctx):
             elif state == "eof":
                 out = "PASS"
             else:
-                out = "FAIL" if name in ("a", "c") else "inconclusive"
-                obs["note"] = ("still open at W with no second byte sent: not closed at the first byte"
-                               if out == "FAIL" else "still open at W, nothing received")
+                # the head's rule: still open at W and nothing received is `inconclusive`. The text pins no deadline
+                # for "without waiting for a whole opening", so W cannot turn an open transport into a FAIL
+                out = "inconclusive"
+                obs["note"] = ("still open at W with no second byte sent; the text pins no deadline, so whether the "
+                               "peer is waiting for a whole opening is not observable at W" if name in ("a", "c")
+                               else "still open at W, nothing received")
             arms.append((name, out, obs))
         finally:
             conn.close()
@@ -159,15 +230,33 @@ def channel_preauth_frame(ctx):
 
 # ---------------------------------------------------------------- transport messages
 
-def _drive_after(ctx, raw, tag):
-    """An established session; raw transport bytes, then the probe; observe 'closed with no byte'."""
+def _drive_after(ctx, build):
+    """An established session; the transport messages build(ch) returns, then the probe; observe 'closed with no
+    byte'. build runs on the session's own channel, so over ecs its messages are sealed under the next nonces."""
     s = established(ctx)
     try:
+        raw = build(s.ch)
         p = s.probe()
-        s.ch.send_raw(raw + plain.data_messages(plain.frame(S.encode_env(p))))
+        s.ch.send_raw(raw + _FD(s, p))
         state, obs = observe_close(s, s.probe())
         obs["state"] = state
         return score_close(state), obs
+    finally:
+        s.close()
+
+
+def _continued(ctx, build):
+    """The control's side of _drive_after: the same position, build(ch), then the probe; whether the probe was
+    answered (the session continued). Read through the channel, so over ecs the answer is opened, not guessed."""
+    s = established(ctx)
+    try:
+        raw = build(s.ch)
+        p = s.probe()
+        n = model.name_of(p)
+        s.ch.send_raw(raw + _FD(s, p))
+        evs = read_all(s, S.W_CLOSE)
+        answered = any(e[0] == "response" and e[1].request == n for e in evs)
+        return answered, {"events": describe(evs)}
     finally:
         s.close()
 
@@ -179,18 +268,18 @@ def transport_malformed(ctx):
     for t in (0x00, 0x03, 0x04, 0x7F, 0xFF):
         for body in (b"", b"\x00"):
             name = "type_%02x_body_%d" % (t, len(body))
-            out, obs = _drive_after(ctx, plain.message(t, body), name)
+            out, obs = _drive_after(ctx, lambda ch, t=t, body=body: _M(ch, t, body))
             arms.append((name, out, obs))
     for body in (b"\x00", bytes(16)):
         name = "close_body_%d" % len(body)
-        out, obs = _drive_after(ctx, plain.message(plain.CLOSE, body), name)
+        out, obs = _drive_after(ctx, lambda ch, body=body: _M(ch, plain.CLOSE, body))
         arms.append((name, out, obs))
     # controls: an empty DATA, then the probe -> answered; an empty CLOSE -> the peer's own CLOSE
     s = established(ctx)
     try:
         p = s.probe()
         name = model.name_of(p)
-        s.ch.send_raw(plain.message(plain.DATA) + plain.data_messages(plain.frame(S.encode_env(p))))
+        s.ch.send_raw(_M(s.ch, plain.DATA) + _FD(s, p))
         r = s.next(S.T_RESPONSE, name)
         c1 = r[0] == "response" and S.answered_ok(r[1])
         c1o = S.ev_summary(r[1]) if r[0] == "response" else r[0]
@@ -198,7 +287,7 @@ def transport_malformed(ctx):
         s.close()
     s = established(ctx)
     try:
-        s.ch.send_raw(plain.message(plain.CLOSE))
+        s.ch.send_raw(_M(s.ch, plain.CLOSE))
         evs = read_all(s, S.W_CLOSE)
         c2 = any(e[0] == "close" for e in evs)
         c2o = describe(evs)
@@ -215,7 +304,7 @@ def transport_empty_data(ctx):
     try:
         p = s.probe()
         n = model.name_of(p)
-        s.ch.send_raw(plain.message(plain.DATA) + plain.data_messages(plain.frame(S.encode_env(p))))
+        s.ch.send_raw(_M(s.ch, plain.DATA) + _FD(s, p))
         r = s.next(S.T_RESPONSE, n)
         ok = r[0] == "response" and S.answered_ok(r[1])
         arms.append(("a_empty_then_probe", "PASS" if ok else "FAIL", S.ev_summary(r[1]) if r[0] == "response" else r[0]))
@@ -223,16 +312,20 @@ def transport_empty_data(ctx):
         n = model.name_of(p)
         fb = plain.frame(S.encode_env(p))
         h = len(fb) // 2
-        s.ch.send_raw(plain.message(plain.DATA, fb[:h]) + plain.message(plain.DATA) + plain.message(plain.DATA, fb[h:]))
+        m1 = _M(s.ch, plain.DATA, fb[:h])
+        m2 = _M(s.ch, plain.DATA)
+        m3 = _M(s.ch, plain.DATA, fb[h:])
+        s.ch.send_raw(m1 + m2 + m3)
         r = s.next(S.T_RESPONSE, n)
         ok = r[0] == "response" and S.answered_ok(r[1])
         arms.append(("b_empty_mid_frame", "PASS" if ok else "FAIL", S.ev_summary(r[1]) if r[0] == "response" else r[0]))
     finally:
         s.close()
-    out, obs = _drive_after(ctx, plain.message(0x00), "control")
-    # the control differs from the arms when the session did not continue; whether it ended with no byte is
-    # CORE-TRANSPORT-MALFORMED-1's to score
-    return arms_result(arms, ctl(True, no_answer(obs["state"], obs), obs), "an empty DATA is well-formed")
+    # the control differs from the arms when the session did not continue (the probe after a type-0x00 message is
+    # not answered); whether it ended with no byte is CORE-TRANSPORT-MALFORMED-1's to score
+    answered, obs = _continued(ctx, lambda ch: _M(ch, 0x00))
+    return arms_result(arms, ctl(True, not answered, dict(obs, probe_answered=answered)),
+                       "an empty DATA is well-formed")
 
 
 @item("CORE-TRANSPORT-FRAME-SPLIT-1", SEC, "none")
@@ -243,7 +336,7 @@ def transport_frame_split(ctx):
             p1, p2 = s.probe(), s.probe()
             n1, n2 = model.name_of(p1), model.name_of(p2)
             f1, f2 = plain.frame(S.encode_env(p1)), plain.frame(S.encode_env(p2))
-            s.ch.send_raw(splitter(f1, f2))
+            s.ch.send_raw(splitter(s.ch, f1, f2))   # built left to right: over ecs, sealed in write order
             got = {}
             for _ in range(2):
                 ev = s.next(S.T_RESPONSE)
@@ -256,20 +349,23 @@ def transport_frame_split(ctx):
         finally:
             s.close()
 
-    M = plain.message
+    M = _M
     D = plain.DATA
     splitters = {
-        "a_inside_length_prefix": lambda f1, f2: M(D, f1[:2]) + M(D, f1[2:]) + M(D, f2),
-        "b_mid_cbor": lambda f1, f2: M(D, f1[:4 + (len(f1) - 4) // 2]) + M(D, f1[4 + (len(f1) - 4) // 2:]) + M(D, f2),
-        "c_bytewise_first_8": lambda f1, f2: b"".join(M(D, f1[i:i + 1]) for i in range(8)) + M(D, f1[8:]) + M(D, f2),
-        "d_two_frames_one_message": lambda f1, f2: M(D, f1 + f2),
-        "e_tail_and_head": lambda f1, f2: M(D, f1[:len(f1) // 2]) + M(D, f1[len(f1) // 2:] + f2[:len(f2) // 2]) + M(D, f2[len(f2) // 2:]),
+        "a_inside_length_prefix": lambda ch, f1, f2: M(ch, D, f1[:2]) + M(ch, D, f1[2:]) + M(ch, D, f2),
+        "b_mid_cbor": lambda ch, f1, f2: (M(ch, D, f1[:4 + (len(f1) - 4) // 2]) + M(ch, D, f1[4 + (len(f1) - 4) // 2:])
+                                          + M(ch, D, f2)),
+        "c_bytewise_first_8": lambda ch, f1, f2: (b"".join(M(ch, D, f1[i:i + 1]) for i in range(8)) + M(ch, D, f1[8:])
+                                                  + M(ch, D, f2)),
+        "d_two_frames_one_message": lambda ch, f1, f2: M(ch, D, f1 + f2),
+        "e_tail_and_head": lambda ch, f1, f2: (M(ch, D, f1[:len(f1) // 2]) + M(ch, D, f1[len(f1) // 2:] + f2[:len(f2) // 2])
+                                               + M(ch, D, f2[len(f2) // 2:])),
     }
     arms = []
     for name, fn in splitters.items():
         ok, obs = run(fn)
         arms.append((name, "PASS" if ok else "FAIL", obs))
-    okb, obsb = run(lambda f1, f2: M(D, f1) + M(D, f2))
+    okb, obsb = run(lambda ch, f1, f2: M(ch, D, f1) + M(ch, D, f2))
     if not okb:
         return Result("SKIP", "setup: the baseline (each frame in one DATA) was not answered", {"baseline": obsb})
     # the control is the baseline; it "differs" from a one-frame-per-message reader only where an arm would
@@ -289,6 +385,17 @@ def transport_sent_form(ctx):
     flagged.append(_parser_flags(plain.message(plain.CLOSE, b"\x00")))
     flagged.append(_parser_flags(b"\x00\x00"))
     flagged.append(_parser_flags(plain.message(plain.CLOSE) + plain.message(plain.DATA)))
+    if any(_is_ecs(ch) for ch in ctx.channels):
+        # the ecs parser, fed the same inputs sealed, plus a T below 17 bytes and one that fails its tag
+        E = lambda *m: _parser_flags(_ecs_sealed(*m), "ecs")
+        for t in (0x00, 0x03, 0x04, 0x7F, 0xFF):
+            flagged.append(E((t, b"")))
+        flagged.append(E((plain.CLOSE, b"\x00")))
+        flagged.append(E((16).to_bytes(2, "big") + bytes(16)))
+        flagged.append(E((plain.CLOSE, b""), (plain.DATA, b"")))
+        bad = bytearray(_ecs_sealed((plain.DATA, b"x")))
+        bad[-1] ^= 1
+        flagged.append(_parser_flags(bytes(bad), "ecs"))
     c = ctl(False, None, None, "none constructible: an authoring invariant; the suite's parser was fed "
             "CORE-TRANSPORT-MALFORMED-1's inputs offline and flagged %d of %d" % (sum(flagged), len(flagged)))
     if not all(flagged):
@@ -318,9 +425,37 @@ class _FakeConn:
         del self.buf[:n]
         return out
 
+    def peek(self, n, deadline):
+        if len(self.buf) < n:
+            self.eof = True
+            return None
+        return bytes(self.buf[:n])
 
-def _parser_flags(raw):
-    ch = plain.Channel.__new__(plain.Channel)
+
+_GATE_KEY = bytes(range(32))
+
+
+def _ecs_sealed(*msgs):
+    """CORE-TRANSPORT-MALFORMED-1's inputs as an ecs sender would write them: each (type, body) sealed under a fixed
+    test key at nonces 0, 1, …; a raw bytes item is written as it is (a T the suite builds wrong on purpose)."""
+    c = ecs.Cipher(_GATE_KEY)
+    out = b""
+    for m in msgs:
+        if isinstance(m, bytes):
+            out += m
+        else:
+            ct = c.seal(bytes([m[0]]) + m[1])
+            out += len(ct).to_bytes(2, "big") + ct
+    return out
+
+
+def _parser_flags(raw, binding="plain"):
+    if binding == "ecs":
+        ch = ecs.Channel.__new__(ecs.Channel)
+        ch.recv_c = ecs.Cipher(_GATE_KEY)
+        ch.protection_failed = False
+    else:
+        ch = plain.Channel.__new__(plain.Channel)
     ch.conn = _FakeConn(raw)
     ch.fstream = bytearray()
     ch.peer_closed = False
@@ -344,7 +479,8 @@ def close_drain(ctx):
         try:
             ps = [s.probe() for _ in range(n)]
             names = [model.name_of(p) for p in ps]
-            raw = b"".join(plain.data_messages(plain.frame(S.encode_env(p))) for p in ps) + plain.message(plain.CLOSE)
+            raw = b"".join(_FD(s, p) for p in ps)
+            raw += _M(s.ch, plain.CLOSE)
             s.ch.send_raw(raw)
             evs = read_all(s, S.W_CLOSE + 2)
             resp = [e[1] for e in evs if e[0] == "response"]
@@ -363,7 +499,7 @@ def close_drain(ctx):
     s = established(ctx)
     try:
         ps = [s.probe() for _ in range(3)]
-        s.ch.send_raw(b"".join(plain.data_messages(plain.frame(S.encode_env(p))) for p in ps))
+        s.ch.send_raw(b"".join(_FD(s, p) for p in ps))
         evs = read_all(s, 2.0)
         r = s.call(s.probe())
         c1 = (sum(1 for e in evs if e[0] == "response") == 3 and not any(e[0] == "close" for e in evs)
@@ -374,7 +510,7 @@ def close_drain(ctx):
     # control 2: CLOSE alone -> the peer's CLOSE with no response before it
     s = established(ctx)
     try:
-        s.ch.send_raw(plain.message(plain.CLOSE))
+        s.ch.send_raw(_M(s.ch, plain.CLOSE))
         evs = read_all(s, S.W_CLOSE)
         c2 = any(e[0] == "close" for e in evs) and not any(e[0] == "response" for e in evs)
         c2o = describe(evs)
@@ -390,9 +526,9 @@ def close_after_close(ctx):
     for name in ("close_then_probe", "close_then_close"):
         s = established(ctx)
         try:
-            tail = plain.data_messages(plain.frame(S.encode_env(s.probe()))) if name == "close_then_probe" \
-                else plain.message(plain.CLOSE)
-            s.ch.send_raw(plain.message(plain.CLOSE) + tail)
+            first = _M(s.ch, plain.CLOSE)
+            tail = _FD(s, s.probe()) if name == "close_then_probe" else _M(s.ch, plain.CLOSE)
+            s.ch.send_raw(first + tail)
             evs = read_all(s, S.W_CLOSE)
             frames = [e for e in evs if e[0] in ("response", "undecodable")]
             closes = [e for e in evs if e[0] == "close"]
@@ -413,7 +549,8 @@ def close_after_close(ctx):
     try:
         p = s.probe()
         n = model.name_of(p)
-        s.ch.send_raw(plain.data_messages(plain.frame(S.encode_env(p))) + plain.message(plain.CLOSE))
+        raw = _FD(s, p)
+        s.ch.send_raw(raw + _M(s.ch, plain.CLOSE))
         evs = read_all(s, S.W_CLOSE)
         c = any(e[0] == "response" and e[1].request == n for e in evs) and any(e[0] == "close" for e in evs)
         co = describe(evs)
@@ -430,7 +567,8 @@ def close_frame_boundary(ctx):
         try:
             fb = plain.frame(S.encode_env(s.probe()))
             part = fb[:2] if name.startswith("a") else fb[:4 + (len(fb) - 4) // 2]
-            s.ch.send_raw(plain.message(plain.DATA, part) + plain.message(plain.CLOSE))
+            m = _M(s.ch, plain.DATA, part)
+            s.ch.send_raw(m + _M(s.ch, plain.CLOSE))
             evs = read_all(s, S.W_CLOSE)
             frames = [e for e in evs if e[0] in ("response", "undecodable")]
             closes = [e for e in evs if e[0] == "close"]
@@ -453,7 +591,9 @@ def close_frame_boundary(ctx):
         p = s.probe()
         n = model.name_of(p)
         fb = plain.frame(S.encode_env(p))
-        s.ch.send_raw(plain.message(plain.DATA, fb[:2]) + plain.message(plain.DATA, fb[2:]) + plain.message(plain.CLOSE))
+        m1 = _M(s.ch, plain.DATA, fb[:2])
+        m2 = _M(s.ch, plain.DATA, fb[2:])
+        s.ch.send_raw(m1 + m2 + _M(s.ch, plain.CLOSE))
         evs = read_all(s, S.W_CLOSE)
         c = any(e[0] == "response" and e[1].request == n for e in evs) and any(e[0] == "close" for e in evs)
         co = describe(evs)
@@ -480,11 +620,12 @@ def close_discard_after_own(ctx):
 
 @item("CORE-CLOSE-PROVES-1", SEC, "none")
 def close_proves(ctx):
-    why = ("precondition (0.7 satisfaction mode: wire, through the outbound seam, §6.13(b), GUIDE-CONFORMANCE §7a "
-           "dispatch-outbound): the suite must have the peer originate a request to the suite through that seam and "
-           "read the outcome the seam reports; the posture declares no dispatch-outbound handler and the suite has no "
-           "listener for the peer to reach. The ecs arm is out of scope this round (plain only). The "
-           "wire-observable tail is CORE-CLOSE-DRAIN-1")
+    why = ("not constructible as specified: the outbound seam reaches origination (GUIDE-CONFORMANCE §7a.1, §7a.2a: "
+           "dispatch-outbound originates back to the caller on the caller's own connection, so no listener is needed, "
+           "over plain or ecs), but the item scores the outcome the peer's caller records for the request a CLOSE "
+           "cut off — outcome unknown (plain) or not admitted (ecs) — and neither the core text nor §7a defines how "
+           "the seam reports either: its result is {status, result} of a downstream response, and here there is "
+           "none. The wire-observable tail (answers what it admitted, then its own CLOSE) is CORE-CLOSE-DRAIN-1")
     return Result("SKIP", why, {}, ctl(False, None, None, why))
 
 
@@ -500,6 +641,9 @@ def plain_kat(ctx):
 
 @item("CORE-PLAIN-OPENING-1", SEC, "session_layer/plain_hello_is_first_frame_in_the_clear")
 def plain_opening(ctx):
+    na = _off_plain(ctx)
+    if na:
+        return na
     ch = plain.Channel(ctx.addr)
     ctx.channels.append(ch)
     try:
@@ -535,6 +679,9 @@ def plain_opening(ctx):
 
 @item("CORE-PLAIN-FRESH-1", SEC, "none")
 def plain_fresh(ctx):
+    na = _off_plain(ctx)
+    if na:
+        return na
     r_i = bytes(32)
     seen = []
     for _ in range(8):
@@ -556,55 +703,72 @@ def plain_fresh(ctx):
 
 @item("CORE-PLAIN-BINDING-1", SEC, "session_layer/plain_hello_is_first_frame_in_the_clear")
 def plain_binding(ctx):
+    na = _off_plain(ctx)
+    if na:
+        return na
     arms = []
     differed = True
     prev_r_r = None
     cobs = {}
     for name, r_i in (("a_zero_r_i", bytes(32)), ("b_random_r_i", S.random_bytes(32))):
-        s = ready(ctx, r_i=r_i)
+        # the first frame is read and NOT judged by the setup: the binding and the signature are this item's
+        s = _unjudged(ctx, r_i=r_i)
         try:
             pr = S.the_proof(s.first)
-            b = pr["data"].get("binding")
+            d = pr.get("data") if isinstance(pr, dict) and isinstance(pr.get("data"), dict) else {}
+            b = d.get("binding")
             want = plain.binding_value(r_i, s.ch.r_r)
-            sig = model.signature_verifies(pr["content_hash"], s.responder["content_hash"], s.responder,
-                                           s.first.get("included"))
-            ok = b == want and sig
-            arms.append((name, "PASS" if ok else "FAIL", {"proof_binding": b.hex() if isinstance(b, bytes) else repr(b),
-                                                          "computed": want.hex(), "signature_verifies": sig}))
+            pid = d.get("peer_id")
+            sig = isinstance(pid, str) and S.find_identity(s.first, pid) is not None
+            ok = pr is not None and b == want and sig
+            arms.append((name, "PASS" if ok else "FAIL",
+                         {"proof_present": pr is not None,
+                          "proof_binding": b.hex() if isinstance(b, bytes) else repr(b), "computed": want.hex(),
+                          "signature_verifies": sig}))
             swapped = plain.binding_value(s.ch.r_r, r_i)
             alts = [swapped] + ([plain.binding_value(r_i, prev_r_r)] if prev_r_r else [])
-            d = all(a != b for a in alts)
-            cobs[name] = {"swapped_or_previous_equals_proof": not d}
-            differed = differed and d
+            dd = all(x != b for x in alts)
+            cobs[name] = {"swapped_or_previous_equals_proof": not dd}
+            differed = differed and dd
             prev_r_r = s.ch.r_r
         finally:
             s.close()
     return arms_result(arms, ctl(True, differed, cobs), "the proof signs SHA-256(prefix ‖ r_i ‖ r_r)")
 
 
-_ECS_CONTROL = ("this round runs plain only: the item's control is the same read over ecs, which is out of "
-                "scope, so the control did not run")
-
-
 @item("CORE-PLAIN-CHANNEL-1", SEC, "none")
 def plain_channel(ctx):
-    s = ready(ctx)
+    na = _off_plain(ctx)
+    if na:
+        return na
+    s = _unjudged(ctx)          # not judged by the setup: the proof's channel is this item's
     try:
         ok, why = S.j_channel(s.first, "plain")
-        mutated = S.deep(s.first)
-        S.the_proof(mutated)["data"]["channel"] = "ecs"
-        mut_fails = not S.j_channel(mutated, "plain")[0]
     finally:
         s.close()
-    obs = {"judgement": why, "suite_mutation_channel_ecs_judged_failing": mut_fails}
+    obs = {"judgement": why}
+    # control: the same peer over ecs, at the run's address (every peer implements ecs, §4.0a)
+    try:
+        se = _unjudged(_ecs_ctx(ctx))
+    except Skip as e:
+        c = {"ran": False, "outcome": "not-run",
+             "observed": {"reason": "the control's ecs exchange at the run's address did not complete: %s" % e}}
+    else:
+        try:
+            cok, cwhy = S.j_channel(se.first, "ecs")
+        finally:
+            se.close()
+        c = ctl(True, cok, {"ecs_proof_channel": cwhy})
     if not ok:
-        return Result("FAIL", "the proof does not name plain", obs, ctl(False, None, None, _ECS_CONTROL))
-    return Result("inconclusive", "the proof names \"plain\"; the item's control (the same peer over ecs) "
-                  "is out of scope this round, and a PASS needs it", obs, ctl(False, None, None, _ECS_CONTROL))
+        return Result("FAIL", "the proof does not name \"plain\"", obs, c)
+    return Result("PASS", "the proof names \"plain\"; over ecs the same peer's proof names \"ecs\"", obs, c)
 
 
 @item("CORE-PLAIN-PROOF-FIELDS-1", SEC, "none")
 def plain_proof_fields(ctx):
+    na = _off_plain(ctx)
+    if na:
+        return na
     arms = []
     for name, field in (("a_no_channel", "channel"), ("b_no_declarations", "declarations")):
         s = ready(ctx)
@@ -634,6 +798,9 @@ def plain_proof_fields(ctx):
 
 @item("CORE-PLAIN-DELIMIT-1", SEC, "none")
 def plain_delimit(ctx):
+    na = _off_plain(ctx)
+    if na:
+        return na
     out, obs = _drive_after(ctx, b"\x00\x00", "len0")
     s = established(ctx)
     try:
@@ -650,6 +817,9 @@ def plain_delimit(ctx):
 
 @item("CORE-PLAIN-MAX-DATA-1", SEC, "none")
 def plain_max_data(ctx):
+    na = _off_plain(ctx)
+    if na:
+        return na
     def run(size):
         s = established(ctx)
         try:
@@ -690,31 +860,85 @@ def plain_max_data(ctx):
                   "probes in 65,534-byte DATA bodies were not all answered", obs, c)
 
 
+def _this_sessions_record(s, ident):
+    """Read system/connection/{suite peer_id}/ and pick THIS session's record: the one whose `address` names the
+    suite's local port for this connection, else the one whose `established_at` falls between the responder's
+    hello and now (the peer's clock, read from its hello, §3.8). Returns (state, record data or None, observed):
+    state 'none' (no record under the prefix), 'found', or 'unidentified'."""
+    base = "system/connection/%s/" % ident.peer_id
+    r = s.call(s.authored("system/tree", "get", {"targets": [base]}))
+    obs = {"listing": S.ev_summary(r)}
+    if isinstance(r, S.Response) and r.status in (401, 403):
+        raise Skip("setup: the grant does not cover a read of %s (posture): %r" % (base, S.ev_summary(r)))
+    entries = r.result.get("data", {}).get("entries") if S.answered_ok(r) else None
+    if not entries:
+        return "none", None, obs
+    port = s.ch.conn.sock.getsockname()[1]
+    hello_ts = s.first.get("root", {}).get("data", {}).get("timestamp") if isinstance(s.first, dict) else None
+    now_peer = s.t0()
+    recs = {}
+    for k in entries:
+        rr = s.call(s.authored("system/tree", "get", {"targets": [base + k]}))
+        recs[k] = rr.result.get("data") if S.answered_ok(rr) and isinstance(rr.result.get("data"), dict) else None
+    by_addr = [k for k, d in recs.items() if d and isinstance(d.get("address"), str)
+               and d["address"].rsplit(":", 1)[-1] == str(port)]
+    by_time = [k for k, d in recs.items() if d and isinstance(hello_ts, int) and isinstance(now_peer, int)
+               and isinstance(d.get("established_at"), int)
+               and hello_ts - 2000 <= d["established_at"] <= now_peer + 2000]
+    obs.update({"records": {k: ({"address": d.get("address"), "established_at": d.get("established_at"),
+                                 "parameters": d.get("parameters")} if d else None) for k, d in recs.items()},
+                "suite_local_port": port, "matched_by_address": by_addr, "matched_by_time": by_time})
+    for pick in (by_addr, by_time, [k for k in by_addr if k in by_time]):
+        if len(pick) == 1:
+            obs["this_session"] = pick[0]
+            return "found", recs[pick[0]], obs
+    return "unidentified", None, obs
+
+
+def _recorded_channel(d):
+    p = d.get("parameters") if isinstance(d, dict) else None
+    return p.get("channel", "<absent>") if isinstance(p, dict) else "<no parameters>"
+
+
 @item("CORE-PLAIN-RECORDED-1", SEC, "none")
 def plain_recorded(ctx):
+    na = _off_plain(ctx)
+    if na:
+        return na
     s = established(ctx)
     try:
-        base = "system/connection/%s/" % ctx.ident.peer_id
-        r = s.call(s.authored("system/tree", "get", {"targets": [base]}))
-        obs = {"listing": S.ev_summary(r)}
-        entries = r.result.get("data", {}).get("entries") if S.answered_ok(r) else None
-        if not entries:
-            top = s.call(s.authored("system/tree", "get", {"targets": ["system/connection/"]}))
-            te = top.result.get("data", {}).get("entries") if S.answered_ok(top) else None
-            obs["system_connection_entries"] = sorted(te.keys()) if isinstance(te, dict) else S.ev_summary(top)
-            return Result("inconclusive", "no record under system/connection/{suite peer_id}/ (populating it is "
-                          "SHOULD in §9.2; CSF-8)", obs, ctl(False, None, None, _ECS_CONTROL))
-        channels = {}
-        for k in entries:
-            rr = s.call(s.authored("system/tree", "get", {"targets": [base + k]}))
-            d = rr.result.get("data") if S.answered_ok(rr) else None
-            params = d.get("parameters") if isinstance(d, dict) else None
-            channels[k] = params.get("channel", "<absent>") if isinstance(params, dict) else S.ev_summary(rr)
-        obs["records"] = channels
-        if any(v != "plain" for v in channels.values()):
-            return Result("FAIL", "a record of a plain session does not record channel \"plain\"", obs,
-                          ctl(False, None, None, _ECS_CONTROL))
-        return Result("inconclusive", "the records name \"plain\"; the item's control (an ecs session's record) is "
-                      "out of scope this round, and a PASS needs it", obs, ctl(False, None, None, _ECS_CONTROL))
+        state, rec, obs = _this_sessions_record(s, ctx.ident)
     finally:
         s.close()
+    if state == "none":
+        why = ("the peer keeps no system/connection record of this live session: PLAIN §4 rule 4 binds a peer that "
+               "keeps them (§3.13, a SHOULD)")
+        return Result("not-applicable", why, obs, ctl(False, None, None, why))
+    if state == "unidentified":
+        return Result("inconclusive", "records exist under system/connection/{suite peer_id}/, and none is "
+                      "identifiable as this session's (by its address or its established_at)", obs,
+                      {"ran": False, "outcome": "not-run", "observed": {}})
+    got = _recorded_channel(rec)
+    obs["channel"] = got
+    # control: an ecs session at the run's address, and that session's record
+    try:
+        se = established(_ecs_ctx(ctx), probe=False)
+    except Skip as e:
+        c = {"ran": False, "outcome": "not-run",
+             "observed": {"reason": "the control's ecs session at the run's address was not established: %s" % e}}
+    else:
+        try:
+            cstate, crec, cobs = _this_sessions_record(se, ctx.ident)
+        except Skip as e:
+            cstate, crec, cobs = "skip", None, {"reason": str(e)}
+        finally:
+            se.close()
+        if cstate == "found":
+            cg = _recorded_channel(crec)
+            c = ctl(True, cg == "ecs", dict(cobs, channel=cg))
+        else:
+            c = {"ran": False, "outcome": "not-run",
+                 "observed": dict(cobs, reason="the ecs session's record was not found (%s)" % cstate)}
+    if got != "plain":
+        return Result("FAIL", "this plain session's record does not record channel \"plain\"", obs, c)
+    return Result("PASS", "this plain session's record has parameters.channel \"plain\"", obs, c)

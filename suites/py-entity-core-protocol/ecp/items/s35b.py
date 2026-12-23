@@ -3,18 +3,21 @@
 
 Names are the §3.5 head's: the peer; A, the suite's session identity (ctx.ident); G, the grant delivered to A at
 authenticate; P, a bound path G covers for system/tree:get; R, the honest request (an authored get of P with
-resource {targets: [P]}, the empty-params shape, author A, capability G, audience the peer, A's signature, and
-expires_at). Every response is also asserted signed by the peer. Every refusal arm records the two §4.11 failures
-separately (drop / bare close) through `refusal_obs`.
+resource {targets: [P]}, a system/tree/get-request params entity whose data is the empty map, author A, capability
+G, audience the peer, A's signature, and expires_at). Every response is also asserted signed by the peer. A refusal
+arm that receives no coded frame names which §4.11 failure it saw (drop / bare close) through `refusal_obs`;
+CORE-PREADMISSION-REFUSAL-1 scores the two separately (§9.5a).
 """
 
 import secrets
+import socket
 
 from .. import cbor, model, plain, session as S
-from ..chain import Seat
-from . import Result, Skip, arms_result, ctl, established, item, observe_close, read_all, describe
-from .s34 import clock_ok, known_target
-from .s35 import child_of_G, delegable, honest_R, narrowed, refusal_obs, tree_entry
+from ..chain import covers
+from . import Result, Skip, arms_result, ctl, established, item, read_all, describe
+from .s34 import clock_ok, known_target, wire_bytes
+from .s35 import (child_of_G, delegable, get_params, honest_R, narrowed, refusal_obs, resolving_patterns,
+                  tree_entry_covering)
 
 SEC = "3.5"
 
@@ -149,6 +152,70 @@ def foreign_entity(tag):
 
 # ---------------------------------------------------------------- CORE-PREADMISSION-REFUSAL-1
 
+def _failures(r):
+    """§4.11's two failures for one refusal arm, each scored on its own (§9.5a: *"Every arm fails on a silent drop AND
+    on a bare close, and the two MUST be scored separately"*): drop = no frame and no close within the deadline;
+    bare close = the session ended (EOF, or a CLOSE) with no coded frame. Returns (drop outcome, bare-close outcome)."""
+    ev = None if isinstance(r, S.Response) else r[0]
+    return ("FAIL" if ev == "timeout" else "PASS"), ("FAIL" if ev in ("eof", "close") else "PASS")
+
+
+def refusal_arms(name, r, ok, o):
+    """A refusal arm as three scored records: the coded frame (`name`), and the two §4.11 failures. The two failure
+    records share the arm's letter, so the arm's outcome is the worst of the three."""
+    drop, bare = _failures(r)
+    return [(name, "PASS" if ok else "FAIL", o),
+            (name + "__no_drop", drop, {"drop": drop == "FAIL"}),
+            (name + "__no_bare_close", bare, {"bare_close": bare == "FAIL"})]
+
+
+def declared_max_envelope(ctx):
+    """The peer's declared maximum envelope size (§4.10(a)), from the posture; None where it declares none."""
+    pos = ctx.posture or {}
+    for k in ("max_payload", "max_envelope_size", "max_payload_bytes"):
+        v = pos.get(k)
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v, k
+    return None, None
+
+
+def oversized_R(b, size):
+    """A copy of R whose encoded envelope is larger than `size` bytes: one extra, correctly keyed entity padded out."""
+    R = b.R()
+    base = len(cbor.encode(R))
+    x = model.entity("test/py-entity-core-protocol", {"pad": b"\x00" * max(0, size - base + 64)})
+    R["included"][x["content_hash"]] = x
+    return R
+
+
+def send_partial(s, part, close):
+    """`part` (a frame cut short: its length prefix declares more than follows) as one whole DATA transport message
+    of the session's binding, then either a CLOSE (the frame cut by a CLOSE) or the end of the suite's sending
+    direction of the transport, with no CLOSE (the transport ending mid-frame)."""
+    from .. import ecs
+    if s.channel == "ecs":
+        out = s.ch.protect(ecs.DATA, part) + (s.ch.protect(ecs.CLOSE) if close else b"")
+    else:
+        out = plain.message(plain.DATA, part) + (plain.message(plain.CLOSE) if close else b"")
+    s.ch.conn.send(out)
+    if not close:
+        try:
+            s.ch.conn.sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def serving(ctx):
+    """After an arm that may have ended the session: a fresh session's probe answered 200. A peer that crashed on
+    the arm's input does not pass the arm by having closed."""
+    try:
+        s2 = established(ctx)
+    except Skip as e:
+        return False, str(e)
+    s2.close()
+    return True, "a fresh session's probe was answered 200"
+
+
 @item("CORE-PREADMISSION-REFUSAL-1", SEC, "session_layer/session_preadmission_refusal_names_only_an_established_envelope")
 def preadmission_refusal(ctx):
     b = Bench(ctx, "preadm")
@@ -159,19 +226,29 @@ def preadmission_refusal(ctx):
         o = obs(r)
         if isinstance(r, S.Response) and r.code in ("non_canonical_ecf", "hash_mismatch"):
             o["note"] = "non_canonical_ecf and hash_mismatch are non-conformant on (a1): nothing was hashed"
-        arms.append(("a1_not_cbor", "PASS" if unnamed(r, 400, "invalid_request") else "FAIL", o))
+        arms += refusal_arms("a1_not_cbor", r, unnamed(r, 400, "invalid_request"), o)
         b.fresh()
         # (b) a canonical frame whose root is neither EXECUTE nor EXECUTE_RESPONSE; `request` not asserted
         notroot = model.make_envelope(S.empty_params())
         r = b.env(notroot)
-        ob = obs(r)
-        arms.append(("b_root_not_execute", "PASS" if isinstance(r, S.Response) and r.signed and r.status == 400
-                     and r.code == "invalid_request" else "FAIL", ob))
+        arms += refusal_arms("b_root_not_execute", r, isinstance(r, S.Response) and r.signed and r.status == 400
+                             and r.code == "invalid_request", obs(r))
         b.fresh()
-        # (c) larger than the peer's declared maximum envelope size: the declared value is posture data
-        arms.append(("c_over_declared_size", "SKIP", {"skip": "precondition: the peer's declared maximum envelope "
-                                                              "size (§4.10(a)) is not in the posture; the recommended "
-                                                              "16 MiB is not a bound to assume (the item)"}))
+        # (c) larger than the peer's declared maximum envelope size: the declared value is posture data, and the
+        # recommended 16 MiB is not a bound to assume (the item)
+        B, key = declared_max_envelope(ctx)
+        if B is None:
+            arms.append(("c_over_declared_size", "SKIP", {"skip": "precondition: the peer's declared maximum envelope "
+                                                                  "size (§4.10(a)) is not in the posture"}))
+        else:
+            big = oversized_R(b, B)
+            n = len(cbor.encode(big))
+            b.s.ch.send_frame(cbor.encode(big))
+            ev = b.s.next(60.0)
+            r = ev[1] if ev[0] == "response" else ev
+            arms += refusal_arms("c_over_declared_size", r, unnamed(r, 413, "payload_too_large"),
+                                 dict(obs(r), declared_max=B, declared_by=key, envelope_bytes=n))
+            b.fresh()
         # (d) the four mis-keyed inputs of the arm's own entry
         for name, mutate in _miskeyed(ctx, b):
             env = mutate()
@@ -179,7 +256,7 @@ def preadmission_refusal(ctx):
             o = obs(r)
             if isinstance(r, S.Response) and r.code == "non_canonical_ecf":
                 o["note"] = "400 non_canonical_ecf is non-conformant (§5.2a)"
-            arms.append(("d_" + name, "PASS" if unnamed(r, 400, "hash_mismatch") else "FAIL", o))
+            arms += refusal_arms("d_" + name, r, unnamed(r, 400, "hash_mismatch"), o)
             b.fresh()
         # (d) controls: (i)-(iii) R itself; (iv) R plus the same extra entity under its correct key
         R = b.R()
@@ -209,7 +286,7 @@ def preadmission_refusal(ctx):
         R = b.R()
         nR = model.name_of(R)
         b.s.sent[R["root"]["data"]["request_id"]] = nR
-        b.s.ch.send_raw(plain.data_messages(plain.frame(S.encode_env(R)) + plain.frame(b"\xff\xff\xff\xff")))
+        b.s.ch.conn.send(wire_bytes(b.s, S.encode_env(R)) + wire_bytes(b.s, b"\xff\xff\xff\xff"))
         evs = read_all(b.s, S.T_RESPONSE)
         resp = [x[1] for x in evs if x[0] == "response"]
         iR = next((i for i, x in enumerate(resp) if x.request == nR), None)
@@ -236,11 +313,11 @@ def preadmission_refusal(ctx):
         ctrl["f_refused_frame_alone"] = obs(rf)
     finally:
         b.close()
-    # (a2): a frame whose declared length exceeds the bytes sent, cut by a CLOSE: no byte (CORE-CLOSE-FRAME-BOUNDARY-1)
+    # (a2), the frame cut by a CLOSE: §4.0's malformed message, closed with no byte (CORE-CLOSE-FRAME-BOUNDARY-1)
     s = established(ctx)
     try:
         fb = plain.frame(S.encode_env(s.probe()))
-        s.ch.send_raw(plain.message(plain.DATA, fb[:4 + (len(fb) - 4) // 2]) + plain.message(plain.CLOSE))
+        send_partial(s, fb[:4 + (len(fb) - 4) // 2], close=True)
         evs = read_all(s, S.W_CLOSE)
         frames = [x for x in evs if x[0] in ("response", "undecodable")]
         closes = [x for x in evs if x[0] == "close"]
@@ -255,7 +332,33 @@ def preadmission_refusal(ctx):
             out = "FAIL"
     finally:
         s.close()
-    arms.insert(1, ("a2_cut_by_close", out, o))
+    alive, why = serving(ctx)
+    o["serving_afterwards"] = why
+    if out == "PASS" and not alive:
+        out = "FAIL"
+        o["note"] = "the peer did not serve a fresh session afterwards: a crash is not a close with no byte"
+    arms.append(("a2_cut_by_close", out, o))
+    # (a2), the transport ending mid-frame: the declared length exceeds the bytes that arrived, and the suite ends its
+    # sending direction of the transport with no CLOSE -> a best-effort coded 400 invalid_request, no `request`; the
+    # close that follows is forced. Drop and bare close are scored separately, as for every refusal arm.
+    s = established(ctx)
+    try:
+        fb = plain.frame(S.encode_env(s.probe()))
+        send_partial(s, fb[:4 + (len(fb) - 4) // 2], close=False)
+        evs = read_all(s, S.T_RESPONSE)
+    finally:
+        s.close()
+    resp = [x[1] for x in evs if x[0] == "response"]
+    coded = resp[0] if resp else None
+    last = evs[-1][0] if evs else "timeout"
+    ev_like = coded if coded is not None else (("close",) if any(x[0] == "close" for x in evs) else (last,))
+    o = {"events": describe(evs)}
+    alive, why = serving(ctx)
+    o["serving_afterwards"] = why
+    t_arms = refusal_arms("a2_transport_ends", ev_like, coded is not None and unnamed(coded, 400, "invalid_request"), o)
+    if not alive:
+        t_arms[0] = (t_arms[0][0], "FAIL", dict(o, note="the peer did not serve a fresh session afterwards"))
+    arms += t_arms
     differed = d_ok and S.answered_ok(rc) and isinstance(rf, S.Response)
     return arms_result(arms, ctl(True, differed, ctrl), "every refused frame answered with a coded, signed frame")
 
@@ -489,14 +592,20 @@ def wrapper_closed(ctx):
             nR = model.name_of(R)
             b.s.ch.send_frame(cbor.encode(cp))
             b.s.send(R)
-            evs = [b.s.next(S.T_RESPONSE) for _ in range(2)]
+            evs = []
+            for _ in range(2):
+                ev = b.s.next(S.T_RESPONSE)
+                evs.append(ev)
+                if ev[0] != "response":
+                    break
             resp = [e[1] for e in evs if e[0] == "response"]
-            first = resp[0] if resp else None
+            # matched by `request`, not by arrival order: §4.8 lets a peer process the two frames concurrently and
+            # §6.11 (b) routes responses irrespective of receive order. The copy's refusal names nothing; R's names R
+            refusal = next((x for x in resp if x.request is None), None)
             rR = next((x for x in resp if x.request == nR and x.status == 200), None)
-            refused = first is not None and unnamed(first, 400, "invalid_request")
+            refused = refusal is not None and unnamed(refusal, 400, "invalid_request")
             o = {"events": [e[1].summary() if e[0] == "response" else {"event": e[0]} for e in evs]}
-            if first is not None and first.request == nR and first.status == 200 and len(resp) == 2 and \
-                    resp[1].request == nR:
+            if len([x for x in resp if x.request == nR and x.status == 200]) == 2:
                 o["note"] = "the copy was answered 200 named R: a decode that drops the extra key"
             ok = refused and rR is not None and rR.signed and b.ok(rR, R)
             arms.append((name, "PASS" if ok else "FAIL", o))
@@ -637,7 +746,7 @@ def member_params_entity(ctx):
 def member_params_hash(ctx):
     b = Bench(ctx, "paramshash")
     try:
-        bad = dict(S.empty_params(), content_hash=b"\x00" + secrets.token_bytes(32))
+        bad = dict(get_params(), content_hash=b"\x00" + secrets.token_bytes(32))
         e = reroot(b.s, b.R(), ctx.ident, params=bad)
         r = b.env(e)
         b.fresh()
@@ -776,7 +885,7 @@ class LinkBench(Bench):
         super().__init__(ctx, tag)
         try:
             delegable(self.s)
-            self.entry = tree_entry(self.s, need_ops_wildcard=True)
+            self.entry = tree_entry_covering(self.s, "get", self.P)     # the children grant get on P only
             self.B = ctx.ident2
             self.grantee = grantee
             self.C, self.Csig = self.child(self.B.hash if grantee is None else grantee)
@@ -870,15 +979,19 @@ def dispatch_zero_grantee(ctx):
 def dispatch_unsupported_operation(ctx):
     b = Bench(ctx, "unsupop")
     try:
-        entry = tree_entry(b.s, need_ops_wildcard=True)
         op = "py-ecp-undefined-" + secrets.token_hex(4)
+        p = b.s.responder_peer_id
+        # §9.1: the row MUST be driven with a grant that COVERS the probed operation: handler, operation AND P
+        if not covers(b.s.token["data"], p, p, "system/tree", op, b.P):
+            raise Skip("precondition: G does not cover system/tree operation %s at P (%s), read from G: %r"
+                       % (op, b.P, b.s.token["data"].get("grants")))
         e = honest_R(b.s, b.P, operation=op)
         r = b.s.call(e)
         R = b.R()
         rc = b.s.call(R)
     finally:
         b.close()
-    o = dict(S.ev_summary(r), operation=op, grant_entry_operations=entry.get("operations"))
+    o = dict(S.ev_summary(r), operation=op)
     out = "PASS" if S.refused_as(r, 501, "unsupported_operation") else "FAIL"
     return Result(out, "an operation system/tree does not implement, under a covering grant: 501 unsupported_operation"
                   if out == "PASS" else "not 501 unsupported_operation named", o, ctl(True, b.ok(rc, R), S.ev_summary(rc)))
@@ -888,18 +1001,21 @@ def dispatch_unsupported_operation(ctx):
 def dispatch_handler_not_found(ctx):
     b = Bench(ctx, "nohandler")
     try:
-        idx = b.s.call(b.s.authored("system/tree", "get", {"targets": ["system/handler/"]}, S.empty_params(),
+        idx = b.s.call(b.s.authored("system/tree", "get", {"targets": ["system/handler/"]}, get_params(),
                                     expires_at=S.now_ms() + 3600 * 1000))
         if not (S.answered_ok(idx) and isinstance(idx.result.get("data"), dict)):
             raise Skip("precondition: the handler index (system/handler/) is not readable under G: %r" % (S.ev_summary(idx),))
         entries = idx.result["data"].get("entries")
         names = sorted(entries.keys()) if isinstance(entries, dict) else []
-        catch = [n for n in names if "*" in n]
+        uri = "py-ecp-nohandler-%s/x" % secrets.token_hex(4)
+        # not-applicable only where a registered pattern resolves the probe (§3.3: a catch-all, at which "no
+        # unregistered path exists"); a pattern such as `foo/*` does not, and leaves the row measured
+        catch = resolving_patterns(names, uri)
         if catch:
             return Result("not-applicable", "a catch-all is registered (§3.3 Exception — the total handler): %r" % catch,
-                          {"index": names}, ctl(False, None, None, "not run: the declared not-applicable condition"))
-        uri = "py-ecp-nohandler-%s/x" % secrets.token_hex(4)
-        e = b.s.authored(uri, "get", None, S.empty_params(), expires_at=S.now_ms() + 3600 * 1000)
+                          {"index": names, "probe_uri": uri},
+                          ctl(False, None, None, "not run: the declared not-applicable condition"))
+        e = b.s.authored(uri, "get", None, get_params(), expires_at=S.now_ms() + 3600 * 1000)
         r = b.s.call(e)
         R = b.R()
         rc = b.s.call(R)

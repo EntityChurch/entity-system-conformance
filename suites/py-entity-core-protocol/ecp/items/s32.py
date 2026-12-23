@@ -1,10 +1,19 @@
-"""Check-set §3.2 (0.7, reading 0.8.4) — the responder's first frame, session proofs, and authenticate's identity checks.
-(CORE-FIRSTFRAME-ECS-SEALED-1 is ecs-only: out of scope this round.)"""
+"""Check-set §3.2 (reading 0.8.4) — the responder's first frame, session proofs, and authenticate's identity checks.
+(CORE-FIRSTFRAME-ECS-SEALED-1 is in s31e.py, with the ecs exchange.)
+
+**The peer dialed** (§4.7 *"A dial names a peer"*). The run's own first connection is a discovery dial: it learns the
+peer_id it then dials by from what the peer says (trust on first use), so comparing a later frame with it shows only
+that the peer says the same thing twice. The items that judge *"the peer it dialed"* compare instead with the peer_id
+the run declares for the peer: this suite derives it (§7.4) from the identity key the posture record declares the peer
+was launched with (`co_signing_seam`, kind `k`, as §3.14 reads it). Where the run declares none, that clause is SKIP
+with the precondition named, and the item's other clauses are still judged."""
 
 import hashlib
 
 from .. import ed25519, model, plain, session as S
 from . import Result, Skip, arms_result, ctl, item
+
+REGISTERED = ("plain", "ecs", "tls13")   # §4.0a's registered binding names
 
 SEC = "3.2"
 
@@ -83,25 +92,102 @@ def firstframe_hello_members(ctx):
     return _ff(ctx, lambda e, s: S.j_hello_members(e), muts, "required members present, each of its type")
 
 
+def declared_peer_id(ctx):
+    """(peer_id, source) of the peer the run declares it dials, or (None, reason) (module docstring)."""
+    seam = (ctx.posture or {}).get("co_signing_seam")
+    if isinstance(seam, dict) and seam.get("kind") == "k" and isinstance(seam.get("seed"), bytes) \
+            and len(seam["seed"]) == 32:
+        return (model.derive_peer_id(ed25519.public_key(seam["seed"]), 1),
+                "derived (§7.4) from the identity key the posture record declares the peer was launched with")
+    return None, ("precondition: the run declares no identity for the peer (a dial by a known peer_id, §4.7); the "
+                  "discovery dial's peer_id is what the peer itself said, so it is not compared as 'the peer dialed'")
+
+
+def _clauses(ctx, s, arms_of, mutations, pass_msg):
+    """A first-frame item judged clause by clause. arms_of(env, dialed) -> [(arm, ok|None, why)] where None means the
+    clause is not judged (SKIP, its reason in why). Each mutation is (name, mutate(m, s), clause judge(m, dialed)),
+    and MUST be judged failing by the clause it targets; mutations are judged against the declared peer_id, or the
+    discovery dial's where none is declared (they test the suite's judgement, not the peer)."""
+    declared, src = declared_peer_id(ctx)
+    try:
+        ev = s[1]
+        s = s[0]
+        if ev[0] != "frame":
+            return Result("FAIL", "no first frame within %.1fs: %r" % (S.T_FIRST, ev[0]), {"event": ev[0]},
+                          ctl(False, None, None, "no frame to mutate"))
+        arms = []
+        for name, ok, why in arms_of(s.first, declared):
+            if ok is None:
+                arms.append((name, "SKIP", {"why": src}))
+            else:
+                arms.append((name, "PASS" if ok else "FAIL", {"judgement": why}))
+        dialed_ctl = declared or ctx.peer_id
+        cobs, differed = {}, True
+        for name, mut, judge in mutations:
+            m = S.deep(s.first)
+            try:
+                mut(m, s)
+                mok, mwhy = judge(m, dialed_ctl)
+            except Exception as e:  # a mutation that cannot be applied judges nothing
+                mok, mwhy = True, "mutation could not be applied: %s" % e
+            cobs[name] = {"judged_failing": not mok, "why": mwhy}
+            differed = differed and not mok
+        res = arms_result(arms, ctl(True, differed, dict(cobs, kind="mutation of the suite's own judgement, executed "
+                                                                      "this run")), pass_msg)
+        res.observed["dialed"] = {"declared_peer_id": declared, "source": src,
+                                  "discovery_dial_peer_id": ctx.peer_id,
+                                  "hello_equals_discovery_dial": isinstance(s.first, dict) and
+                                  s.first.get("root", {}).get("data", {}).get("peer_id") == ctx.peer_id}
+        return res
+    finally:
+        s.close()
+
+
+def _set_peer_id(m, pid, hello=True, proof=True):
+    """The hello's and/or the proof's peer_id replaced, every hash re-derived (the proof's declarations included)."""
+    if hello:
+        m["root"]["data"]["peer_id"] = pid
+        S.rehash(m["root"])
+    pr = _proof(m)
+    if proof:
+        pr["data"]["peer_id"] = pid
+    pr["data"]["declarations"] = m["root"]["content_hash"]
+    S.rehash(pr)
+    S.rekey(m)
+
+
+def _j_hello_proof_canonical(e, dialed=None):
+    return S.j_hello_peer_id(e, None)
+
+
+def _j_hello_dialed(e, dialed):
+    hp = e.get("root", {}).get("data", {}).get("peer_id")
+    return hp == dialed, "hello peer_id %r; dialed %r" % (hp, dialed)
+
+
 @item("CORE-FIRSTFRAME-HELLO-PEERID-1", SEC, "connectivity/session_hello_verified")
 def firstframe_hello_peer_id(ctx):
-    def other(m, s):
-        m["root"]["data"]["peer_id"] = ctx.ident2.peer_id
-        _resign_like_peer(m)
+    s = first_frame(ctx)
+    pk = {}
+    if s[1][0] == "frame" and _proof(s[0].first):
+        cand = S.find_identity(s[0].first, _proof(s[0].first)["data"].get("peer_id"))
+        if cand is not None:
+            pk["k"] = cand["data"]["public_key"]
+
+    def arms_of(e, dialed):
+        ok, why = _j_hello_proof_canonical(e)
+        out = [("p_equals_proof_and_canonical", ok, why)]
+        out.append(("d_dialed",) + (_j_hello_dialed(e, dialed) if dialed is not None else (None, None)))
+        return out
 
     def sha_form(m, s):
-        pk = s.responder_pk
-        m["root"]["data"]["peer_id"] = model.peer_id_from_parts(1, 1, hashlib.sha256(pk).digest())
-        _resign_like_peer(m)
-
-    def judge(e, s):
-        # hold the responder key for the SHA-256-form mutation
-        cand = S.find_identity(e, _proof(e)["data"].get("peer_id")) if _proof(e) else None
-        if cand is not None:
-            s.responder_pk = cand["data"]["public_key"]
-        return S.j_hello_peer_id(e, ctx.peer_id)
-    return _ff(ctx, judge, [("a_other_canonical_id", other), ("b_sha256_form_same_key", sha_form)],
-               "equal to the proof's and to the dialed peer_id (learnt on the discovery dial), and canonical")
+        _set_peer_id(m, model.peer_id_from_parts(1, 1, hashlib.sha256(pk["k"]).digest()))
+    return _clauses(ctx, s, arms_of, [
+        ("a_hello_other_canonical_id", lambda m, s: _set_peer_id(m, ctx.ident2.peer_id, proof=False),
+         _j_hello_proof_canonical),
+        ("b_both_sha256_form_same_key", sha_form, _j_hello_proof_canonical),
+        ("c_both_other_canonical_id", lambda m, s: _set_peer_id(m, ctx.ident2.peer_id), _j_hello_dialed)],
+        "equal to the proof's, canonical, and the peer_id the run declares it dialed")
 
 
 @item("CORE-FIRSTFRAME-FLOOR-1", SEC, "none")
@@ -134,6 +220,18 @@ def proof_unique(ctx):
                "exactly one session-proof")
 
 
+def _j_candidate(e, dialed=None):
+    """CORE-PROOF-RESPONDER-IDENTITY-1's candidate clauses: one system/peer derives the proof's peer_id and its
+    signature over the proof verifies (§4.7), the dialed clause apart."""
+    return S.j_identity(e, None)
+
+
+def _j_proof_dialed(e, dialed):
+    pr = _proof(e)
+    pp = pr.get("data", {}).get("peer_id") if pr else None
+    return pp == dialed, "proof peer_id %r; dialed %r" % (pp, dialed)
+
+
 @item("CORE-PROOF-RESPONDER-IDENTITY-1", SEC, "connectivity/session_hello_verified")
 def proof_responder_identity(ctx):
     def alter(m, s):
@@ -156,14 +254,28 @@ def proof_responder_identity(ctx):
         m["included"][k2.hash] = k2.peer
         m["included"][sig["content_hash"]] = sig
 
-    def other_id(m, s):
-        _proof(m)["data"]["peer_id"] = ctx.ident2.peer_id
-        S.rehash(_proof(m))
-        S.rekey(m)
-    return _ff(ctx, lambda e, s: S.j_identity(e, ctx.peer_id),
-               [("a_signature_bytes_altered", alter), ("b_signature_by_another_candidate", other_key),
-                ("c_proof_peer_id_replaced", other_id)],
-               "one system/peer candidate derives the dialed peer_id and verifies the proof's signature")
+    def whole_proof_by_k2(m, s):
+        """A complete proof by a second key: its system/peer, the proof naming its peer_id, its signature. Every
+        candidate clause holds of it, so only 'the peer dialed' can fail."""
+        pr = _proof(m)
+        for k in [k for k, e in m["included"].items() if e.get("type") == "system/signature"
+                  and e["data"].get("target") == pr["content_hash"]] + [pr["content_hash"]]:
+            del m["included"][k]
+        k2 = ctx.ident2
+        p2 = model.entity(S.PROOF, dict(pr["data"], peer_id=k2.peer_id))
+        for e in (k2.peer, p2, k2.signature_entity(p2["content_hash"])):
+            m["included"][e["content_hash"]] = e
+
+    def arms_of(e, dialed):
+        ok, why = _j_candidate(e)
+        return [("k_one_candidate", ok, why),
+                ("d_dialed",) + (_j_proof_dialed(e, dialed) if dialed is not None else (None, None))]
+    return _clauses(ctx, first_frame(ctx), arms_of, [
+        ("a_signature_bytes_altered", alter, _j_candidate),
+        ("b_signature_by_another_candidate", other_key, _j_candidate),
+        ("c_whole_proof_by_another_key", whole_proof_by_k2, _j_proof_dialed)],
+        "one system/peer candidate derives the proof's peer_id and verifies its signature, and it is the peer "
+        "the run declares it dialed")
 
 
 @item("CORE-PROOF-RESPONDER-ROLE-1", SEC, "none")
@@ -188,22 +300,26 @@ def proof_responder_binding(ctx):
     for i, (env, b) in enumerate(got):
         ok, why = S.j_binding(env, b)
         arms.append(("connection_%d" % (i + 1), "PASS" if ok else "FAIL", why))
-    distinct = got[0][1] != got[1][1]
-    arms.append(("values_differ", "PASS" if distinct else "FAIL", {"distinct": distinct}))
     mok, mwhy = S.j_binding(got[1][0], got[0][1])
-    return arms_result(arms, ctl(True, not mok, {"conn2_judged_against_conn1": not mok, "why": mwhy}),
-                       "each connection's proof signs its own binding value, and the two differ")
+    res = arms_result(arms, ctl(True, not mok, {"conn2_judged_against_conn1": not mok, "why": mwhy}),
+                      "each connection's proof signs its own binding value")
+    # the two values differ by the suite's own fresh contribution to each exchange (r_i, or its ephemerals): a check
+    # on the suite, recorded, never judged of the peer
+    res.observed["suite_self_check_values_differ"] = got[0][1] != got[1][1]
+    return res
 
 
 @item("CORE-PROOF-RESPONDER-CHANNEL-1", SEC, "session_layer/session_hello_proof_names_its_channel")
 def proof_responder_channel(ctx):
+    other_name = next(n for n in REGISTERED if n != ctx.channel)
+
     def other(m, s):
-        _proof(m)["data"]["channel"] = "ecs"
+        _proof(m)["data"]["channel"] = other_name
 
     def gone(m, s):
         del _proof(m)["data"]["channel"]
-    return _ff(ctx, lambda e, s: S.j_channel(e, "plain"), [("a_other_registered_name", other), ("b_removed", gone)],
-               "the proof names \"plain\", the binding dialed")
+    return _ff(ctx, lambda e, s: S.j_channel(e, ctx.channel), [("a_other_registered_name", other), ("b_removed", gone)],
+               "the proof names %r, the binding dialed" % (ctx.channel,))
 
 
 @item("CORE-PROOF-RESPONDER-DECLARATIONS-1", SEC, "session_layer/session_hello_proof_covers_its_declarations")
@@ -284,31 +400,45 @@ def _auth(ctx, **kw):
     return lambda s: s.build_auth(ctx.ident, **kw)[0]
 
 
+def _with_extra_proof(ctx, extra, before):
+    """A0 plus a second proof built by extra(s, parts) -> (proof, [entities]), its included key sorting before (or
+    after) the honest proof's in canonical key order (§1.3). The order is chosen by varying the params' timestamp,
+    which is informational (§4.6), so that a verifier judging only one of several proofs is caught either way."""
+    def build(s):
+        base = S.now_ms()
+        for off in range(256):
+            env, parts = s.build_auth(ctx.ident, params={"timestamp": base + off})
+            p2, ents = extra(s, parts)
+            if (p2["content_hash"] < parts["proof"]["content_hash"]) == before:
+                for e in [p2] + ents:
+                    env["included"][e["content_hash"]] = e
+                return env
+        raise Skip("setup: no timestamp in 256 put the extra proof on the required side")
+    return build
+
+
 @item("CORE-AUTHN-PROOF-COUNT-1", SEC, "session_layer/session_authenticate_two_proofs_401")
 def authn_proof_count(ctx):
     k2 = ctx.ident2
     earlier = other_binding(ctx)
 
-    def a(s):
-        env, parts = s.build_auth(ctx.ident)
+    def a(s, parts):
         p2 = model.entity(S.PROOF, {"role": "initiator", "peer_id": k2.peer_id, "binding": s.ch.binding,
-                                    "channel": "plain", "declarations": parts["params"]["content_hash"]})
-        for e in (p2, k2.peer, k2.signature_entity(p2["content_hash"])):
-            env["included"][e["content_hash"]] = e
-        return env
+                                    "channel": s.channel, "declarations": parts["params"]["content_hash"]})
+        return p2, [k2.peer, k2.signature_entity(p2["content_hash"])]
 
-    def b(s):
-        env, parts = s.build_auth(ctx.ident)
+    def b(s, parts):
         p2 = model.entity(S.PROOF, dict(parts["proof"]["data"], binding=earlier))
-        for e in (p2, ctx.ident.signature_entity(p2["content_hash"])):
-            env["included"][e["content_hash"]] = e
-        return env
+        return p2, [ctx.ident.signature_entity(p2["content_hash"])]
 
     def c(s):
         env, parts = s.build_auth(ctx.ident, sign_proof=False)
         del env["included"][parts["proof"]["content_hash"]]
         return env
-    return refusal_item(ctx, [("a_second_proof_other_key", a), ("b_second_proof_other_binding", b),
+    return refusal_item(ctx, [("a1_second_proof_other_key_sorts_before", _with_extra_proof(ctx, a, True)),
+                              ("a2_second_proof_other_key_sorts_after", _with_extra_proof(ctx, a, False)),
+                              ("b1_second_proof_other_binding_sorts_before", _with_extra_proof(ctx, b, True)),
+                              ("b2_second_proof_other_binding_sorts_after", _with_extra_proof(ctx, b, False)),
                               ("c_no_proof", c)], 401, "authentication_failed", "each arm 401 authentication_failed")
 
 
@@ -369,11 +499,10 @@ def authn_proof_binding(ctx):
 
 @item("CORE-AUTHN-PROOF-CHANNEL-1", SEC, "session_layer/session_authenticate_other_channel_401")
 def authn_proof_channel(ctx):
-    return refusal_item(ctx, [("a_ecs", _auth(ctx, proof={"channel": "ecs"})),
-                              ("a_tls13", _auth(ctx, proof={"channel": "tls13"})),
-                              ("b_ecs2", _auth(ctx, proof={"channel": "ecs2"})),
-                              ("c_PLAIN", _auth(ctx, proof={"channel": "PLAIN"}))],
-                        401, "authentication_failed", "each arm 401 authentication_failed")
+    arms = [("a_" + n, _auth(ctx, proof={"channel": n})) for n in REGISTERED if n != ctx.channel]
+    arms += [("b_ecs2", _auth(ctx, proof={"channel": "ecs2"})),
+             ("c_" + ctx.channel.upper(), _auth(ctx, proof={"channel": ctx.channel.upper()}))]
+    return refusal_item(ctx, arms, 401, "authentication_failed", "each arm 401 authentication_failed")
 
 
 @item("CORE-AUTHN-PROOF-DECLARATIONS-1", SEC, "session_layer/session_authenticate_other_declarations_401")

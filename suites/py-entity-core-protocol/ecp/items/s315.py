@@ -12,8 +12,9 @@ from ..chain import Seat
 from . import Result, Skip, arms_result, ctl, item
 
 SEC = "3.15"
-# Arms an open reading widens (check-set CSF-115): the arm is also scored against REF', the REF with the values of
-# `root` and `included` typed `core/entity` as the core's §3.1 types them, and a match is recorded as that reading
+# Arms an open finding holds (check-set CSF-115): the arm is also compared with REF′, the REF with the values of
+# `root` and `included` typed `core/entity` as the core's §3.1 types them. REF′ is no document's definition, so a
+# match to it alone is `inconclusive`, recorded as that reading, never PASS
 HELD = {"core/envelope": "CSF-115"}
 CORE_ENTITY_FIELDS = ("root", "included")
 
@@ -56,32 +57,80 @@ def _published(r, name):
 
 
 def _against(res, refs, peer_lookup=None, ref_lookup=None):
-    """CORE-TYPE-FLOOR-DEFINITION-1 expect (i)-(iv) for one answer against a list of REFs: (outcome, observed)."""
+    """CORE-TYPE-FLOOR-DEFINITION-1 expect (i)-(iv) for one answer against a list of REFs, each (source, D, hash,
+    held): `held` names the open finding under which that REF is a reading and not the text's definition (REF′,
+    CSF-115). A match to a held REF alone, or an answer (ii) leaves open, is `inconclusive`, never PASS.
+    Returns (outcome, observed)."""
     h, d = res.get("content_hash"), res.get("data")
-    for src, ref, rh in refs:
+    name = d.get("name") if isinstance(d, dict) else None
+    held_hit, open_hit, best = None, None, None
+    # (i) the content hash
+    for src, ref, rh, held in refs:
         if h == rh:
-            return "PASS", {"matched": src, "content_hash": h}
-    best = None
-    for src, ref, rh in refs:
+            if not held:
+                return "PASS", {"matched": src, "rule": "i", "content_hash": h}
+            held_hit = held_hit or {"matched": src, "rule": "i", "held_by": held}
+    # (ii) only top-level members added that are not type-defining (§2.10)
+    for src, ref, rh, held in refs:
         kind, what = typedefs.compare(d, ref)
         if kind == "tolerated":
-            return "PASS", {"matched": src, "tolerated": what, "content_hash": h, "reference_hash": rh}
-        best = best or (src, what, rh)
-    if peer_lookup and ref_lookup:
-        name = d.get("name") if isinstance(d, dict) else None
+            if not held:
+                return "PASS", {"matched": src, "rule": "ii", "tolerated": what, "content_hash": h,
+                                "reference_hash": rh}
+            held_hit = held_hit or {"matched": src, "rule": "ii", "held_by": held, "tolerated": what}
+        elif kind == "open" and not held:
+            open_hit = open_hit or {"against": src, "open": what, "reference_hash": rh}
+        if not held and best is None:
+            best = (src, what, rh)
+    best = best or (refs[0][0], ["no REF read"], refs[0][2])
+    # (iii) structural compatibility (§12.2): the answer's OWN definition, its parents read from the peer
+    if peer_lookup and ref_lookup and isinstance(name, str):
         try:
-            mine = typedefs.structural(typedefs.resolve(name, peer_lookup))
-            for src, ref, rh in refs:
-                if ref.get("name") != name:
-                    continue
-                theirs = typedefs.structural(typedefs.resolve(name, lambda n: ref if n == name else ref_lookup(n)))
-                if mine == theirs:
-                    return "PASS", {"matched": src, "structurally_compatible": True, "differences": best[1],
-                                    "content_hash": h, "reference_hash": rh}
+            mine = typedefs.structural(typedefs.resolve(name, lambda n: d if n == name else peer_lookup(n)))
         except ValueError as e:
-            best = (best[0], best[1] + ["resolution: %s" % e], best[2])
+            mine = None
+            best = (best[0], list(best[1]) + ["resolution: %s" % e], best[2])
+        for src, ref, rh, held in (refs if mine is not None else ()):
+            if ref.get("name") != name:
+                continue
+            try:
+                theirs = typedefs.structural(typedefs.resolve(name, lambda n: ref if n == name else ref_lookup(n)))
+            except ValueError:
+                continue
+            if mine == theirs:
+                if not held:
+                    return "PASS", {"matched": src, "rule": "iii", "structurally_compatible": True,
+                                    "differences": best[1], "content_hash": h, "reference_hash": rh}
+                held_hit = held_hit or {"matched": src, "rule": "iii", "held_by": held}
+    if held_hit is not None:
+        return "inconclusive", dict(held_hit, content_hash=h, reason="matches only a reading an open finding holds "
+                                    "(%s), never the text's definition" % held_hit["held_by"])
+    if open_hit is not None:
+        return "inconclusive", dict(open_hit, content_hash=h, reason="differs only in optional fields, or in a "
+                                    "field's optional or default, which (iii) does not reconcile: no passage admits "
+                                    "it as the type's definition, and §2.10 leaves the entities it admits undecided")
     return "FAIL", {"against": best[0], "differences": best[1], "content_hash": h, "reference_hash": best[2],
                     "data": d}
+
+
+PROBE_TYPE = "cnf-probe/undefined"
+
+
+def _mutations(data, ref):
+    """CORE-TYPE-FLOOR-DEFINITION-1 negative control: the answer for N, changed in the ways a permissive comparison
+    would let through, each re-hashed so (i) cannot match a stale hash. Every one MUST come out FAIL."""
+    out = []
+    fields = data.get("fields") if isinstance(data.get("fields"), dict) else {}
+    req = [k for k, v in sorted((ref.get("fields") or {}).items())
+           if isinstance(v, dict) and "type_ref" in v and v.get("optional") is not True and k in fields]
+    if req:
+        f = dict(fields)
+        f[req[0]] = dict(f[req[0]], type_ref=PROBE_TYPE) if isinstance(f[req[0]], dict) else {"type_ref": PROBE_TYPE}
+        out.append(("type_ref_changed:" + req[0], dict(data, fields=f)))
+    out.append(("required_field_added", dict(data, fields=dict(fields, cnf_probe={"type_ref": "primitive/string"}))))
+    out.append(("extends_added", dict(data, extends=PROBE_TYPE)))
+    return [(k, {"type": "system/type", "data": m, "content_hash": model.content_hash("system/type", m)})
+            for k, m in out]
 
 
 def _floor():
@@ -165,22 +214,31 @@ def type_floor_definition(ctx):
         def ref_lookup(x):
             return refs[x][0][1] if refs.get(x) else None
 
+        def refs_of(n):
+            rs = [(src, ref, rh, None) for src, ref, rh in refs[n]]
+            if n in HELD:
+                rs += [("%s, the core's §3.1 field types (REF′)" % src, d2, model.content_hash("system/type", d2),
+                        HELD[n]) for src, ref, _ in refs[n] for d2 in [_as_core_entity(ref)]]
+            return rs
+
         for n in names:
             if n not in answers:
                 continue
-            rs = refs[n]
-            if n in HELD:
-                rs = rs + [("%s, the core's §3.1 field types (%s)" % (src, HELD[n]), d2, model.content_hash("system/type", d2))
-                           for src, ref, _ in refs[n] for d2 in [_as_core_entity(ref)]]
-            out, o = _against(answers[n], rs, peer_lookup, ref_lookup)
+            out, o = _against(answers[n], refs_of(n), peer_lookup, ref_lookup)
             arms.append((n, out, o))
-        # the control: each answer against the next floor name's REF comes out FAIL
-        same = []
-        for i, n in enumerate(names):
-            m = names[(i + 1) % len(names)]
-            if n in answers and refs[m] and _against(answers[n], refs[m], peer_lookup, ref_lookup)[0] != "FAIL":
-                same.append("%s against REF(%s)" % (n, m))
-        control = (ctl(True, not same, {"compared": len(answers), "not_failing": same}) if answers
+
+        # the control: each answer, changed the ways a permissive comparison would let through, comes out FAIL
+        def control_lookup(x):
+            return None if x.startswith("cnf-probe/") else peer_lookup(x)
+        same, tried = [], 0
+        for n in names:
+            if n not in answers:
+                continue
+            for what, mutated in _mutations(answers[n].get("data") or {}, refs[n][0][1]):
+                tried += 1
+                if _against(mutated, refs_of(n), control_lookup, ref_lookup)[0] != "FAIL":
+                    same.append("%s: %s" % (n, what))
+        control = (ctl(True, not same, {"mutations_compared": tried, "not_failing": same}) if answers
                    else ctl(False, None, None, why="no floor type was published as a system/type to compare"))
         return arms_result(arms, control, "every floor type is the definition the text gives",
                            "floor types not the text's definition: ")

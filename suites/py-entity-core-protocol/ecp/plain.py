@@ -106,6 +106,14 @@ class Conn:
         del self.buf[:n]
         return out
 
+    def peek(self, n, deadline):
+        """The first n buffered bytes, reading until they are in, WITHOUT consuming them; None on EOF or timeout
+        (the buffer is left as it was, so a later read resumes at the same byte)."""
+        while len(self.buf) < n:
+            if not self._fill(deadline):
+                return None
+        return bytes(self.buf[:n])
+
     def wait_eof(self, deadline):
         """Wait until EOF or deadline. Returns ('eof'|'timeout', extra_bytes)."""
         while not self.eof:
@@ -175,18 +183,29 @@ class Channel:
         return self.conn.send(b)
 
     def _pump(self, deadline):
-        """Read one transport message. Returns 'data', 'close', 'eof', 'timeout' or 'malformed'."""
-        hdr = self.conn.read_exact(2, deadline)
+        """Read one transport message. Returns 'data', 'close', 'eof', 'timeout' or 'malformed'.
+        Nothing is consumed until the whole message is in: a deadline that falls mid-message leaves the header in the
+        buffer, and a message is recorded as truncated only when the stream ends inside it."""
+        hdr = self.conn.peek(2, deadline)
         if hdr is None:
+            if self.conn.eof and self.conn.buf:
+                self.malformed.append("truncated transport message")
+                self.conn.buf.clear()
             return "eof" if self.conn.eof else "timeout"
         n = int.from_bytes(hdr, "big")
         if n == 0:
+            del self.conn.buf[:2]
             self.malformed.append("len16 = 0")
             return "malformed"
-        m = self.conn.read_exact(n, deadline)
-        if m is None:
-            self.malformed.append("truncated transport message")
-            return "eof" if self.conn.eof else "timeout"
+        whole = self.conn.peek(2 + n, deadline)
+        if whole is None:
+            if self.conn.eof:
+                self.malformed.append("truncated transport message")
+                self.conn.buf.clear()
+                return "eof"
+            return "timeout"
+        del self.conn.buf[:2 + n]
+        m = whole[2:]
         self.messages_seen += 1
         if self.peer_closed:
             self.after_close_bytes += 2 + n

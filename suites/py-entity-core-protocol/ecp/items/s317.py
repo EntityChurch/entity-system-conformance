@@ -113,6 +113,12 @@ def _code(r, status, code=None):
     return S.refused_as(r, status, code)
 
 
+def _answer(summary):
+    """What a control compares: the answer's status and code, never its request name (which always differs)."""
+    return (summary.get("status"), summary.get("code")) if isinstance(summary, dict) and "status" in summary \
+        else ("event", summary.get("event") if isinstance(summary, dict) else summary)
+
+
 def _is_entity(r, ent):
     res = _res(r)
     return S.answered_ok(r) and res.get("type") == ent["type"] and res.get("data") == ent["data"] and \
@@ -155,7 +161,12 @@ def tree_listing(ctx):
             fetched[k] = S.answered_ok(rf) and _res(rf).get("content_hash") == e.get("hash")
         rroot = t.get("")
         re_ = _data(rroot).get("entries")
+        # joined to no check: `entries` is a map_of `system/tree/listing-entry`, a value field, sent as the bare
+        # record; ENTITY-NATIVE-TYPE-SYSTEM.md §2.8: "Implementations MUST NOT wrap primitive or named-type values as
+        # entity envelopes"
+        wrapped = [k for k in (keys or []) if not isinstance(ent[k], dict) or "type" in ent[k]]
         arms = [_arm("list", listing and keys == ["a", "b"], keys=keys, answer=_s(r)),
+                _arm("entry_shape", listing and bool(keys) and not wrapped, wrapped_or_not_a_map=wrapped),
                 _arm("keys_relative", listing and all(not str(k).startswith("/") for k in keys), keys=keys),
                 _arm("no_leak", listing and all(isinstance(k, str) and "/" not in k and k != t.p for k in keys),
                      keys=keys),
@@ -194,8 +205,9 @@ def tree_path_write(ctx):
         arms.append(_arm("put_total", _code(r1, 400, "invalid_path") and S.answered_ok(r2), put=_s(r1), after=_s(r2)))
         g1 = t.get(W + "/a\u0001b")
         g2 = t.get("system/type/primitive/string")
-        arms.append(_arm("get_total", _code(g1, 400) and S.answered_ok(g2), get=_s(g1), after=_s(g2)))
-        return arms_result(arms, ctl(True, obs["u85"] != obs["c01"], {"u85": obs["u85"], "c01": obs["c01"]}),
+        arms.append(_arm("get_total", _code(g1, 400, "invalid_path") and S.answered_ok(g2), get=_s(g1), after=_s(g2)))
+        return arms_result(arms, ctl(True, _answer(obs["u85"]) != _answer(obs["c01"]),
+                                     {"u85": obs["u85"], "c01": obs["c01"]}),
                            "a tree write refuses an invalid path 400 invalid_path and admits every other")
     finally:
         t.close()
@@ -212,19 +224,32 @@ def tree_path_classify(ctx):
         g_local = t.get("/%s/%s" % (t.p, rel))
         g_x = t.get("/" + rel)
         relative_ok = S.answered_ok(rp) and _is_entity(g_local, t.E1) and not _is_entity(g_x, t.E1)
-        cx, cinc = t.child(t.G, [{"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/data/*" % X]},
-                                  "operations": {"include": ["put"]}}], check=False)
+        # C-X MUST attenuate G (§5.6), or a 403 would be the chain's attenuation step and not the path's
+        # classification (§4.7's order): where it does not, the denied arm is SKIP, named
+        try:
+            cx, cinc = t.child(t.G, [{"handlers": {"include": ["system/tree"]},
+                                      "resources": {"include": ["/%s/data/*" % X]},
+                                      "operations": {"include": ["put"]}}], check=True)
+        except Skip as e:
+            cx, cinc, why = None, None, str(e)
         relw = "%s/data/w-%s" % (X, secrets.token_hex(3))
-        rd = t.put(relw, t.E2, cap=(cx, t.G_inc + cinc))
-        d_local, d_x = t.get("/%s/%s" % (t.p, relw)), t.get("/" + relw)
-        denied_ok = _code(rd, 403, "capability_denied") and not _is_entity(d_local, t.E2) and not _is_entity(d_x, t.E2)
+        if cx is not None:
+            rd = t.put(relw, t.E2, cap=(cx, t.G_inc + cinc))
+            d_local, d_x = t.get("/%s/%s" % (t.p, relw)), t.get("/" + relw)
+            denied_ok = _code(rd, 403, "capability_denied") and not _is_entity(d_local, t.E2) and \
+                not _is_entity(d_x, t.E2)
+            denied = _arm("denied", denied_ok, put=_s(rd), get_local=_s(d_local), get_absolute_x=_s(d_x))
+        else:
+            rd = None
+            denied = ("denied", "SKIP", {"skip": "C-X is not a subset of G: " + why})
         dec = model.decode_peer_id(t.p)
         arms = [_arm("relative", relative_ok, put=_s(rp), get_local=_s(g_local), get_absolute_x=_s(g_x)),
-                _arm("denied", denied_ok, put=_s(rd), get_local=_s(d_local), get_absolute_x=_s(d_x)),
+                denied,
                 _arm("peer_id", dec is not None, peer_id=t.p,
                      decoded=None if dec is None else [dec[0], dec[1], len(dec[2])])]
-        return arms_result(arms, ctl(True, _s(rp).get("status") != _s(rd).get("status"),
-                                     {"relative": _s(rp), "denied": _s(rd)}),
+        control = (ctl(True, _s(rp).get("status") != _s(rd).get("status"), {"relative": _s(rp), "denied": _s(rd)})
+                   if rd is not None else ctl(False, None, None, why="the denied arm did not run: " + why))
+        return arms_result(arms, control,
                            "a path with no leading / is the local peer's, whatever its first segment")
     finally:
         t.close()
@@ -262,10 +287,20 @@ def tree_delete(ctx):
         rg = t.get(L + "/a")
         rl = t.get(L + "/")
         ent = _data(rl).get("entries")
+        keys = sorted(ent) if isinstance(ent, dict) else None
+        # CSF-116: §9.5a's vector omits the path; the type system calls a marker bound by `put` "undefined
+        # application-level behavior" and §6.3 states no omission by type. A listing that still names `a` is the
+        # contested outcome, inconclusive; one that omits it, or that loses `b` or is no listing, is decided
+        if isinstance(ent, dict) and "b" in ent:
+            listing = ("PASS" if "a" not in ent else "inconclusive",
+                       {"keys": keys} if "a" not in ent else
+                       {"keys": keys, "reason": "CSF-116: the listing names the marker's path, which §9.5a's vector "
+                                                "omits and the type system leaves undefined"})
+        else:
+            listing = ("FAIL", {"keys": keys, "answer": _s(rl)})
         arms = [_arm("put", S.answered_ok(rp), answer=_s(rp)),
                 _arm("get", S.answered_ok(rg) and _res(rg).get("content_hash") == M["content_hash"], answer=_s(rg)),
-                _arm("listing", isinstance(ent, dict) and "a" not in ent and "b" in ent,
-                     keys=sorted(ent) if isinstance(ent, dict) else None)]
+                ("listing",) + listing]
         return arms_result(arms, ctl(True, isinstance(before, dict) and "a" in before,
                                      {"listing_before": sorted(before) if isinstance(before, dict) else None}),
                            "a deletion marker replaces the entity and the listing omits the path")
@@ -377,7 +412,7 @@ def tree_put_canonical(ctx):
             ok = S.answered_ok(r) if k == "control" else (isinstance(r, S.Response) and r.signed and r.status == 400
                                                           and r.code == "non_canonical_ecf")
             arms.append(_arm(k, ok, answer=obs[k]))
-        return arms_result(arms, ctl(True, obs["control"] != obs["nonminimal"],
+        return arms_result(arms, ctl(True, _answer(obs["control"]) != _answer(obs["nonminimal"]),
                                      {"control": obs["control"], "nonminimal": obs["nonminimal"]}),
                            "a put whose entity is CBOR that is not canonical ECF is 400 non_canonical_ecf")
     finally:

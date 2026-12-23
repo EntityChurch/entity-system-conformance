@@ -8,7 +8,7 @@ system/handler/{P} with manifest {name: "cnf-h", operations: {noop: {}}, express
 
 import secrets
 
-from .. import model, session as S
+from .. import ed25519, model, session as S
 from ..chain import Seat
 from . import Result, Skip, arms_result, ctl, item
 
@@ -84,6 +84,12 @@ def handler_bootstrap(ctx):
             missing = [n for n in io if not _type_published(t, n, types)]
             arms.append(_arm(h + "_io_types_valid", isinstance(opm, dict) and not missing, None,
                              io_types=io, not_published=missing))
+            # joined to no check: §3.7 registers the output types too
+            oo = sorted({spec.get("output_type") for spec in (opm.values() if isinstance(opm, dict) else ())
+                         if isinstance(spec, dict) and isinstance(spec.get("output_type"), str)})
+            omissing = [n for n in oo if not _type_published(t, n, types)]
+            arms.append(_arm(h + "_output_types", isinstance(opm, dict) and not omissing, None,
+                             output_types=oo, not_published=omissing))
             rd = t.tree_get(x)
             dd = _data(rd)
             arms.append(_arm(h + "_dispatch_entity", S.answered_ok(rd) and bool(_res(rd)), rd))
@@ -129,6 +135,20 @@ def _need(area):
             ("system/handler", "unregister", "system/handler/" + area + "/h"))
 
 
+def _signed_at_pointer(r, g, p_entity):
+    """§3.5, a signature found at a pointer: "At a pointer no field of the entity is compared, its `type` included
+    … the bytes verify over H under B's key or they do not." The entity read at system/signature/{hex(g)} carries
+    `signature` bytes that verify over g under p's key (§6.2: the grant "MUST be signed by the local peer's keypair")."""
+    if not S.answered_ok(r):
+        return False
+    sig = _data(r).get("signature")
+    pd = p_entity.get("data") if isinstance(p_entity, dict) else None
+    if not isinstance(sig, bytes) or not isinstance(pd, dict) or pd.get("key_type") != "ed25519" \
+            or not isinstance(pd.get("public_key"), bytes):
+        return False
+    return ed25519.verify(pd["public_key"], g, sig)
+
+
 def _body(t, area):
     body = area + "/body"
     rb = t.tree_put(body, model.entity("compute/literal", {"value": "cnf"}))
@@ -166,20 +186,23 @@ def register_writes(ctx):
         sig_ok = False
         if isinstance(g, bytes):
             rs = t.tree_get("system/signature/" + g.hex())
-            sig_ok = _is(rs, "system/signature") and _data(rs).get("target") == g
-            arms.append(_arm("grant_signature_at_invariant_path", sig_ok, rs))
+            sig_ok = _signed_at_pointer(rs, g, t.p_entity)
+            arms.append(_arm("grant_signature_at_invariant_path", sig_ok, rs, type=_res(rs).get("type"),
+                             target_is_g=_data(rs).get("target") == g))
         else:
             arms.append(("grant_signature_at_invariant_path", "inconclusive", {"reason": "no grant read at its path"}))
         rx = _noop(t, p)
-        arms.append(_arm("dispatch_reached", registered and not S.refused_as(rx, 404, "handler_not_found"), rx))
+        # §6.6 found the handler: a signed answer naming the request, whatever the body's evaluation gives, and
+        # not 404 handler_not_found. A timeout, a close or an unsigned answer shows nothing about resolution
+        arms.append(_arm("dispatch_reached", registered and isinstance(rx, S.Response) and rx.signed and rx.names_sent
+                         and not S.refused_as(rx, 404, "handler_not_found"), rx))
         ru = _unreg(t, p) if registered else None
         registered = registered and not (isinstance(ru, S.Response) and ru.status == 200)
         arms.append(_arm("unregister_status", isinstance(ru, S.Response) and ru.status == 200, ru) if ru is not None
                     else ("unregister_status", "inconclusive", {"reason": "register was not 200"}))
         if isinstance(g, bytes) and sig_ok:
             rs2 = t.tree_get("system/signature/" + g.hex())
-            arms.append(_arm("unregister_signature_kept", _is(rs2, "system/signature")
-                             and _data(rs2).get("target") == g, rs2))
+            arms.append(_arm("unregister_signature_kept", _signed_at_pointer(rs2, g, t.p_entity), rs2))
         else:
             arms.append(("unregister_signature_kept", "inconclusive",
                          {"reason": "the grant's signature was not read before unregister"}))
@@ -258,16 +281,16 @@ def register_target_count(ctx):
         t.close()
 
 
-@item("CORE-DISPATCH-ECHO-1", SEC, "")
+@item("CORE-DISPATCH-ECHO-1", SEC, "handlers/validate_echo_dispatch (arm echo)")
 def dispatch_echo(ctx):
     t = Seat(ctx, need=(("system/validate/echo", "echo", None),), need_live=False)
+    v1 = {"cnf": secrets.token_hex(8), "n": [1, -2, b"\x00\xff"]}
+    v2 = {"cnf": secrets.token_hex(8), "n": [3]}
+    p1 = model.entity("primitive/any", {"value": v1})
     try:
-        def echo(v):
-            return t.call(t.authored(t.G, t.G_inc, uri="system/validate/echo", operation="echo",
-                                     params=model.entity("primitive/any", {"value": v})))
-        v1 = {"cnf": secrets.token_hex(8), "n": [1, -2, b"\x00\xff"]}
-        v2 = {"cnf": secrets.token_hex(8), "n": [3]}
-        r1, r2 = echo(v1), echo(v2)
+        def echo(params):
+            return t.call(t.authored(t.G, t.G_inc, uri="system/validate/echo", operation="echo", params=params))
+        r1, r2 = echo(p1), echo(model.entity("primitive/any", {"value": v2}))
     finally:
         t.close()
     if S.refused_as(r1, 404, "handler_not_found"):
@@ -275,7 +298,13 @@ def dispatch_echo(ctx):
                       "system/validate/echo is 404 handler_not_found", {"echo": S.ev_summary(r1)},
                       {"ran": False, "outcome": "not-run", "observed": {}})
     got1, got2 = _data(r1).get("value"), _data(r2).get("value")
-    arms = [_arm("echo", S.answered_ok(r1) and got1 == v1, r1, value_equal=got1 == v1)]
+    res1 = _res(r1)
+    verbatim = S.answered_ok(r1) and res1.get("type") == p1["type"] and res1.get("data") == p1["data"] and \
+        res1.get("content_hash") == p1["content_hash"]
+    arms = [_arm("echo", S.answered_ok(r1) and got1 == v1, r1, value_equal=got1 == v1),
+            # joined to no check: §7a.1's result is "the params entity verbatim", its type and hash included
+            _arm("verbatim", verbatim, None, result_type=res1.get("type"),
+                 hash_is_params=res1.get("content_hash") == p1["content_hash"])]
     return arms_result(arms, ctl(True, S.answered_ok(r2) and got2 == v2 and got2 != got1,
                                  {"second_value": S.ev_summary(r2), "value_equal": got2 == v2}),
                        "system/validate/echo returned its params' value verbatim")

@@ -144,15 +144,16 @@ def multisig_accept(ctx):
         st.antecedent()
         roots = {"a": ([p, B, D], 2, [p, B]), "b": ([B, D, p], 2, [D, p]), "c": ([p, B], 2, [p, B]),
                  "d": ([p, B, D], 2, [p, B, D])}
-        res, ctrl = {}, {}
+        res, ctrl, recs = {}, {}, {}
         for k, (sg, K, by) in roots.items():
             R, inc = ms.MR(sg, K, by)
-            ms.record(R)
+            recs[k] = ms.record(R)
             res[k] = ms.probe(R, inc)
             sp = sig(R["content_hash"], None, sig_bytes=p.sign_hash(R["content_hash"]), signer_hash=p.hash)
             ctrl[k] = ms.probe(R, [e for e in inc if e["content_hash"] != sp["content_hash"]])
         R0, i0 = ms.MR([p, B, D], 2, [p, B])
-        ms.record(R0)
+        rec0 = ms.record(R0)
+        recs.update(e=rec0, x1=rec0, x2=rec0)
         sb = sig(R0["content_hash"], B)
         ctrl["a_without_B"] = ms.probe(R0, [e for e in i0 if e["content_hash"] != sb["content_hash"]])
         Ce, ice = st.child(R0, [ms.C0g], check=False)
@@ -168,11 +169,25 @@ def multisig_accept(ctx):
                         break
                 extra.append(bad)
             res[k] = ms.probe(R0, i0 + extra)
+            # the control: the altered candidates kept, the genuine sig_p removed (a peer that counts a candidate
+            # naming p without verifying it answers this 200)
+            sp0 = sig(R0["content_hash"], None, sig_bytes=p.sign_hash(R0["content_hash"]), signer_hash=p.hash)
+            ctrl[k] = ms.probe(R0, [e for e in i0 if e["content_hash"] != sp0["content_hash"]] + extra)
         sp0 = sig(R0["content_hash"], None, sig_bytes=p.sign_hash(R0["content_hash"]), signer_hash=p.hash)
         ctrl["e"] = ms.probe(Ce, [e for e in i0 if e["content_hash"] != sp0["content_hash"]] + ice)
     finally:
         ms.close()
-    arms = [(k, "PASS" if st.probe_ok(res[k]) else "FAIL", _s(res[k])) for k in ("a", "b", "c", "d", "x1", "x2", "e")]
+    arms = []
+    for k in ("a", "b", "c", "d", "x1", "x2", "e"):
+        if not S.answered_ok(recs[k]):
+            # Terms: Record h is "answered 200"; an arm expecting 200 under an unrecorded root measures the record
+            arms.append((k, "SKIP", {"precondition": "Record h not established", "record": _s(recs[k]),
+                                     "probe": _s(res[k])}))
+            ctrl.pop(k, None)
+            continue
+        arms.append((k, "PASS" if st.probe_ok(res[k]) else "FAIL", _s(res[k])))
+    if not S.answered_ok(rec0):
+        ctrl.pop("a_without_B", None)
     ok = all(S.refused_as(v, 403, "capability_denied") for v in ctrl.values())
     return arms_result(arms, ctl(True, ok, {k: _s(v) for k, v in ctrl.items()}),
                        "a well-formed K-of-N root p co-signed, at threshold and recorded, authorizes")
@@ -193,7 +208,7 @@ def multisig_form(ctx):
         res, recs = {}, {}
         for k, (sg, K, by) in forms.items():
             R, inc = ms.MR(sg, K, by)
-            recs[k] = _s(ms.record(R))
+            recs[k] = ms.record(R)
             res[k] = ms.probe(R, inc)
         R0, i0 = ms.MR([p, B, D], 2, [p, B])
         ms.record(R0)
@@ -203,8 +218,12 @@ def multisig_form(ctx):
     arms = []
     for k in ("n1", "dup", "k0", "k1", "kN"):
         r = res[k]
-        o = dict(_s(r), record_write=recs[k])
-        if S.refused_as(r, 403, "capability_denied"):
+        o = dict(_s(r), record_write=_s(recs[k]))
+        if S.refused_as(r, 403, "capability_denied") and not S.answered_ok(recs[k]):
+            # Terms: p refused Record h (§3.6 permits an M3 check at store), so the issuance record step (§5.2 step
+            # 4b) gives this root the same 403: a peer that tests M3 only at store answers alike
+            out, o["note"] = "inconclusive", "refusal attributable to the record step"
+        elif S.refused_as(r, 403, "capability_denied"):
             out = "PASS"
         elif isinstance(r, S.Response) and r.status == 403 and r.code == "capability_denied" and r.signed:
             out, o["note"] = "inconclusive", "an unnamed 403 capability_denied is held inconclusive (CSF-110)"
@@ -233,7 +252,16 @@ def multisig_root_only(ctx):
         ci = ms.probe(Cl2, il2 + icl2)
     finally:
         ms.close()
-    arms = [("l",) + _exp(rl, 403, "capability_denied"), ("i",) + _exp(ri, 403, "capability_denied")]
+    arms = []
+    for k, r in (("l", rl), ("i", ri)):
+        o = _s(r)
+        if S.refused_as(r, 403, "capability_denied"):
+            # the link also fails linkage, at the same step with the same code (§3.6): a peer with no root-only test
+            # answers the same, so the item cannot score the obligation in its title
+            out, o["note"] = "inconclusive", "M3 root-only not separable from linkage"
+        else:
+            out = "FAIL"
+        arms.append((k, out, o))
     return arms_result(arms, ctl(True, st.probe_ok(cl) and st.probe_ok(ci), {"l_prime": _s(cl), "i_prime": _s(ci)}),
                        "a multi-granter link with a parent: 403")
 

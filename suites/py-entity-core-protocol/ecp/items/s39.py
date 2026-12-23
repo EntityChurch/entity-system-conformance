@@ -12,7 +12,7 @@ import secrets
 import time
 
 from .. import model, session as S
-from ..chain import HOUR, MIN, Seat, code, issued_token, respell
+from ..chain import HOUR, MIN, Seat, code, covers, issued_token, respell
 from . import Result, Skip, arms_result, ctl, item
 
 SEC = "3.9"
@@ -221,8 +221,11 @@ def mint_frame_request(ctx):
 
 @item("CORE-MINT-FRAME-CONFIGURE-1", SEC, "authz/authz_mint_foreign_granter_subset_configure")
 def mint_frame_configure(ctx):
+    # T-F is minted at `request`; every arm writes the policy path, so G must cover `configure` there (the item's
+    # satisfaction mode): without it the arms would report the posture as the peer's FAIL
     f = Frames(ctx, need=[("system/tree", "get", "system/type/primitive/string"),
-                          ("system/capability", "request", None)])
+                          ("system/capability", "request", None),
+                          ("system/capability", "configure", "system/capability/policy/x")])
     st = f.st
     results, meta = {}, {}
     try:
@@ -355,6 +358,19 @@ def mint_peers_form(ctx):
 
 # ================================================================ what a received grant means
 
+def _peers_star(st):
+    """Does some grant of G that covers C0's dispatch carry `peers` with `*` in its include (and q not excluded)?"""
+    for g in st.G["data"].get("grants") or []:
+        peers = g.get("peers") if isinstance(g, dict) else None
+        if not (isinstance(peers, dict) and isinstance(peers.get("include"), list) and "*" in peers["include"]):
+            continue
+        if st.q in (peers.get("exclude") or []):
+            continue
+        if covers(dict(st.G["data"], grants=[g]), st.p, st.p, "system/tree", "get", "system/type/primitive/string"):
+            return True
+    return False
+
+
 @item("CORE-AUTHZ-PEERS-UNREADABLE-1", SEC, "authz/peers_exclude_wrong_length_id_voids_grant")
 def authz_peers_unreadable(ctx):
     st = Seat(ctx, need=[("system/tree", "get", "system/type/primitive/string")])
@@ -375,17 +391,25 @@ def authz_peers_unreadable(ctx):
             arms.append((name,) + _exp(probe(peers, check=False), 403, "capability_denied"))
         ra = probe({"include": [p], "exclude": [q]})
         cobs = {"a_prime": _s(ra)}
-        try:
-            rcp = probe({"include": [p, q]})
-            cobs["c_prime"] = _s(rcp)
-            c_ok = st.probe_ok(rcp)
-        except Skip as e:
-            # (c') is a child of G only where G's peers cover q; G as delivered here does not (the suite's §5.6
-            # reading), so the mirror is refused at attenuation whatever the readability rule says: FINDINGS F-39-1
-            c_ok = None
-            cobs["c_prime"] = "not constructible under this G: %s" % e
-            arms[2] = (arms[2][0], "SKIP", dict(arms[2][2], skip="its mirror (c') is not a child of G here (G's peers "
-                                                "do not cover q): FINDINGS F-39-1"))
+        # (c) and (c') need G's `peers` to include `*` (the item's setup): only then are q and, read as a literal, W1
+        # both inside G's `peers`, so that readability and nothing else can refuse (c). Under a narrower G, (c) is
+        # refused at attenuation whatever the peer makes of W1, and (c') is not a child of G.
+        c_ok, why = None, None
+        if not _peers_star(st):
+            why = "precondition: G's `peers` does not include `*` (the item's setup, for (c) and (c'))"
+        else:
+            try:
+                rcp = probe({"include": [p, q]})
+                cobs["c_prime"] = _s(rcp)
+                c_ok = st.probe_ok(rcp)
+            except Skip as e:
+                why = "precondition: (c') is not a child of G as the suite reads §5.6: %s" % e
+        if why:
+            cobs["c_prime"] = why
+            # a refusal under a narrower G shows nothing (attenuation refuses it anyway); any other answer is still
+            # FAIL, since the grant satisfies nothing under every G (§3.6)
+            if arms[2][1] == "PASS":
+                arms[2] = (arms[2][0], "SKIP", dict(arms[2][2], skip=why))
     finally:
         st.close()
     differed = st.probe_ok(ra) and c_ok is not False
@@ -558,6 +582,18 @@ def authz_expired(ctx):
         C1p, i1p = st.child(st.G, [c0], expires_at=st.LIVE_L)
         C2p, i2p = st.child(C1p, [c0], expires_at=st.LIVE_L)
         ri_c = st.call(st.probe_env(C2p, st.G_inc + i1p + i2p))
+        # (ie): an interior link whose interval is empty at an instant X inside the skew window (X = t0 - S/2), so it
+        # is neither below start - S nor at or past end + S: only start < end fails, and every reading of the text
+        # gives capability_expired. Constructible only where the hello declares S of at least 10 s.
+        rie = rie_c = None
+        if isinstance(sk, int) and not isinstance(sk, bool) and sk >= 10000:
+            X = st.t0() - sk // 2
+            C1e, i1e = st.child(st.G, [c0], not_before=X, expires_at=X, check=False)
+            C2e, i2e = st.child(C1e, [c0], expires_at=X, check=False)
+            rie = st.call(st.probe_env(C2e, st.G_inc + i1e + i2e))
+            C1f, i1f = st.child(st.G, [c0], expires_at=X, check=False)
+            C2f, i2f = st.child(C1f, [c0], expires_at=X, check=False)
+            rie_c = st.call(st.probe_env(C2f, st.G_inc + i1f + i2f))
         Tl, itl = st.T([c0])
         rr_c = st.call(st.probe_env(Tl, itl))
         left = wait_s - (time.monotonic() - minted)
@@ -566,14 +602,33 @@ def authz_expired(ctx):
         rr = st.call(st.probe_env(Te, ite))
     finally:
         st.close()
+    # (i): C1's empty interval also starts in the future. §5.5's prose gives both codes; its per-level loop tests the
+    # empty interval first (capability_expired), while §5.2 step 4, which emits these codes on the request path, tests
+    # not_yet_valid first (capability_not_yet_valid). Either code is inconclusive until the text decides (CSF-86).
+    oi = _s(ri)
+    if S.refused_as(ri, 403, "capability_expired") or S.refused_as(ri, 403, "capability_not_yet_valid"):
+        out_i = "inconclusive"
+        oi["note"] = "a future empty interval: capability_expired and capability_not_yet_valid both have text (CSF-86)"
+    else:
+        out_i = "FAIL"
+    if rie is None:
+        arm_ie = ("ie_interior_empty_interval_in_window", "inconclusive",
+                  {"not_constructible": "the hello declares no skew_ms of at least 10 s (%r), so no instant is inside "
+                                        "the skew window by a margin the suite can hold" % (sk,)})
+    else:
+        arm_ie = ("ie_interior_empty_interval_in_window",) + _exp(rie, 403, "capability_expired")
     arms = [("l_leaf_expired",) + _exp(rl, 403, "capability_expired"),
-            ("i_interior_empty_interval",) + _exp(ri, 403, "capability_expired"),
+            ("i_interior_empty_interval", out_i, oi),
+            arm_ie,
             ("r_root_ttl_1ms",) + _exp(rr, 403, "capability_expired")]
-    arms[2][2]["waited_s"] = round(wait_s, 1)
-    arms[2][2]["skew_source"] = "hello.skew_ms=%r" % (sk,) if sk is not None else "300 s (no skew_ms)"
-    arms[2][2]["Te_expires_at_minus_created_at"] = (Te["data"].get("expires_at") or 0) - Te["data"].get("created_at", 0)
-    differed = st.probe_ok(rl_c) and st.probe_ok(ri_c) and st.probe_ok(rr_c)
-    return arms_result(arms, ctl(True, differed, {"l_prime": _s(rl_c), "i_prime": _s(ri_c), "r_prime": _s(rr_c)}),
+    arms[3][2]["waited_s"] = round(wait_s, 1)
+    arms[3][2]["skew_source"] = "hello.skew_ms=%r" % (sk,) if sk is not None else "300 s (no skew_ms)"
+    arms[3][2]["Te_expires_at_minus_created_at"] = (Te["data"].get("expires_at") or 0) - Te["data"].get("created_at", 0)
+    differed = st.probe_ok(rl_c) and st.probe_ok(ri_c) and st.probe_ok(rr_c) and (rie_c is None or st.probe_ok(rie_c))
+    cobs = {"l_prime": _s(rl_c), "i_prime": _s(ri_c), "r_prime": _s(rr_c)}
+    if rie_c is not None:
+        cobs["ie_prime"] = _s(rie_c)
+    return arms_result(arms, ctl(True, differed, cobs),
                        "an expired link or an empty interval, at every link: 403 capability_expired")
 
 
@@ -633,12 +688,17 @@ def authz_time_unrepresentable(ctx):
             and r.request is None
         arms.append((k, "PASS" if ok else "FAIL", _s(r)))
     for k in ("en", "nn", "cn"):
+        # §5.6: "Refusal is the `capability_denied` disposition of §5.2"; §3.3: an authorization DENY is surfaced with
+        # status per §5.2 (403) and the code §5.2a or the step assigns, never a catch-all. The text names one answer.
         r, o = res[k], _s(res[k])
-        refused = isinstance(r, S.Response) and r.signed and r.names_sent and 400 <= r.status < 500
-        as_time = refused and r.code in ("capability_expired", "capability_not_yet_valid")
-        if refused and not as_time and r.code != "capability_denied":
-            o["note"] = "refused, but not with the text's code, capability_denied (§5.6); the check accepts it (Note)"
-        arms.append((k, "PASS" if refused and not as_time else "FAIL", o))
+        if S.refused_as(r, 403, "capability_denied"):
+            out = "PASS"
+        else:
+            out = "FAIL"
+            if isinstance(r, S.Response) and 400 <= r.status < 500 and r.code not in (
+                    "capability_expired", "capability_not_yet_valid", "verification_failed"):
+                o["note"] = "refused, but not with the text's 403 capability_denied (§5.6, §3.3)"
+        arms.append((k, out, o))
     return arms_result(arms, ctl(True, all(st.probe_ok(r) for r in ctrl.values()), {k: _s(v) for k, v in ctrl.items()}),
                        "a link whose time field is not a uint: refused, coded")
 
@@ -777,6 +837,11 @@ def authz_record_absent(ctx):
         "honoured only while the issuance record is held")
 
 
+def _holds(r, tok):
+    """A read of a record path returned the root's own entity (the record is held)."""
+    return S.answered_ok(r) and r.result.get("content_hash") == tok["content_hash"]
+
+
 @item("CORE-AUTHZ-RECORD-ORDER-1", SEC, "authz/authz_expired_chain_root_record_dropped, "
       "authz/authz_revoked_record_dropped_still_revoked, authz/authz_out_of_scope_revoked_root_record_held_and_dropped")
 def authz_record_order(ctx):
@@ -803,8 +868,19 @@ def authz_record_order(ctx):
             return {"a": st.call(st.probe_env(Ce1, it1 + ie1)), "e": st.call(st.probe_env(T3, it3)),
                     "b": st.call(st.probe_env(T2, it2)), "c": st.call(st.out_env(T2, it2)),
                     "s": st.call(st.out_env(T1, it1)), "control": st.call(st.probe_env(Cl1, it1 + il1))}
+        # (e): T3 is past expires_at + S, when a peer SHOULD already have dropped its record (§5.1), so "held" is made
+        # true before it is driven: read T3's record; where it is gone, re-bind it (§6.2: authority over
+        # system/capability/issued/ re-admits any unrevoked root this peer signed). Read again after the held drive
+        # and after the drop, so (e) compares a held record with a dropped one or says it could not.
+        rp3 = st.record_path(T3["content_hash"])
+        e_rec = {"before": st.tree_get(rp3)}
+        if not _holds(e_rec["before"], T3):
+            e_rec["rebind"] = st.tree_put(rp3, T3)
+            e_rec["after_rebind"] = st.tree_get(rp3)
         held = drive()
+        e_rec["after_held_drive"] = st.tree_get(rp3)
         drops = {n: st.tree_put(st.record_path(t["content_hash"])) for n, t in (("T1", T1), ("T2", T2), ("T3", T3))}
+        e_rec["after_drop"] = st.tree_get(rp3)
         dropped = drive()
         rb = st.tree_put(st.record_path(T2["content_hash"]), T2)
         rebound_b = st.call(st.probe_env(T2, it2))
@@ -831,10 +907,18 @@ def authz_record_order(ctx):
             o["codes"] = codes
         if k == "s":
             o["note"] = "scored but does not discriminate: scope's code and the record's are the same (the item)"
+        if k == "e":
+            was_held = _holds(e_rec.get("after_rebind", e_rec["before"]), T3) and _holds(e_rec["after_held_drive"], T3)
+            o["record"] = {n: _s(v) for n, v in e_rec.items()}
+            if (not was_held or _holds(e_rec["after_drop"], T3)) and out == "PASS":
+                # an answer other than capability_expired is FAIL in any record state (validity precedes the record,
+                # §5.2); a PASS here only shows the dropped half, so it is not counted
+                out = "inconclusive"
+                o["not_constructible"] = ("T3's record could not be shown held across the held drive and absent "
+                                          "after the drop, so the arm compares no held record with a dropped one")
         arms.append((name, out, o))
     live = st.probe_ok(held["control"]) and S.refused_as(dropped["control"], 403, "capability_denied")
-    # T1's drop is the one the control shows live. T3's record may already be gone when it is dropped: a peer MAY
-    # drop a record at any time and SHOULD after expires_at + S (§5.1), so a 404 there is recorded, not required.
+    # T1's drop is the one the control shows live; T3's is read directly (arm e above).
     live = live and ok2 and S.answered_ok(drops["T1"]) and S.answered_ok(drops["T2"])
     return arms_result(arms, ctl(True, live, {
         "T1_Cl1_held": _s(held["control"]), "T1_Cl1_dropped": _s(dropped["control"]),

@@ -66,15 +66,59 @@ def over_frame(B):
     return (B + 1).to_bytes(4, "big"), b""
 
 
+def over_whole(B):
+    """OVER-WHOLE: the length prefix one past B, followed by that many bytes (check set, §3.19's definitions)."""
+    return (B + 1).to_bytes(4, "big"), b"\x00" * (B + 1)
+
+
+def data_msgs(s, stream):
+    """The run's binding's DATA transport messages carrying `stream`: plain's as they are, ecs's protected, each
+    consuming its nonce in order. A §3.19 drive is written below the frame layer, so it is built per binding."""
+    if getattr(s, "channel", "plain") == "ecs":
+        from .. import ecs
+        return b"".join(s.ch.protect(ecs.DATA, stream[i:i + ecs.MAX_DATA])
+                        for i in range(0, max(len(stream), 1), ecs.MAX_DATA))
+    return plain.data_messages(stream)
+
+
+def close_msg(s):
+    if getattr(s, "channel", "plain") == "ecs":
+        from .. import ecs
+        return s.ch.protect(ecs.CLOSE)
+    return plain.message(plain.CLOSE)
+
+
 def send_pipe(s, frames, sep=False):
     """frames: list of CBOR byte strings (or (prefix, body) pairs for a raw frame). PIPE packs the stream into DATA
     messages back to back; SEP starts each frame in a new DATA message."""
     parts = [f[0] + f[1] if isinstance(f, tuple) else plain.frame(f) for f in frames]
     if sep:
-        out = b"".join(plain.data_messages(p) for p in parts)
+        out = b"".join(data_msgs(s, p) for p in parts)
     else:
-        out = plain.data_messages(b"".join(parts))
+        out = data_msgs(s, b"".join(parts))
     s.ch.send_raw(out)
+
+
+NO_BYTE_WAIT = 12.0      # past §4.10(f)'s recommended 10 s: how long a close with no byte is waited for in all
+
+
+def no_byte(s, probe_env=None):
+    """'Closed with no byte' (check-set §3.19 terms), read with the shared observation and then given time: a
+    transport the peer ends with no byte later than the shared window, its probe unanswered, has still ended with
+    no byte. Returns (state, observed): closed | bytes | probe-answered | open-unanswered (still open at the end)."""
+    t0 = time.monotonic()
+    state, o = observe_close(s, probe_env)
+    if state == "open-unanswered":
+        if o.get("closed_after_probe"):
+            return "closed", dict(o, closed_late=True)
+        st, extra = s.ch.conn.wait_eof(t0 + NO_BYTE_WAIT)
+        o["waited_s"] = round(time.monotonic() - t0, 3)
+        if extra:
+            o["late_bytes"] = len(extra)
+            return "bytes", o
+        if st == "eof":
+            return "closed", dict(o, closed_late=True)
+    return state, o
 
 
 def collect(s, window=WINDOW):
@@ -169,6 +213,16 @@ def preauth_pipeline(ctx):
     a, ev, _ = run_arm(ctx, second)
     arms["second"] = (refused_then_close(ev, 400, "non_canonical_ecf"), shape(ev))
     out = [(k, "PASS" if ok else "FAIL", {"events": sh}) for k, (ok, sh) in arms.items()]
+    # the whole-frame arms (OVER-WHOLE): joined to no check. The refusal is a best-effort coded frame (§4.10(a)), so
+    # where the transport was reset while the suite still wrote the body, a frame the reset discarded cannot be told
+    # from none: that case alone is inconclusive; a bare close or silence is FAIL (§4.11)
+    for k, first, judge in (("p1c_whole", lambda s: A(s, ctx), lambda ev, a: accepted_then(ev, a, 413, "payload_too_large")),
+                            ("p1e_whole", lambda s: A_bad(s, ctx),
+                             lambda ev, a: refused_then_close(ev, 401, "authentication_failed"))):
+        a, ev, reset = run_arm(ctx, mk(first, over_whole(B)))
+        ok = judge(ev, a)
+        out.append((k, "PASS" if ok else ("inconclusive" if reset else "FAIL"),
+                    {"events": shape(ev), "reset": reset, "B": B}))
     return arms_result(out, ctl(True, len(resps(p1b_ev)) >= 2 and arms["p1a"][0],
                                 {"p1b": shape(p1b_ev), "p1a": arms["p1a"][1]}),
                        "what is pipelined behind the authenticate is judged after it")
@@ -186,8 +240,8 @@ def preauth_bound_g(ctx):
     s = fresh(ctx)
     try:
         a = A(s, ctx, params={"pad": b"\x00" * pad})
-        s.ch.send_raw(plain.data_messages(plain.frame(cbor.encode(a))))
-        g_state, o = observe_close(s, None)
+        s.ch.send_raw(data_msgs(s, plain.frame(cbor.encode(a))))
+        g_state, o = no_byte(s, None)
     finally:
         s.close()
     arms.append(("g", "PASS" if g_state == "closed" else "FAIL", dict(o, state=g_state, G=G)))
@@ -204,7 +258,7 @@ def preauth_bound_g(ctx):
             send_pipe(s, [cbor.encode(ab), nc_frame(big)], sep=sep)
             ev = collect(s, WINDOW)
             ok = refused_then_close(ev, 401, "authentication_failed")
-            s.ch.send_raw(plain.data_messages(b"\x00" * (2 * G)) + plain.message(plain.CLOSE))
+            s.ch.send_raw(data_msgs(s, b"\x00" * (2 * G)) + close_msg(s))
             state, extra = s.ch.conn.wait_eof(time.monotonic() + WINDOW)
             ended = state == "eof" and not s.ch.conn.reset
             p4b.append((ok and ended, shape(ev) + [{"after_initiator_close": state, "reset": s.ch.conn.reset}]))
@@ -246,7 +300,7 @@ def _bound_g_ecs(ctx, G):
         try:
             stream = _auth_stream(s, ctx, body_end - flight1 - 2 - 1)
             s.ch.conn.send(s.ch.protect(ecs.DATA, stream))
-            return observe_close(s, None) if body_end + 16 > G else (s.next(S.T_RESPONSE), None)
+            return no_byte(s, None) if body_end + 16 > G else (s.next(S.T_RESPONSE), None)
         finally:
             s.close()
     last = G - 2                                   # the authenticate's last byte at G - 2 (65,534 at the default)
@@ -264,8 +318,8 @@ def _bound_g_ecs(ctx, G):
 def _no_byte(ctx, frame_bytes):
     s = fresh(ctx)
     try:
-        s.ch.send_raw(plain.data_messages(plain.frame(frame_bytes)))
-        state, o = observe_close(s, s.build_auth(ctx.ident)[0])
+        s.ch.send_raw(data_msgs(s, plain.frame(frame_bytes)))
+        state, o = no_byte(s, s.build_auth(ctx.ident)[0])
     finally:
         s.close()
     return state, o
@@ -309,8 +363,8 @@ def preauth_renew(ctx):
 def preauth_close(ctx):
     s = fresh(ctx)
     try:
-        s.ch.send_raw(plain.message(plain.CLOSE))
-        state, extra = s.ch.conn.wait_eof(time.monotonic() + S.W_CLOSE)
+        s.ch.send_raw(close_msg(s))
+        state, extra = s.ch.conn.wait_eof(time.monotonic() + NO_BYTE_WAIT)
         o = {"state": state, "bytes": len(extra), "peer_sent": [m for m in (extra[2:3].hex(),) if extra]}
     finally:
         s.close()
@@ -332,7 +386,7 @@ def wrapped(env):
 def preauth_wrapper(ctx):
     s = fresh(ctx)
     try:
-        s.ch.send_raw(plain.data_messages(plain.frame(wrapped(A(s, ctx)))))
+        s.ch.send_raw(data_msgs(s, plain.frame(wrapped(A(s, ctx)))))
         ev = collect(s, WINDOW)
     finally:
         s.close()
@@ -358,24 +412,58 @@ def nested(depth):
     return v
 
 
+DEFAULT_D = 64                                   # §4.10(d)'s recommended default (CSF-117)
+
+
+def D_of(ctx):
+    """(D, source): the peer's declared nesting-depth bound from the posture, else §4.10(d)'s recommended default."""
+    pos = ctx.posture or {}
+    for k in ("max_nesting_depth", "max_depth", "nesting_depth"):
+        v = pos.get(k)
+        if isinstance(v, int) and not isinstance(v, bool) and v > 6:
+            return v, "posture"
+    return DEFAULT_D, "§4.10(d)'s recommended default, 64 (the posture declares none; CSF-117)"
+
+
+# The frame's own heads above the member: the envelope's map (depth 1), the root entity, its data, params, params'
+# data; the member's first array is at depth 6. nested(k) puts its innermost array head at depth 5 + k.
+ABOVE = 5
+
+
+def _at_depth(s, ctx, depth):
+    """A whose params carry a member of nested arrays whose innermost head is at `depth` of the frame."""
+    return A(s, ctx, params={"deep": nested(depth - ABOVE)})
+
+
 @item("CORE-PREAUTH-DEPTH-1", SEC, "session_layer/session_preauth_size_or_depth_no_byte (arm depth)")
 def preauth_depth(ctx):
-    # the frame's own heads above the member: envelope, root, data, params, params.data, the member's map value
-    base = 6
+    D, src = D_of(ctx)
     s = fresh(ctx)
     try:
-        fb = cbor.encode(A(s, ctx, params={"deep": nested(66 - base)}))
-        s.ch.send_raw(plain.data_messages(plain.frame(fb)))
-        state, o = observe_close(s, None)
+        fb = cbor.encode(_at_depth(s, ctx, D + 1))
+        s.ch.send_raw(data_msgs(s, plain.frame(fb)))
+        state, o = no_byte(s, None)
     finally:
         s.close()
     s2 = fresh(ctx)
     try:
-        # the member nested one level: the bound is the peer's to declare (§4.10(d)), and some sit well under 64
-        c = s2.authenticate(ctx.ident, A(s2, ctx, params={"deep": nested(1)}))
+        # the control: the same member with its innermost head AT the bound, which the bound admits (§4.10(d):
+        # "A frame exceeding the bound is refused")
+        c = s2.authenticate(ctx.ident, _at_depth(s2, ctx, D))
         csum = c.summary() if isinstance(c, S.Response) else c
     finally:
         s2.close()
-    arms = [("depth", "PASS" if state == "closed" else "FAIL", dict(o, state=state))]
-    return arms_result(arms, ctl(True, isinstance(c, S.Response) and S.established(c), {"nested_1": csum}),
+    s3 = fresh(ctx)
+    try:
+        # recorded, not scored: the member nested one level, so a refusal of the control is seen to be the depth's
+        c1 = s3.authenticate(ctx.ident, A(s3, ctx, params={"deep": nested(1)}))
+        c1sum = c1.summary() if isinstance(c1, S.Response) else c1
+    finally:
+        s3.close()
+    arms = [("depth", "PASS" if state == "closed" else "FAIL", dict(o, state=state, D=D, D_source=src,
+                                                                       innermost_head_at=D + 1))]
+    return arms_result(arms, ctl(True, isinstance(c, S.Response) and S.established(c),
+                                 {"at_D": csum, "D": D, "D_source": src, "nested_1": c1sum,
+                                  "note": "a peer whose bound is below D refuses the control, and the item is then "
+                                          "inconclusive: the drive was scored at a bound the peer never declared"}),
                        "before establishment a frame past the depth bound ends the session with no byte")

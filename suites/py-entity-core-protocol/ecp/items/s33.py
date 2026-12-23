@@ -1,9 +1,10 @@
-"""Check-set §3.3 (0.7, reading 0.8.4) — what authenticate returns, negotiation, and the connect operations."""
+"""Check-set §3.3 (reading 0.8.4) — what authenticate returns, negotiation, and the connect operations."""
 
+import hashlib
 import secrets
 import time
 
-from .. import ed25519, model, session as S
+from .. import chain, ed25519, ed448, model, plain, session as S
 from . import Result, Skip, arms_result, ctl, established, item, read_all, describe
 from .s32 import first_frame, run_arm, score_refusal
 
@@ -37,8 +38,9 @@ def _grant_arms(ctx, judge):
     try:
         arms = []
         for name, r in (("a_authenticate", a), ("b_renew", rn)):
-            if not isinstance(r, S.Response) or r.status != 200:
-                arms.append((name, "FAIL", dict(S.ev_summary(r), note="not a 200")))
+            # check-set §2: every response is signed by the peer asked and names the request it answers
+            if not S.answered_ok(r):
+                arms.append((name, "FAIL", dict(S.ev_summary(r), note="not a 200, signed and naming the request")))
                 continue
             ok, why = judge(r, s)
             arms.append((name, "PASS" if ok else "FAIL", {"judgement": why, "response": r.summary()}))
@@ -59,8 +61,9 @@ def _token(r):
 def grant_status(ctx):
     r, _ = run_arm(ctx, _auth(ctx))
     rc, _ = run_arm(ctx, _auth(ctx, params_del=("protocols",)))
-    ok = isinstance(r, S.Response) and r.status == 200
-    return Result("PASS" if ok else "FAIL", "status 200" if ok else "not 200", S.ev_summary(r),
+    ok = S.answered_ok(r)
+    return Result("PASS" if ok else "FAIL", "status 200" if ok else "not a 200, signed and naming the authenticate",
+                  S.ev_summary(r),
                   ctl(True, isinstance(rc, S.Response) and rc.status == 400, S.ev_summary(rc)))
 
 
@@ -202,19 +205,30 @@ def not_refused_auth(r):
     return isinstance(r, S.Response) and r.signed and r.names_sent and r.status not in (401, 403)
 
 
+# system/tree:get targets the suite can drive, in preference order; the item uses the first one T's grants cover
+OPERABLE_TARGETS = ("system/type/", "system/handler/", "system/type/primitive/string")
+
+
 @item("CORE-GRANT-OPERABLE-1", SEC, "none")
 def grant_operable(ctx):
     s = established(ctx, probe=False)
     try:
-        r = s.call(s.probe())
+        pid = s.responder_peer_id
+        target = next((t for t in OPERABLE_TARGETS
+                       if chain.covers(s.token["data"], pid, pid, "system/tree", "get", t)), None)
+        if target is None:
+            raise Skip("setup: T's grants cover no system/tree:get target the suite drives (%s)"
+                       % ", ".join(OPERABLE_TARGETS))
+        r = s.call(s.authored("system/tree", "get", {"targets": [target]}))
         tok, sig = self_minted(ctx, s.token["data"]["grants"])
-        rc = s.call(s.authored("system/tree", "get", {"targets": ["system/type/"]}, capability=tok["content_hash"],
+        rc = s.call(s.authored("system/tree", "get", {"targets": [target]}, capability=tok["content_hash"],
                                extra_included=[tok, sig]))
     finally:
         s.close()
-    ok = not_refused_auth(r)
-    return Result("PASS" if ok else "FAIL", "a request under the delivered token was not refused 401/403" if ok
-                  else "refused by authentication or authorization", S.ev_summary(r),
+    ok = S.answered_ok(r)
+    obs = dict(S.ev_summary(r), target=target)
+    return Result("PASS" if ok else "FAIL", "a request within T's scope was accepted: 200" if ok
+                  else "a request within T's scope was not answered 200", obs,
                   ctl(True, S.refused_as(rc, 403, "capability_denied"), S.ev_summary(rc)))
 
 
@@ -228,18 +242,22 @@ def grant_floor(ctx):
     try:
         tok, sig = self_minted(ctx, s.token["data"]["grants"])
         req = model.entity("system/capability/request", {"grants": [FLOOR[0]]})
-        rows = [("1_tree_get_system_type", lambda **k: s.authored("system/tree", "get", {"targets": ["system/type/"]}, **k)),
-                ("2_tree_get_system_handler", lambda **k: s.authored("system/tree", "get", {"targets": ["system/handler/"]}, **k)),
-                ("3_capability_request", lambda **k: s.authored("system/capability", "request", None, req, **k))]
-        for name, mk in rows:
+        rows = [("1_tree_get_system_type", lambda **k: s.authored("system/tree", "get", {"targets": ["system/type/"]}, **k),
+                 S.answered_ok),
+                ("2_tree_get_system_handler", lambda **k: s.authored("system/tree", "get", {"targets": ["system/handler/"]}, **k),
+                 S.answered_ok),
+                # §3.6: request returns "a system/capability/grant containing the issued token"
+                ("3_capability_request", lambda **k: s.authored("system/capability", "request", None, req, **k),
+                 lambda r: chain.issued_token(r) is not None)]
+        for name, mk, accepted in rows:
             r = s.call(mk())
-            arms.append((name, "PASS" if not_refused_auth(r) else "FAIL", S.ev_summary(r)))
+            arms.append((name, "PASS" if accepted(r) else "FAIL", S.ev_summary(r)))
             rc = s.call(mk(capability=tok["content_hash"], extra_included=[tok, sig]))
             cobs[name] = S.ev_summary(rc)
             differed = differed and S.refused_as(rc, 403, "capability_denied")
     finally:
         s.close()
-    res = arms_result(arms, ctl(True, differed, cobs), "each floor probe not refused 401/403 (SHOULD level)")
+    res = arms_result(arms, ctl(True, differed, cobs), "each floor probe accepted (SHOULD level)")
     res.observed["level"] = "SHOULD"
     return res
 
@@ -303,17 +321,18 @@ def _replaced(ctx, via_renew):
             s2.close()
 
 
-@item("CORE-GRANT-REPLACED-1", SEC, "none")
+@item("CORE-GRANT-REPLACED-1", SEC, "security/handshake_tokens_from_sequential_authenticates_leave_one_live, "
+      "security/handshake_token_replaced_at_half_life_is_revoked")
 def grant_replaced_1(ctx):
     return _replaced(ctx, False)
 
 
-@item("CORE-GRANT-REPLACED-2", SEC, "none")
+@item("CORE-GRANT-REPLACED-2", SEC, "security/handshake_token_replaced_at_half_life_is_revoked")
 def grant_replaced_2(ctx):
     return _replaced(ctx, True)
 
 
-@item("CORE-GRANT-REPLACED-3", SEC, "none")
+@item("CORE-GRANT-REPLACED-3", SEC, "security/handshake_tokens_from_concurrent_authenticates_leave_one_live")
 def grant_replaced_3(ctx):
     a, b = S.Session(ctx), S.Session(ctx)
     try:
@@ -440,9 +459,9 @@ def negotiate_hash_formats(ctx):
 
 @item("CORE-NEGOTIATE-KEY-TYPES-1", SEC, "negotiation/keytype_disjoint_reject")
 def negotiate_key_types_1(ctx):
-    # The suite's identity is Ed25519, as is the responder's, so "omits the responder's key_type and contains
-    # the suite's own" cannot both hold. key_types = ["ed448"] fails only §4.5's half (i) (the responder's own
-    # key type absent from the initiator's set); half (ii) is unaffected. FINDINGS.diag F-33-1.
+    # §4.5 compares each peer's own key_type with the OTHER's set: key_types = ["ed448"] at an Ed25519 responder fails
+    # only the half "the responder's own key_type is in the initiator's set"; the suite's Ed25519 key_type is in the
+    # responder's set, so the other half holds. Whether the list names the suite's own key_type enters neither half.
     seen = {}
 
     def b(s):
@@ -451,12 +470,38 @@ def negotiate_key_types_1(ctx):
         v = "ed448" if kt != "ed448" else "ml-dsa-65"
         seen["key_types"] = [v]
         return s.build_auth(ctx.ident, params={"key_types": [v]})[0]
+
+    def control(s):
+        kt = s.responder["data"]["key_type"]
+        return s.build_auth(ctx.ident, params={"key_types": [kt] + (["ed25519"] if kt != "ed25519" else [])})[0]
     r, _ = run_arm(ctx, b)
     out, obs = score_refusal(r, 400, "unsupported_key_type")
-    obs.update(seen, note="key_types does not contain the suite's own (Ed25519 = the responder's); F-33-1")
-    rc, _ = run_arm(ctx, _auth(ctx, params={"key_types": ["ed25519"]}))
+    obs.update(seen, note="the responder's key_type is absent from key_types; the suite's own key_type is one the "
+                          "responder offers, so only that half of mutual verifiability fails (§4.5)")
+    rc, _ = run_arm(ctx, control)
     return Result(out, "400 unsupported_key_type" if out == "PASS" else "not 400 unsupported_key_type", obs,
                   ctl(True, S.established(rc), S.ev_summary(rc)))
+
+
+class Ed448Identity:
+    """An Ed448 identity the suite holds (RFC 8032 §5.2, `ecp/ed448.py`): its system/peer entity under the floor
+    hash (§4.5a item 1a) and its canonical peer-id (§1.5: key_type 0x02, hash_type 0x01, §7.4). Duck-typed to the
+    Ed25519 Identity, so the authenticate is built by the same code with `key_type` set to "ed448"."""
+
+    def __init__(self, seed):
+        self.seed = seed
+        self.public = ed448.public_key(seed)
+        self.peer = model.entity("system/peer", {"public_key": self.public, "key_type": "ed448"})
+        self.hash = self.peer["content_hash"]
+        self.peer_id = model.derive_peer_id(self.public, model.KEY_TYPE_CODES["ed448"])
+
+    def sign_hash(self, h):
+        return ed448.sign(self.seed, h)
+
+    def signature_entity(self, target, signer=None, sig=None):
+        if sig is None:
+            sig = self.sign_hash(target)
+        return model.entity("system/signature", {"target": target, "signer": signer or self.hash, "signature": sig})
 
 
 @item("CORE-NEGOTIATE-KEY-TYPES-2", SEC, "none")
@@ -466,31 +511,58 @@ def negotiate_key_types_2(ctx):
         offered = s.first["root"]["data"].get("key_types", ["ed25519"]) if ev[0] == "frame" else None
     finally:
         s.close()
-    return Result("SKIP", "precondition: the suite can hold only an Ed25519 identity, and the responder offers "
-                  "ed25519 (key_types %r)" % (offered,), {"responder_key_types": offered},
-                  ctl(False, None, None, "not run: the precondition did not hold"))
+    if offered is None:
+        raise Skip("setup: no first frame to read the responder's offered key types from")
+    if "ed448" in offered:
+        return Result("SKIP", "precondition: the responder offers every key type the suite can hold (ed25519, ed448; "
+                      "key_types %r)" % (offered,), {"responder_key_types": offered},
+                      ctl(False, None, None, "not run: the precondition did not hold"))
+    k448 = Ed448Identity(hashlib.shake_256(b"py-entity-core-protocol/identity/ed448").digest(ed448.N))
+
+    def arm(s):
+        kt = s.responder["data"]["key_type"]
+        return s.build_auth(k448, params={"key_type": "ed448", "key_types": [kt]})[0]
+
+    def control(s):
+        kt = s.responder["data"]["key_type"]
+        return s.build_auth(ctx.ident, params={"key_types": [kt]})[0]
+    r, _ = run_arm(ctx, arm)
+    out, obs = score_refusal(r, 400, "unsupported_key_type")
+    obs.update(responder_key_types=offered, suite_key_type="ed448", suite_peer_id=k448.peer_id)
+    rc, _ = run_arm(ctx, control)
+    return Result(out, "400 unsupported_key_type" if out == "PASS" else "not 400 unsupported_key_type", obs,
+                  ctl(True, S.established(rc), {"ed25519_identity": S.ev_summary(rc)}))
+
+
+UNDEFINED_OP = "conformance-unimplemented"    # an operation name no specification defines (as CORE-CONNECT-ORDER-1)
 
 
 @item("CORE-CONNECT-UNIMPLEMENTED-1", SEC, "none")
 def connect_unimplemented(ctx):
     s = established(ctx, probe=False)
     try:
-        r = s.call(s.renew(data_over={"operation": "ping"}))
+        ru = s.call(s.renew(data_over={"operation": UNDEFINED_OP}))
+        rp = s.call(s.renew(data_over={"operation": "ping"}))
         rc = s.call(s.renew())
     finally:
         s.close()
-    obs = S.ev_summary(r)
-    if S.refused_as(r, 501, "unsupported_operation"):
-        out, msg = "PASS", "501 unsupported_operation"
-    elif isinstance(r, S.Response) and r.signed and r.names_sent and not (r.status == 400 and r.code == "invalid_request") \
-            and (r.status == 200 or (r.status == 400 and r.code == "invalid_params")):
-        # the peer runs ping (it served it, or its handler judged ping's params): the item's not-applicable
-        # condition, which the posture does not declare (FINDINGS F-33-2)
-        out, msg = "inconclusive", ("ping was handled (served, or its params judged by a ping handler); the posture "
-                                    "names no extension, so not-applicable is not declared (F-33-2)")
+    arms = [("u_undefined_operation", "PASS" if S.refused_as(ru, 501, "unsupported_operation") else "FAIL",
+             S.ev_summary(ru))]
+    # (p) `ping`: §4.2's own example. 501 is the core's answer and 400 invalid_request is named non-conformant; any
+    # other answer may be a peer that implements EXTENSION-NETWORK's ping, which this check set does not read, so it
+    # is not-applicable where the posture declares that extension and inconclusive otherwise (the item says so)
+    ext = (ctx.posture or {}).get("extensions")
+    declares = isinstance(ext, list) and "EXTENSION-NETWORK" in ext
+    if S.refused_as(rp, 501, "unsupported_operation"):
+        p = "PASS"
+    elif not isinstance(rp, S.Response) or not (rp.signed and rp.names_sent) or \
+            (rp.status == 400 and rp.code == "invalid_request"):
+        p = "FAIL"
     else:
-        out, msg = "FAIL", "not 501 unsupported_operation (400 invalid_request is FAIL)"
-    return Result(out, msg, obs, ctl(True, S.answered_ok(rc) and rc.result.get("type") == GRANT, S.ev_summary(rc)))
+        p = "not-applicable" if declares else "inconclusive"
+    arms.append(("p_ping", p, dict(S.ev_summary(rp), posture_declares_extension_network=declares)))
+    return arms_result(arms, ctl(True, S.answered_ok(rc) and rc.result.get("type") == GRANT, S.ev_summary(rc)),
+                       "501 unsupported_operation for an operation the peer does not implement")
 
 
 @item("CORE-CONNECT-SECOND-AUTH-1", SEC, "session_layer/session_second_authenticate_409")
@@ -504,6 +576,21 @@ def connect_second_auth(ctx):
     ok = S.refused_as(r, 409, "connection_already_established")
     return Result("PASS" if ok else "FAIL", "409 connection_already_established" if ok else "not 409", S.ev_summary(r),
                   ctl(True, S.established(rc), S.ev_summary(rc)))
+
+
+def _two_frames_one_write(ch, a, b):
+    """Two frames in one write, each in the binding's own transport messages: sealed over ecs (ECS §3), plain's
+    DATA messages over plain."""
+    if hasattr(ch, "seal_frame"):
+        return ch.conn.send(b"".join(ch.seal_frame(a) + ch.seal_frame(b)))
+    return ch.send_raw(plain.data_messages(plain.frame(a) + plain.frame(b)))
+
+
+def _send_close(ch):
+    """The core's CLOSE transport message, in the binding's own form (§4.0)."""
+    if hasattr(ch, "send_close"):
+        return ch.send_close()
+    return ch.send_raw(plain.message(plain.CLOSE))
 
 
 @item("CORE-CONNECT-REFUSED-AUTH-1", SEC, "session_layer/session_refused_authenticate_ends_session")
@@ -526,8 +613,7 @@ def connect_refused_auth(ctx):
             rn = s.renew()
             nr = model.name_of(rn)
             s.sent["a"], s.sent["r"] = na, nr
-            from .. import plain
-            s.ch.send_raw(plain.data_messages(plain.frame(S.encode_env(env)) + plain.frame(S.encode_env(rn))))
+            _two_frames_one_write(s.ch, S.encode_env(env), S.encode_env(rn))
             evs = read_all(s, S.W_CLOSE)
             resps = [e[1] for e in evs if e[0] == "response"]
             to_auth = [x for x in resps if x.request == na]
@@ -545,8 +631,7 @@ def connect_refused_auth(ctx):
         env, _ = s.build_auth(ctx.ident)
         rn = s.renew()
         na, nr = model.name_of(env), model.name_of(rn)
-        from .. import plain
-        s.ch.send_raw(plain.data_messages(plain.frame(S.encode_env(env)) + plain.frame(S.encode_env(rn))))
+        _two_frames_one_write(s.ch, S.encode_env(env), S.encode_env(rn))
         got = {}
         for _ in range(2):
             e = s.next(S.T_RESPONSE)
@@ -604,8 +689,7 @@ def connect_refused_deadline(ctx):
         s.ch.send_frame(S.encode_env(refused(s)))
         evs = read_all(s, S.W_CLOSE)
         t1 = time.monotonic()
-        from .. import plain as _plain
-        s.ch.send_raw(_plain.message(_plain.CLOSE))
+        _send_close(s.ch)
         cstate, _ = s.ch.conn.wait_eof(t1 + S.W_CLOSE)
         cended = round(time.monotonic() - t1, 3) if cstate == "eof" else None
     finally:
@@ -778,9 +862,16 @@ def connect_unknown_member(ctx):
 # ================================================================ a token nothing revoked
 
 class Sentinel:
-    """CORE-GRANT-UNTOUCHED-1's identity Q: one session established before the run's first item, and Q's token
-    presented after each item. Where Q's session has ended, the probe is carried, authored by Q under Q's token, on a
-    fresh session (§4.2a), so the token is presented without a handshake that would replace it."""
+    """CORE-GRANT-UNTOUCHED-1's identity Q: one session established before the run's first item, and Q's token T
+    presented after each item while T is unexpired. Where Q's session has ended, the probe is carried, authored by Q
+    under T, on a fresh session (§4.2a), so T is presented without a handshake that would replace it.
+
+    §4.4: a handshake mint carries its policy entry's `ttl_ms`, so a conformant peer may give T any finite life. T's
+    `expires_at` is read when T is delivered, and from the first item after which the responder's clock (estimated
+    from the hello's timestamp plus the time elapsed since, less MARGIN_MS) reaches it, no probe is sent: an expiry is
+    not a revocation, and a shorter observation is never a FAIL."""
+
+    MARGIN_MS = 5000
 
     def __init__(self, ctx):
         from ..chain import fresh
@@ -788,19 +879,34 @@ class Sentinel:
         self.Q = fresh()
         self.s = established(ctx, ident=self.Q, probe=True)
         self.token, self.chain = self.s.token, list(self.s.grant)
+        exp = self.token.get("data", {}).get("expires_at")
+        self.expires_at = exp if isinstance(exp, int) and not isinstance(exp, bool) else None
+        ts = self.s.t0()
+        self._clock = (ts if ts is not None else S.now_ms(), time.monotonic(),
+                       "the hello's timestamp" if ts is not None else "the suite's own clock (the hello has no usable "
+                       "timestamp)")
+        self.ended = None
         self.log = []
 
-    def _carried(self):
+    def peer_now(self):
+        ms, mono, _ = self._clock
+        return ms + int((time.monotonic() - mono) * 1000)
+
+    def unexpired(self):
+        return self.expires_at is None or self.peer_now() < self.expires_at - self.MARGIN_MS
+
+    def _carried(self, carrier=None):
         from ..chain import fresh
-        c = S.Session(self.ctx)
+        c = carrier or S.Session(self.ctx)
         try:
-            if c.establish(fresh()):
+            if carrier is None and c.establish(fresh()):
                 return ("no-carrier",)
             env = c.authored("system/tree", "get", {"targets": ["system/type/"]}, ident=self.Q,
                              capability=self.token["content_hash"], extra_included=self.chain)
             return c.call(env)
         finally:
-            c.close()
+            if carrier is None:
+                c.close()
 
     def probe(self):
         r = self.s.call(self.s.probe()) if self.s is not None else None
@@ -813,16 +919,46 @@ class Sentinel:
         return r, how
 
     def check(self, after):
+        if self.ended is not None:
+            return
+        if not self.unexpired():
+            self.ended = {"after": after, "why": "T's expires_at reached by the responder's clock (estimated from %s); "
+                                                 "no probe sent from here" % self._clock[2]}
+            return
         r, how = self.probe()
         self.log.append({"after": after, "live": S.answered_ok(r), "how": how,
                          "answer": S.ev_summary(r) if not S.answered_ok(r) else None})
+
+    def control(self):
+        """Q authenticates again, on a new session. A fresh mint revokes T (§4.2); the probe under T must then be
+        403 capability_revoked. Returns (differed or None when not constructible, observed)."""
+        if not self.unexpired():
+            return None, {"reason": "T is expired, so a fresh mint revokes nothing (§4.2: every handshake token "
+                                    "that is unexpired and unrevoked)"}
+        s2 = S.Session(self.ctx)
+        try:
+            why = s2.establish(self.Q)
+            if why:
+                return None, {"reason": "Q's second handshake did not establish: %s" % why}
+            t2 = s2.token["content_hash"]
+            if t2 == self.token["content_hash"]:
+                return None, {"reason": "the second handshake returned T itself (§4.2 MAY return a previously minted "
+                                        "token): no fresh mint, nothing to revoke"}
+            if self.s is not None:
+                r, how = self.s.call(self.s.probe()), "Q's first session"
+            else:
+                r, how = self._carried(carrier=s2), "carried on Q's second session"
+            return S.refused_as(r, 403, "capability_revoked"), {"T2": t2.hex(), "probe_under_T": S.ev_summary(r),
+                                                                 "how": how}
+        finally:
+            s2.close()
 
     def close(self):
         if self.s is not None:
             self.s.close()
 
 
-@item("CORE-GRANT-UNTOUCHED-1", SEC, "")
+@item("CORE-GRANT-UNTOUCHED-1", SEC, "connectivity/shared_credential_live_after_every_category")
 def grant_untouched(ctx):
     sen = getattr(ctx, "sentinel", None)
     if sen is None:
@@ -831,20 +967,18 @@ def grant_untouched(ctx):
     try:
         log = list(sen.log)
         dead = [x for x in log if not x["live"]]
-        ok_end = None
-        if sen.s is not None:
-            rv = sen.s.call(sen.s.authored("system/capability", "revoke", None,
-                                           params=model.entity("system/capability/revoke-request",
-                                                               {"token": sen.token["content_hash"]})))
-            after, how = sen.probe()
-            ok_end = S.refused_as(after, 403, "capability_revoked")
-            ctrl = {"revoke": S.ev_summary(rv), "probe_after_revoke": S.ev_summary(after), "how": how}
-        else:
-            ctrl = {"note": "Q's own session had ended, so Q could not revoke its token on it"}
+        differed, cobs = sen.control()
     finally:
         sen.close()
     obs = {"items_checked": len(log), "first_not_live_after": dead[0] if dead else None,
-           "carried_checks": sum(1 for x in log if x["how"] == "carried")}
-    c = ctl(True, bool(ok_end), ctrl) if ok_end is not None else ctl(False, False, {}, why=ctrl["note"])
-    return arms_result([("l", "PASS" if log and not dead else "FAIL", obs)], c,
-                       "Q's token, which nothing revoked, answered after every item")
+           "carried_checks": sum(1 for x in log if x["how"] == "carried"),
+           "T_expires_at": sen.expires_at, "observation_ended": sen.ended}
+    c = ctl(True, differed, cobs) if differed is not None else ctl(False, None, None, why=cobs["reason"])
+    if dead:
+        out = "FAIL"
+    elif not log:
+        out = "inconclusive"     # nothing was observed: T expired before the first item ended, or no item ran
+    else:
+        out = "PASS"
+    return arms_result([("l", out, obs)], c, "Q's token, which nothing revoked, answered after every item while "
+                                              "it was unexpired")

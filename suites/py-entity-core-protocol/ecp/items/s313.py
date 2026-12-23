@@ -523,12 +523,21 @@ def cap_delegate_zero_parent(ctx):
         params = model.entity("system/capability/delegate-request", {"parent": ZERO_HASH, "grants": Cd["data"]["grants"]})
         r = st.call(st.authored(Cd, st.G_inc + icd, uri="system/capability", operation="delegate", params=params))
         rr = c.request([c.E_cap], cap=Cd, inc=st.G_inc + icd)
+        Cr, icr = st.child(st.G, [c.E_cap])
+        rc = st.call(st.authored(Cr, st.G_inc + icr, uri="system/capability", operation="delegate", params=params))
     finally:
         c.close()
-    refused = isinstance(r, S.Response) and r.status != 200 and r.signed and r.names_sent
-    return arms_result([("zero_parent", "PASS" if refused else "FAIL", {"answer": _s(r), "code_recorded": code(r)})],
-                       ctl(True, grants_are(rr, [c.E_cap]), {"r_request_under_Cd": _s(rr)}),
-                       "a delegate whose parent is ZERO_HASH: refused")
+    o = {"answer": _s(r), "code_recorded": code(r)}
+    if S.refused_as(r, 501, "unsupported_operation"):
+        out = "PASS"
+    elif isinstance(r, S.Response) and r.signed and r.names_sent and 400 <= r.status < 500:
+        out, o["note"] = "inconclusive", "a 4xx: the text orders the caller test and the parent test nowhere (CSF-101)"
+    else:
+        out = "FAIL"
+    ok = grants_are(rr, [c.E_cap]) and S.refused_as(rc, 403, "capability_denied")
+    return arms_result([("zero_parent", out, o)],
+                       ctl(True, ok, {"c_delegate_under_Cr": _s(rc), "r_request_under_Cd": _s(rr)}),
+                       "a remote caller's delegate with a zero parent: the same-peer gate, 501 unsupported_operation")
 
 
 # ================================================================ configure: classification, and what it writes
@@ -615,11 +624,22 @@ def cap_configure_pattern_keytype(ctx):
                        "a peer-id in a form §1.5 does not admit: 400 unsupported_key_type")
 
 
+DEFAULT_PATH = "system/capability/policy/default"
+
+
+def _binding(r):
+    """What a read of a path is bound to, for comparing two reads: the entity's content hash, or the read's state."""
+    stt = read_state(r)
+    return stt[1] if stt[0] == "entity" else stt[0]
+
+
 @item("CORE-CAP-CONFIGURE-WRITES-1", SEC, "")
 def cap_configure_writes(ctx):
     c = Cap(ctx)
+    st = c.st
+    restored = None
     try:
-        c.st.antecedent()
+        st.antecedent()
         Z1, Z2 = fresh(), fresh()
         paths = [c.hexof(Z1), _b58(Z2), c.hexof(Z2)]
         ante = [c.read_entry(x)[0] for x in paths]
@@ -627,6 +647,20 @@ def cap_configure_writes(ctx):
         rh = c.configure(c.hexof(Z1), e)
         rb = c.configure(_b58(Z2), e)
         after = [c.read_entry(x)[0] for x in paths]
+        # (d): the literal `default` under Cn, which covers configure at policy/{hex(Zn)} alone
+        Zn = fresh()
+        Cn, icn = st.child(st.G, [{"handlers": {"include": ["system/capability"]},
+                                   "resources": {"include": ["/%s/system/capability/policy/%s" % (c.p, c.hexof(Zn))]},
+                                   "operations": {"include": ["configure"]}}])
+        d0 = st.tree_get(DEFAULT_PATH)
+        rd = c.configure("default", cap=Cn, inc=st.G_inc + icn)
+        d1 = st.tree_get(DEFAULT_PATH)
+        if S.answered_ok(rd) or _binding(d1) != _binding(d0):
+            # the posture is never edited (Terms): put D0's binding back before anything else reads it
+            ent = d0.result if read_state(d0)[0] == "entity" else None
+            restored = _s(st.tree_put(DEFAULT_PATH, ent))
+        rD = c.configure("Default", cap=Cn, inc=st.G_inc + icn)
+        rn = c.configure(c.hexof(Zn), cap=Cn, inc=st.G_inc + icn)
     finally:
         c.close()
 
@@ -636,9 +670,23 @@ def cap_configure_writes(ctx):
     arms = [("h", "PASS" if S.answered_ok(rh) and same(after[0], paths[0]) else "FAIL", _s(rh)),
             ("b", "PASS" if S.answered_ok(rb) and same(after[1], paths[1]) and after[2] is None else "FAIL",
              dict(_s(rb), hex_Z2_entry=after[2] is not None))]
-    return arms_result(arms, ctl(True, all(x is None for x in ante) and paths[0] != paths[1],
-                                 {"antecedent_unbound": [x is None for x in ante]}),
-                       "configure binds the entry at policy/{peer_pattern}, in the form it was given")
+    od = dict(_s(rd), default_before=_s(d0), default_after=_s(d1), unchanged=_binding(d1) == _binding(d0))
+    if restored is not None:
+        od["restored"] = restored
+    if read_state(d0)[0] == "other":
+        out_d, od["precondition"] = "SKIP", "D0: the read of policy/default under G was not answered"
+    elif S.refused_as(rd, 403, "capability_denied") and _binding(d1) == _binding(d0):
+        out_d = "PASS"
+    else:
+        out_d = "FAIL"
+        if isinstance(rd, S.Response) and rd.status == 400:
+            od["note"] = "a 400 is FAIL: `default` is one of the three forms (Classification order step 1)"
+    arms.append(("d", out_d, od))
+    ok_d = S.refused_as(rD, 400, "invalid_request") and S.answered_ok(rn)
+    return arms_result(arms, ctl(True, all(x is None for x in ante) and paths[0] != paths[1] and ok_d,
+                                 {"antecedent_unbound": [x is None for x in ante], "D_Default_under_Cn": _s(rD),
+                                  "hex_Zn_under_Cn": _s(rn)}),
+                       "configure binds the entry at policy/{peer_pattern}, in the form it was given; `default` is a form")
 
 
 @item("CORE-CAP-CONFIGURE-PEER-SET-1", SEC, "")
@@ -692,6 +740,85 @@ def cap_configure_empty(ctx):
                        ctl(True, isinstance(rc, S.Response) and rc.status == 400 and dc is None,
                            {"grants_absent": _s(rc), "written": dc is not None}),
                        "configure accepts grants: [] and writes it")
+
+
+# ================================================================ `peers` values: what a mint accepts, what a grant matches
+
+def _with_peers(grant, v):
+    return dict(grant, peers={"include": [v]})
+
+
+def _peers_inside_G(c, v):
+    """The precondition of CORE-CAP-PEERS-*: a grant naming peer-id v in `peers` is inside G (§5.6)."""
+    st = c.st
+    return attenuated({"grants": [_with_peers(st.C0(), v)]}, {"grants": st.G["data"].get("grants", [])},
+                      c.p, c.p, c.p)
+
+
+def _peers_include(grants):
+    g0 = grants[0] if isinstance(grants, list) and grants and isinstance(grants[0], dict) else {}
+    pe = g0.get("peers")
+    return pe.get("include") if isinstance(pe, dict) else None
+
+
+@item("CORE-CAP-PEERS-MINT-1", SEC, "")
+def cap_peers_mint(ctx):
+    c = Cap(ctx)
+    st = c.st
+    try:
+        st.antecedent()
+        Zu, Z1, Z2 = fresh(), fresh(), fresh()
+        bu, hu = _b58(Zu), c.hexof(Zu)
+        if not _peers_inside_G(c, bu):
+            raise Skip("precondition: a grant whose peers names another identity is not inside G (G's peers do not "
+                       "include '*'; an absent peers is the local peer only, §3.6)")
+        rc = c.configure(c.hexof(Z1), {"grants": [_with_peers(c.E_get, bu)]})
+        dc = c.read_entry(c.hexof(Z1))[0]
+        rr = c.request([_with_peers(c.E_get, bu)])
+        rcx = c.configure(c.hexof(Z2), {"grants": [_with_peers(c.E_get, hu)]})
+        dcx = c.read_entry(c.hexof(Z2))[0]
+        rrx = c.request([_with_peers(c.E_get, hu)])
+    finally:
+        c.close()
+    pc = _peers_include((dc or {}).get("grants"))
+    tok = tok_of(rr)
+    pr = _peers_include(tok["data"].get("grants")) if tok else None
+    arms = [("c", "PASS" if S.answered_ok(rc) and pc == [bu] else "FAIL", dict(_s(rc), entry_peers_include=pc)),
+            ("r", "PASS" if tok is not None and pr == [bu] else "FAIL", dict(_s(rr), token_peers_include=pr))]
+
+    def refused(r):
+        return isinstance(r, S.Response) and r.status == 400 and r.signed and r.names_sent
+    ok = refused(rcx) and dcx is None and refused(rrx)
+    return arms_result(arms, ctl(True, ok, {"cx_hex_spelling": _s(rcx), "cx_written": dcx is not None,
+                                            "rx_hex_spelling": _s(rrx)}),
+                       "a canonical peer-id in peers is accepted at configure and request, and kept as written")
+
+
+@item("CORE-CAP-PEERS-MATCH-1", SEC, "")
+def cap_peers_match(ctx):
+    c = Cap(ctx)
+    st = c.st
+    try:
+        st.antecedent()
+        Zu = fresh()
+        bu = _b58(Zu)
+        if not _peers_inside_G(c, bu):
+            raise Skip("precondition: the child naming another identity in peers is not inside G (G's peers do not "
+                       "include '*'), so its refusal could be the chain's")
+        hp = st.p_entity["content_hash"].hex()
+        res = {}
+        for k, v in (("m", st.p), ("n", bu), ("h", hp)):
+            L, il = st.child(st.G, [_with_peers(st.C0(), v)])
+            res[k] = st.call(st.probe_env(L, st.G_inc + il))
+    finally:
+        c.close()
+    arms = [("m", "PASS" if st.probe_ok(res["m"]) else "FAIL", _s(res["m"])),
+            ("n",) + _exp(res["n"], 403, "capability_denied"),
+            ("h",) + _exp(res["h"], 403, "capability_denied")]
+    ok = code(res["m"]) != code(res["n"]) and code(res["m"]) != code(res["h"])
+    return arms_result(arms, ctl(True, ok, {"m_vs_n": [code(res["m"]), code(res["n"])],
+                                            "m_vs_h": [code(res["m"]), code(res["h"])]}),
+                       "peers matches the peer under test by literal equality")
 
 
 # ================================================================ what a policy entry does at request
@@ -754,9 +881,12 @@ def cap_policy_resolution(ctx):
         rb = c.ask(B10, [c.E_get])
     finally:
         c.close()
+    out_b, ob = _exp(rb, 403, "scope_exceeds_authority")
+    if S.answered_ok(rb):
+        out_b, ob["note"] = "inconclusive", "200: §6.2 step 2's lookup names no Base58 step (CSF-118)"
     arms = [("h",) + _exp(rh, 403, "scope_exceeds_authority"),
             ("m", "PASS" if grants_are(rm, [c.E_get]) else "FAIL", _s(rm)),
-            ("b",) + _exp(rb, 403, "scope_exceeds_authority")]
+            ("b", out_b, ob)]
     return arms_result(arms, ctl(True, code(rh) != code(rm) and code(rb) != code(fb),
                                  {"h_vs_m": [code(rh), code(rm)], "b_vs_fallback": [code(rb), code(fb)]}),
                        "hex before Base58 before the fallback")
@@ -780,6 +910,9 @@ def cap_policy_minted_under(ctx):
         if not grants_are(ante, [c.E_get]):
             raise Skip("the antecedent (Ask(B11) -> 200) did not hold: %r" % (_s(ante),))
         rv = revoke(st, Cc["content_hash"])
+        mv = marker(st, Cc["content_hash"])
+        if not (S.answered_ok(rv) and mv == "bound"):
+            raise Skip("the revocation of Cc did not hold: %r" % ({"revoke": _s(rv), "marker": mv},))
         r = c.ask(B11, [c.E_get])
     finally:
         c.close()
@@ -793,15 +926,8 @@ def cap_policy_minted_under(ctx):
 
 @item("CORE-CAP-REVOKE-MARKER-1", SEC, "")
 def cap_revoke_marker(ctx):
-    return _revoke_marker(ctx, check_reason=False)
-
-
-@item("CORE-CAP-REVOKE-REASON-1", SEC, "")
-def cap_revoke_reason(ctx):
-    return _revoke_marker(ctx, check_reason=True)
-
-
-def _revoke_marker(ctx, check_reason):
+    """Arms (r), (n): the marker; (rs), (ns): its `reason`, over the same two markers. CORE-CAP-REVOKE-REASON-1 is
+    retired into (rs) and (ns) (check set 0.9)."""
     c = Cap(ctx, need=[("system/capability", "request", None),
                        ("system/capability", "revoke", "system/capability/revocations/x")])
     st = c.st
@@ -825,23 +951,26 @@ def _revoke_marker(ctx, check_reason):
     finally:
         c.close()
 
-    def mk(r, h, reason):
+    def mk(r, h):
         d = r.result.get("data") if S.answered_ok(r) and r.result.get("type") == "system/capability/revocation" else None
         if not isinstance(d, dict):
-            return False, {"read": _s(r)}
+            return False, {"read": _s(r)}, None
         ra = d.get("revoked_at")
         ok = d.get("token") == h and isinstance(ra, int) and not isinstance(ra, bool) and ra >= 0
-        if check_reason:
-            ok = ok and d.get("reason") == reason
-        return ok, {"token_is_h": d.get("token") == h, "revoked_at": ra, "reason": d.get("reason")}
-    oka, oa = mk(ma, Ta["content_hash"], "cnf")
-    okb, ob = mk(mb, Tb["content_hash"], None)
+        return ok, {"token_is_h": d.get("token") == h, "revoked_at": ra, "reason": d.get("reason")}, d
+    oka, oa, da = mk(ma, Ta["content_hash"])
+    okb, ob, db = mk(mb, Tb["content_hash"])
     arms = [("r", "PASS" if S.answered_ok(rr) and oka else "FAIL", dict(oa, revoke=_s(rr))),
             ("n", "PASS" if S.answered_ok(rn) and okb else "FAIL", dict(ob, revoke=_s(rn)))]
+    # (rs), (ns): the marker's `reason` (§3.6: "persisted into the revocation marker"), over the same two markers
+    for k, ok_m, d, want in (("rs", oka, da, "cnf"), ("ns", okb, db, None)):
+        if not ok_m:
+            arms.append((k, "SKIP", {"precondition": "no marker to read the reason from (arm %s)" % k[0]}))
+        else:
+            arms.append((k, "PASS" if d.get("reason") == want else "FAIL", {"reason": d.get("reason"), "want": want}))
     ok = mb_mid == "absent" and st.probe_ok(pb_mid) and S.refused_as(pa, 403, "capability_revoked")
     return arms_result(arms, ctl(True, ok, {"Tb_marker_after_r": mb_mid, "Tb_probe": _s(pb_mid), "Ta_probe": _s(pa)}),
-                       "the marker carries the revoke's reason, and none when it gave none" if check_reason else
-                       "revoke writes a system/capability/revocation marker for the token it names")
+                       "revoke writes a system/capability/revocation marker for the token it names, with its reason")
 
 
 @item("CORE-CAP-HANDLER-TIMESTAMPS-1", SEC, "")
@@ -933,9 +1062,17 @@ def cap_revoke_zero_token(ctx):
         mc = marker(st, T["content_hash"])
     finally:
         c.close()
-    ok = isinstance(rz, S.Response) and rz.status == 400 and rz.signed and rz.names_sent and mz == "absent"
     o = {"answer": _s(rz), "code_recorded": code(rz), "zero_marker": mz}
-    return arms_result([("zero", "PASS" if ok else "FAIL", o)],
+    answered = isinstance(rz, S.Response) and rz.signed and rz.names_sent
+    if answered and rz.status == 200:
+        out, o["note"] = "inconclusive", "200: no 0.8.4 text decides whether revoke refuses ZERO_HASH (CSF-100)"
+    elif answered and 400 <= rz.status < 500 and mz != "bound":
+        out = "PASS" if rz.status == 400 else "inconclusive"
+        if out == "inconclusive":
+            o["note"] = "a refusal other than 400: CSF-100 leaves the code open"
+    else:
+        out = "FAIL"
+    return arms_result([("zero", out, o)],
                        ctl(True, S.answered_ok(rc) and mc == "bound", {"revoke_fresh_T": _s(rc), "marker": mc}),
                        "a revoke of ZERO_HASH: 400, and no marker")
 

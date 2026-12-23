@@ -229,17 +229,27 @@ class Channel(plain.Channel):
         return self.conn.send(self.protect(CLOSE))
 
     def _pump(self, deadline):
-        hdr = self.conn.read_exact(2, deadline)
+        # as plain.Channel._pump: nothing is consumed until the whole T is in; truncated only at the stream's end
+        hdr = self.conn.peek(2, deadline)
         if hdr is None:
+            if self.conn.eof and self.conn.buf:
+                self.malformed.append("truncated transport message")
+                self.conn.buf.clear()
             return "eof" if self.conn.eof else "timeout"
         n = int.from_bytes(hdr, "big")
         if n < 17:
+            del self.conn.buf[:2]
             self.malformed.append("ciphertext of %d bytes (17 at least)" % n)
             return "malformed"
-        c = self.conn.read_exact(n, deadline)
-        if c is None:
-            self.malformed.append("truncated transport message")
-            return "eof" if self.conn.eof else "timeout"
+        whole = self.conn.peek(2 + n, deadline)
+        if whole is None:
+            if self.conn.eof:
+                self.malformed.append("truncated transport message")
+                self.conn.buf.clear()
+                return "eof"
+            return "timeout"
+        del self.conn.buf[:2 + n]
+        c = whole[2:]
         try:
             m = self.recv_c.open(c)
         except chachapoly.TagError:

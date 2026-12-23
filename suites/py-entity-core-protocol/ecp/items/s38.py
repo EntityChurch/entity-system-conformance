@@ -203,13 +203,89 @@ def boundary_author_format(ctx):
     for k, r in res.items():
         o = S.ev_summary(r)
         arms.append((k, "PASS" if S.refused_as(r, 400, "unsupported_content_hash_format") else "FAIL", o))
-    arms.append(("h_multi_granter_signer_first", "SKIP", {"skip": _MULTI}))
-    arms.append(("i_multi_granter_signer_last", "SKIP", {"skip": _MULTI}))
+    arms += _multi_unrun(ctx, x)
     arms.append(("1", "PASS" if st.probe_ok(r1) else "FAIL", {"candidate_signer_0x02_ignored": S.ev_summary(r1)}))
     arms.append(("2", "PASS" if S.refused_as(r2, 403, "capability_denied") else "FAIL",
                  {"parent_h02_malformed_wins": S.ev_summary(r2)}))
     return arms_result(arms, ctl(True, st.probe_ok(ra), {"antecedent": S.ev_summary(ra)}),
                        "each address under 0x02: 400 unsupported_content_hash_format, named")
+
+
+def _multi_from_store(ctx):
+    """(b): a 2-of-3 root R = MR(p, B, D; 2; signed by p, B), recorded; R bound at a path P2 and B's co-signature kept
+    there (§6.2); R presented with B's co-signature omitted, so what is carried does not meet the threshold.
+    Control: the same request with it carried -> 200."""
+    from .s314 import MS, NO_SEAM
+    name = "b_multi_signature_kept_cosignature_omitted"
+    try:
+        ms = MS(ctx, need=[("system/tree", "put", "local/py-entity-core-protocol/x")])
+    except Skip as e:
+        return (name, "SKIP", {"skip": str(e)})
+    if ms.seam is None:
+        ms.close()
+        return (name, "SKIP", {"precondition": NO_SEAM + ": arm (b) needs a multi-granter root the responder has signed "
+                                               "and recorded (§3.14 terms, CSF-109)"})
+    st, p, B, D = ms.st, ms.p, ms.B, ms.D
+    try:
+        st.antecedent()
+        R, inc = ms.MR([p, B, D], 2, [p, B])
+        rec = ms.record(R)
+        sB = next(e for e in inc if e.get("type") == "system/signature" and e["data"].get("signer") == B.hash)
+        P2 = "local/py-entity-core-protocol/fromstore-ms-%s" % secrets.token_hex(6)
+        rput = st.tree_put(P2, R)
+        keep = model.entity("system/signature/keep-request", {"signature": sB["data"], "identity": B.peer["data"]})
+        sb = established(ctx, ident=B, probe=False)        # a keep at a caller's request is the signer's own (§6.2)
+        try:
+            rkeep = sb.call(sb.authored("system/signature", "keep", {"targets": [P2]}, keep))
+        finally:
+            sb.close()
+        setup = {"record": S.ev_summary(rec), "bind_R_at_P2": S.ev_summary(rput), "keep_B_cosignature": S.ev_summary(rkeep)}
+        if not (S.answered_ok(rput) and S.answered_ok(rkeep)):
+            return (name, "SKIP", dict(setup, skip="setup: binding R and keeping B's co-signature did not both answer success"))
+        rb = ms.probe(R, [e for e in inc if e["content_hash"] != sB["content_hash"]])
+        rbc = ms.probe(R, inc)
+    finally:
+        ms.close()
+    o = dict(S.ev_summary(rb), setup=setup, control_cosignature_carried=S.ev_summary(rbc))
+    if not st.probe_ok(rbc):
+        return (name, "SKIP", dict(o, skip="the control (B's co-signature carried) was not 200"))
+    return (name, "PASS" if S.refused_as(rb, 403, "capability_denied") else "FAIL", o)
+
+
+def _multi_unrun(ctx, x):
+    """(h), (i): a K-of-N root p and B co-sign at threshold 2, with the address x under 0x02 listed first, then last.
+    Control (h'): the same with a third real signer, D, that signed nothing in x's place -> 200."""
+    from .s314 import MS, NO_SEAM
+    names = ("h_multi_granter_signer_first", "i_multi_granter_signer_last")
+    try:
+        ms = MS(ctx)
+    except Skip as e:
+        return [(k, "SKIP", {"skip": str(e)}) for k in names]
+    if ms.seam is None:
+        ms.close()
+        return [(k, "SKIP", {"skip": NO_SEAM + ": " + _MULTI}) for k in names]
+    try:
+        ms.st.antecedent()
+        p, B, D = ms.p, ms.B, ms.D
+        res = {}
+        for k, signers in zip(names, ([x, p, B], [p, B, x])):
+            R, inc = ms.MR(signers, 2, [p, B])
+            rec = ms.record(R)
+            res[k] = (ms.probe(R, inc), rec)
+        Rc, ic = ms.MR([p, B, D], 2, [p, B])
+        ms.record(Rc)
+        rc = ms.probe(Rc, ic)
+    finally:
+        ms.close()
+    out = []
+    for k in names:
+        r, rec = res[k]
+        o = {"answer": S.ev_summary(r), "record": S.ev_summary(rec), "control_third_signer_signed_nothing": S.ev_summary(rc)}
+        if not ms.st.probe_ok(rc):
+            out.append((k, "SKIP", dict(o, skip="the control root (a third real signer that signed nothing) was not admitted")))
+        else:
+            out.append((k, "PASS" if S.refused_as(r, 400, "unsupported_content_hash_format") else "FAIL", o))
+    return out
 
 
 def _with(st, parent, c0, granter):
@@ -304,9 +380,6 @@ def chain_signature_from_store(ctx):
         if S.answered_ok(ra):
             o["note"] = "200 is FAIL: the store read in place of the request (§5.1, §5.8)"
     arms = [("a_chain_signature_omitted", out, o),
-            ("b_multi_signature_kept_cosignature_omitted", "SKIP",
-             {"precondition": "co-signing seam not declared: arm (b) needs a multi-granter root the responder has "
-                              "signed and recorded, and the posture declares no seam by which p co-signs one (§3.14 "
-                              "terms, CSF-109); the item: SKIP naming that precondition, never not-applicable"})]
+            _multi_from_store(ctx)]
     return arms_result(arms, ctl(True, st.probe_ok(rc), {"signature_carried": S.ev_summary(rc), "setup": setup}),
                        "a chain signature the request does not carry is not presented, whatever the store holds")

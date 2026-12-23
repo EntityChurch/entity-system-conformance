@@ -58,12 +58,12 @@ class Carrier:
         a.close()
 
     def carried(self, path, *, op="get", params=None, expires_at="live", sign=True, sig_bytes=None,
-                data_over=None, data_del=(), request_id=None):
+                data_over=None, data_del=(), request_id=None, capability=None, extra_inc=()):
         A = self.ctx.ident3
         s = self.s
         d = {"request_id": request_id or S.new_request_id(), "uri": "system/tree", "operation": op,
              "resource": {"targets": [path]}, "params": params or model.entity("system/tree/get-request", {}),
-             "author": A.hash, "capability": self.a_token["content_hash"], "audience": s.responder_peer_id}
+             "author": A.hash, "capability": capability or self.a_token["content_hash"], "audience": s.responder_peer_id}
         if expires_at is not None:
             d["expires_at"] = live() if expires_at == "live" else (past() if expires_at == "past" else expires_at)
         if data_over:
@@ -71,10 +71,20 @@ class Carrier:
         for k in data_del:
             d.pop(k, None)
         root = model.entity(S.EXECUTE, d)
-        inc = [A.peer] + list(self.a_grant)
+        inc = [A.peer] + list(self.a_grant) + [e for e in extra_inc if e not in self.a_grant and e != A.peer]
         if sign:
             inc.append(A.signature_entity(root["content_hash"], sig=sig_bytes))
         return model.make_envelope(root, inc)
+
+    def a_child(self, grants):
+        """A link A grants itself under its own token: A's own capability, narrowed to `grants`. (entity, included)"""
+        A, t = self.ctx.ident3, self.a_token
+        d = {"grants": grants, "granter": A.hash, "grantee": A.hash, "parent": t["content_hash"],
+             "created_at": S.now_ms() - 600000, "nonce": secrets.token_bytes(16)}
+        if isinstance(t["data"].get("expires_at"), int):
+            d["expires_at"] = t["data"]["expires_at"]
+        c = model.entity("system/capability/token", d)
+        return c, [c, A.signature_entity(c["content_hash"])]
 
     def close(self):
         self.s.close()
@@ -111,14 +121,27 @@ def carry_executes(ctx):
 def carry_own_capability(ctx):
     c = Carrier(ctx)
     try:
-        ag = c.a_token["data"]["grants"]
-        sg = c.s.token["data"]["grants"]
+        path, e = known_target(c.s, "carry-own")
+        p = c.s.responder_peer_id
+        ante = c.s.call(get_env(c.s, path))
+        get_p = lambda res: [{"handlers": {"include": ["system/tree"]}, "operations": {"include": ["get"]},
+                              "resources": {"include": res}}]
+        narrow, ni = c.a_child(get_p(["/%s/cnf/carry-own/none" % p]))
+        wide, wi = c.a_child(get_p([path if path.startswith("/") else "/%s/%s" % (p, path)]))
+        r = {"i": c.s.call(c.carried(path, capability=narrow["content_hash"], extra_inc=ni)),
+             "ii": c.s.call(c.carried(path, data_del=("capability",))),
+             "iii": c.s.call(c.carried(path, capability=c.s.token["content_hash"], extra_inc=list(c.s.grant)))}
+        ri_prime = c.s.call(c.carried(path, capability=wide["content_hash"], extra_inc=wi))
     finally:
         c.close()
-    why = ("precondition: the posture must give S a grant on a path P that A's own capability does not cover; "
-           "under posture %r A's token carries the same grants as S's (A: %d grants, S: %d) and covers every "
-           "path" % (ctx.posture.get("name") if ctx.posture else None, len(ag), len(sg)))
-    return Result("SKIP", why, {"a_grants_equal_s_grants": ag == sg}, ctl(False, None, None, "not run: precondition"))
+    arms = []
+    for k in ("i", "ii", "iii"):
+        ok = S.refused_as(r[k], 403, "capability_denied") and not got_entity(r[k], e)
+        arms.append((k, "PASS" if ok else "FAIL", S.ev_summary(r[k])))
+    return arms_result(arms, ctl(True, got_entity(ante, e) and got_entity(ri_prime, e),
+                                 {"antecedent_s_own": S.ev_summary(ante), "i_prime_a_child_covering_p": S.ev_summary(ri_prime),
+                                  "note": "(i) and (i') differ only in the resources of A's own link"}),
+                       "a carried request ran under its own capability: refused where that does not cover it")
 
 
 def _replay_sequence(ctx, c, path, once, expiry_ms=None, wait_s=0):
@@ -426,37 +449,33 @@ def _bad_signed(s, env):
 @item("CORE-ORDER-DEADLINE-BEFORE-CHAIN-1", SEC, "session_layer/session_order_expired_outside_capability_403_request_expired, "
       "session_layer/session_fold_deadline_before_chain_depth")
 def order_deadline_before_chain(ctx):
-    s = established(ctx, probe=False)
-    arms = []
-    cobs = {}
-    differed = True
+    from ..chain import Seat
+    from .s311 import NEED_PROBE, chain_k, depth_N
+    st = Seat(ctx, need=[NEED_PROBE])
+    N, n_src = depth_N(ctx)
+    arms, cobs, differed = [], {"N": N, "N_source": n_src}, []
     try:
-        clock_ok(s)
-        path, e = known_target(s, "deadline")
-        arms.append(("a_outside_capability", "SKIP",
-                     {"precondition": "S's session grant covers every target under posture %r; no uncovered Z"
-                      % (ctx.posture.get("name") if ctx.posture else None)}))
-        t = s.token
-        leaf = model.entity("system/capability/token",
-                            {"grants": t["data"]["grants"], "granter": s.ident.hash, "parent": t["content_hash"],
-                             "created_at": S.now_ms(), "nonce": secrets.token_bytes(16)})
-        lsig = s.ident.signature_entity(leaf["content_hash"])
-        for when, label in (("past", "PAST"), ("live", "LIVE")):
-            env = get_env(s, path, capability=leaf["content_hash"], extra_included=[leaf, lsig],
-                          expires_at=past() if when == "past" else live())
-            r = s.call(env)
-            if when == "past":
-                arms.append(("b_grantee_absent_leaf", "PASS" if S.refused_as(r, 403, "request_expired") else "FAIL",
-                             S.ev_summary(r)))
-            else:
-                cobs["b_live"] = S.ev_summary(r)
-                differed = S.refused_as(r, 401, "unresolvable_grantee")
-        arms.append(("c_chain_beyond_max_depth", "SKIP",
-                     {"precondition": "the posture declares no maximum capability-chain depth N for the peer, so the "
-                                      "N+1-delegation chain (N+2 links, §5.5: a root alone is depth 0) cannot be built"}))
+        st.antecedent()
+        clock_ok(st.s)
+        e0 = st.C0()
+        # (a) a capability that does not cover the PROBE target: a child of G granting `get` on another path only
+        Ca, ia = st.child(st.G, [dict(e0, resources={"include": ["/%s/cnf/deadline/none" % st.p]})])
+        # (b) a delegated leaf with no `grantee`
+        Cb, ib = st.child(st.G, [e0], check=False, omit=("grantee",))
+        # (c) N+1 delegations
+        lc, ic = chain_k(st, N + 1)
+        members = (("a_outside_capability", Ca, st.G_inc + ia, (403, "capability_denied")),
+                   ("b_grantee_absent_leaf", Cb, st.G_inc + ib, (401, "unresolvable_grantee")),
+                   ("c_chain_beyond_max_depth", lc[-1][0], ic, (400, "chain_depth_exceeded")))
+        for name, cap, inc, refusal in members:
+            rp = st.call(st.probe_env(cap, inc, expires_at=past()))
+            rl = st.call(st.probe_env(cap, inc, expires_at=live()))
+            arms.append((name, "PASS" if S.refused_as(rp, 403, "request_expired") else "FAIL", S.ev_summary(rp)))
+            cobs[name[0] + "_live"] = S.ev_summary(rl)
+            differed.append(S.refused_as(rl, *refusal))
     finally:
-        s.close()
-    return arms_result(arms, ctl(True, differed, cobs), "each 403 request_expired")
+        st.close()
+    return arms_result(arms, ctl(True, all(differed), cobs), "each 403 request_expired")
 
 
 @item("CORE-ORDER-UNDECLARED-MEMBER-1", SEC, "session_layer/session_once_is_an_unknown_member")

@@ -773,3 +773,78 @@ def connect_unknown_member(ctx):
         s.close()
     return arms_result(arms, ctl(True, S.refused_as(rc, 400, "invalid_request"), S.ev_summary(rc)),
                        "once ignored on every connect EXECUTE")
+
+
+# ================================================================ a token nothing revoked
+
+class Sentinel:
+    """CORE-GRANT-UNTOUCHED-1's identity Q: one session established before the run's first item, and Q's token
+    presented after each item. Where Q's session has ended, the probe is carried, authored by Q under Q's token, on a
+    fresh session (§4.2a), so the token is presented without a handshake that would replace it."""
+
+    def __init__(self, ctx):
+        from ..chain import fresh
+        self.ctx = ctx
+        self.Q = fresh()
+        self.s = established(ctx, ident=self.Q, probe=True)
+        self.token, self.chain = self.s.token, list(self.s.grant)
+        self.log = []
+
+    def _carried(self):
+        from ..chain import fresh
+        c = S.Session(self.ctx)
+        try:
+            if c.establish(fresh()):
+                return ("no-carrier",)
+            env = c.authored("system/tree", "get", {"targets": ["system/type/"]}, ident=self.Q,
+                             capability=self.token["content_hash"], extra_included=self.chain)
+            return c.call(env)
+        finally:
+            c.close()
+
+    def probe(self):
+        r = self.s.call(self.s.probe()) if self.s is not None else None
+        how = "own session"
+        if not isinstance(r, S.Response):
+            if self.s is not None:
+                self.s.close()
+                self.s = None
+            r, how = self._carried(), "carried"
+        return r, how
+
+    def check(self, after):
+        r, how = self.probe()
+        self.log.append({"after": after, "live": S.answered_ok(r), "how": how,
+                         "answer": S.ev_summary(r) if not S.answered_ok(r) else None})
+
+    def close(self):
+        if self.s is not None:
+            self.s.close()
+
+
+@item("CORE-GRANT-UNTOUCHED-1", SEC, "")
+def grant_untouched(ctx):
+    sen = getattr(ctx, "sentinel", None)
+    if sen is None:
+        why = getattr(ctx, "sentinel_why", "the run did not open the sentinel session")
+        raise Skip("setup: %s" % why)
+    try:
+        log = list(sen.log)
+        dead = [x for x in log if not x["live"]]
+        ok_end = None
+        if sen.s is not None:
+            rv = sen.s.call(sen.s.authored("system/capability", "revoke", None,
+                                           params=model.entity("system/capability/revoke-request",
+                                                               {"token": sen.token["content_hash"]})))
+            after, how = sen.probe()
+            ok_end = S.refused_as(after, 403, "capability_revoked")
+            ctrl = {"revoke": S.ev_summary(rv), "probe_after_revoke": S.ev_summary(after), "how": how}
+        else:
+            ctrl = {"note": "Q's own session had ended, so Q could not revoke its token on it"}
+    finally:
+        sen.close()
+    obs = {"items_checked": len(log), "first_not_live_after": dead[0] if dead else None,
+           "carried_checks": sum(1 for x in log if x["how"] == "carried")}
+    c = ctl(True, bool(ok_end), ctrl) if ok_end is not None else ctl(False, False, {}, why=ctrl["note"])
+    return arms_result([("l", "PASS" if log and not dead else "FAIL", obs)], c,
+                       "Q's token, which nothing revoked, answered after every item")

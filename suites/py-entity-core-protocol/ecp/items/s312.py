@@ -124,8 +124,10 @@ def reg_grant(r):
     return g, None
 
 
-def configure(st, pattern, grants, cap=None, inc=None, targets=None):
+def configure(st, pattern, grants, cap=None, inc=None, targets=None, ttl_ms=None):
     d = {"peer_pattern": pattern, "grants": grants}
+    if ttl_ms is not None:
+        d["ttl_ms"] = ttl_ms
     kw = {"targets": targets} if targets is not None else {}
     return st.call(st.authored(cap or st.G, inc if inc is not None else st.G_inc, uri="system/capability",
                                operation="configure", params=model.entity("system/capability/policy-entry", d), **kw))
@@ -812,6 +814,80 @@ def minted_under_revoked_configure(ctx):
                        "an entry configured under a revoked token grants nothing at the next handshake")
 
 
+@item("CORE-HANDSHAKE-DEAD-ENTRY-1", SEC, "")
+def handshake_dead_entry(ctx):
+    TTL = 3600000
+    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "request", None),
+                         ("system/capability", "configure", "system/capability/policy/x")])
+    seats = []
+    try:
+        p = st.p
+        r = area(st)
+        D = {"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/%s/*" % (p, r)]},
+             "operations": {"include": ["get"]}}
+        cfg = {"handlers": {"include": ["system/capability"]},
+               "resources": {"include": ["/%s/system/capability/policy/*" % p]}, "operations": {"include": ["configure"]}}
+        Tc, itc = st.T([cfg, D], ttl_ms=3 * MIN)
+        H = fresh()
+        hx = H.hash.hex()
+        rc = configure(st, hx, [D], cap=Tc, inc=itc, targets=["system/capability/policy/" + hx], ttl_ms=TTL)
+        e = entry_read(st, hx)
+        ee = e.get("expires_at") if isinstance(e, dict) else None
+        if not (S.answered_ok(rc) and isinstance(e, dict) and e.get("minted_under") == Tc["content_hash"]
+                and e.get("ttl_ms") == TTL):
+            raise Skip("setup: configure of E(H; [D]; 1 h) under Tc did not answer 200 with minted_under and ttl_ms "
+                       "read back: %r" % ([_s(rc), e],))
+        if not isinstance(ee, int):
+            raise Skip("setup: the entry configured under Tc carries no expires_at, so a cap by it is not observable "
+                       "(§6.2 Mints at a caller's request, rule 2): %r" % (e,))
+        hl = Seat(ctx, ident=H, need_live=False)
+        seats.append(hl)
+        live = hl.G["data"]
+        hl.close()
+        rv = revoke(st, Tc["content_hash"])
+        mk = marker(st, Tc["content_hash"])
+        if mk != "bound":
+            raise Skip("setup: Tc's revocation marker is not readable after revoke: %r" % ([_s(rv), mk],))
+        hd = Seat(ctx, ident=H, need_live=False)
+        seats.append(hd)
+        dead = hd.G["data"]
+    finally:
+        for s_ in seats:
+            s_.close()
+        st.close()
+
+    def life(d):
+        return {"created_at": d.get("created_at"), "expires_at": d.get("expires_at"),
+                "carries_D": D in (d.get("grants") or [])}
+    lo, do = dict(life(live), entry_expires_at=ee), dict(life(dead), entry_expires_at=ee)
+    la, lc = live.get("expires_at"), live.get("created_at")
+    da, dc = dead.get("expires_at"), dead.get("created_at")
+    if not isinstance(la, int):
+        lout = "FAIL"
+    elif la > ee:
+        lout = "FAIL"
+        lo["note"] = "later than the live entry's expires_at"
+    else:
+        lout = "PASS" if lo["carries_D"] else "FAIL"
+    if not (isinstance(da, int) and isinstance(dc, int)) or do["carries_D"]:
+        dout = "FAIL"
+    elif da == dc + TTL:
+        dout = "PASS"
+    elif da <= ee:
+        dout = "FAIL"
+        do["note"] = "bounded by the dead entry's expires_at, which bounds nothing it no longer grants"
+    elif da > dc + TTL:
+        dout = "FAIL"
+    else:
+        dout = "inconclusive"
+        do["note"] = "earlier than created_at + ttl_ms and later than the entry: held inconclusive (CSF-90)"
+    differed = isinstance(la, int) and isinstance(da, int) and la <= ee < da
+    return arms_result([("l", lout, lo), ("d", dout, do)],
+                       ctl(True, differed, {"live": lo, "dead": do, "revoke": _s(rv),
+                                            "note": "only the marker on Tc differs between (l) and (d)"}),
+                       "a dead entry's token lives by ttl_ms, not by the entry's expires_at")
+
+
 # ================================================================ restrictions fail closed
 
 @item("CORE-CONSTRAINT-UNDECLARED-1", SEC, "")
@@ -931,13 +1007,7 @@ def caveat_unknown(ctx):
         ci = st.call(st.probe_env(Cf1, st.G_inc + icf + icf1))
     finally:
         st.close()
-    arms = [("i",) + _exp(ri, 403, "capability_denied")]
-    o = _s(rl)
-    if st.probe_ok(rl) or S.refused_as(rl, 403, "capability_denied"):
-        o["note"] = "recorded verbatim and held inconclusive until CSF-99 is ruled"
-        arms.append(("l", "inconclusive", o))
-    else:
-        arms.append(("l", "FAIL", o))
+    arms = [("i",) + _exp(ri, 403, "capability_denied"), ("l",) + _exp(rl, 403, "capability_denied")]
     return arms_result(arms, ctl(True, st.probe_ok(ci), {"i_prime": _s(ci)}),
                        "an unknown delegation_caveats key denies the link it governs")
 

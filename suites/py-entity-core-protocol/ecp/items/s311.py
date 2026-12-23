@@ -597,15 +597,14 @@ def exclude_unmatchable(ctx):
 
 @item("CORE-CHAIN-NEVER-MATCH-1", SEC, "")
 def chain_never_match(ctx):
-    st = Seat(ctx, need=[NEED_PROBE, ("system/capability", "request", None)])
+    st = Seat(ctx, need=[NEED_PROBE])
     try:
         st.antecedent()
         p = st.p
         e0 = st.C0()
-        E1 = {"handlers": {"include": ["system/capability"]}, "resources": {"include": []},
-              "operations": {"include": ["request"]}}
         ri_g = dict(e0, resources={"include": ["/%s/system/type/*" % p, "*/cnf/x"]})
         variants = {"ri": ri_g,
+                    "rd": dict(e0, resources={"include": ["/%s/system/type/*" % p, "../cnf"]}),
                     "hi": dict(e0, handlers={"include": ["system/tree", "./cnf"]}),
                     "he": dict(e0, handlers={"include": ["system/tree"], "exclude": ["../cnf"]}),
                     "re": dict(e0, resources={"include": ["/%s/system/type/*" % p], "exclude": ["*/cnf/x"]})}
@@ -616,25 +615,24 @@ def chain_never_match(ctx):
         C1, i1 = st.child(st.G, [ri_g], check=False)
         C2, i2 = st.child(C1, [e0], check=False)
         res["i"] = st.call(st.probe_env(C2, st.G_inc + i1 + i2))
-        E1x = dict(E1, resources={"include": [], "exclude": ["*/cnf/x"]})
-        Crn, irn = st.child(st.G, [E1x, e0], check=False)
-        res["rn"] = st.request_mint([e0], cap=Crn, inc=st.G_inc + irn)
+        rn_g = dict(e0, resources={"include": ["/*/*"]})
+        Crn, irn = st.child(st.G, [dict(rn_g, resources={"include": ["/*/*"], "exclude": ["*/cnf/x"]})], check=False)
+        res["rn"] = st.call(st.authored(Crn, st.G_inc + irn))          # PROBE with no `resource` member
         # controls: the sentinel removed
         ctrl = {}
         C, ic = st.child(st.G, [dict(e0, resources={"include": ["/%s/system/type/*" % p]})])
-        ctrl["ri_hi_he_re_removed"] = st.call(st.probe_env(C, st.G_inc + ic))
+        ctrl["ri_rd_hi_he_re_removed"] = st.call(st.probe_env(C, st.G_inc + ic))
         C1c, i1c = st.child(st.G, [e0])
         C2c, i2c = st.child(C1c, [e0])
         ctrl["i_prime"] = st.call(st.probe_env(C2c, st.G_inc + i1c + i2c))
-        Cq, iq = st.child(st.G, [E1, e0])
-        rnc = st.request_mint([e0], cap=Cq, inc=st.G_inc + iq)
+        Cq, iq = st.child(st.G, [rn_g])
+        rnc = st.call(st.authored(Cq, st.G_inc + iq))
         Cop, iop = st.child(st.G, [dict(e0, operations={"include": ["get"], "exclude": ["*/apply"]})], check=False)
         ctrl["op"] = st.call(st.probe_env(Cop, st.G_inc + iop))
     finally:
         st.close()
-    arms = [(k,) + _exp(res[k], 403, "capability_denied") for k in ("ri", "hi", "he", "re", "i", "rn")]
-    tok = issued_token(rnc)
-    ok = all(st.probe_ok(v) for v in ctrl.values()) and tok is not None
+    arms = [(k,) + _exp(res[k], 403, "capability_denied") for k in ("ri", "rd", "hi", "he", "re", "i", "rn")]
+    ok = all(st.probe_ok(v) for v in ctrl.values()) and S.answered_ok(rnc)
     return arms_result(arms, ctl(True, ok, dict({k: _s(v) for k, v in ctrl.items()}, rn_prime=_s(rnc))),
                        "a NEVER_MATCH handlers or resources pattern invalidates the link")
 

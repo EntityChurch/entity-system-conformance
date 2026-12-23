@@ -114,7 +114,17 @@ def joined_outcome(it: dict, oc: str, result: dict | None) -> str | None:
         return None
     arms = it.get("arms", {}).get(oc)
     if arms:
-        got = result.get("arms") or {}
+        got = dict(result.get("arms") or {})
+        # a sub-arm is reported under its letter (suite contract §2, rule 5); its full name and outcome stay in
+        # `observed`, so an arm join may name it by the item's labels joined with `_`: `` `x/y` (arm d_ii) `` reads
+        # the observed arm `d_ii` or `d_ii_<what>`, the worst of them where a suite reports more than one
+        obs = result.get("observed") if isinstance(result.get("observed"), dict) else {}
+        rank = {"FAIL": 4, "inconclusive": 3, "SKIP": 2, "PASS": 1}
+        for a in arms:
+            hits = [v["outcome"] for k, v in obs.items() if (k == a or k.startswith(a + "_")) and isinstance(v, dict)
+                    and isinstance(v.get("outcome"), str)]
+            if a not in got and hits:
+                got[a] = max(hits, key=lambda o: rank.get(o, 0))
         if all(a in got for a in arms):
             outs = [got[a] for a in arms]
             return max(outs, key=lambda o: {"FAIL": 4, "inconclusive": 3, "SKIP": 2, "PASS": 1}.get(o, 0))
@@ -150,14 +160,17 @@ def read_items(doc: Path) -> dict[str, dict]:
         m = ITEM_HEAD.match(line)
         if m:
             cur = m.group(1)
-            items[cur] = {"section": sec, "oracle": [], "partial": set(), "arms": {}}
+            # a continuation block (`CORE-X-1` (d)) adds to its item's joins; it never replaces the first block's
+            items.setdefault(cur, {"section": sec, "oracle": [], "partial": set(), "arms": {}})
             continue
         if cur and line.startswith("| oracle_check |"):
             cell = line.split("|", 2)[2]
             arms = arm_joins(cell, floor)
-            items[cur]["oracle"] = parse_oracle_cell(cell) + [oc for oc in arms if oc not in parse_oracle_cell(cell)]
-            items[cur]["partial"] = partial_joins(cell) & set(items[cur]["oracle"])
-            items[cur]["arms"] = arms
+            it = items[cur]
+            new = parse_oracle_cell(cell) + [oc for oc in arms if oc not in parse_oracle_cell(cell)]
+            it["oracle"] += [oc for oc in new if oc not in it["oracle"]]
+            it["partial"] |= partial_joins(cell) & set(new)
+            it["arms"].update(arms)
     return items
 
 

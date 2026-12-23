@@ -256,3 +256,26 @@ def register_target_count(ctx):
         for p in done:
             _unreg(t, p)
         t.close()
+
+
+@item("CORE-DISPATCH-ECHO-1", SEC, "")
+def dispatch_echo(ctx):
+    t = Seat(ctx, need=(("system/validate/echo", "echo", None),), need_live=False)
+    try:
+        def echo(v):
+            return t.call(t.authored(t.G, t.G_inc, uri="system/validate/echo", operation="echo",
+                                     params=model.entity("primitive/any", {"value": v})))
+        v1 = {"cnf": secrets.token_hex(8), "n": [1, -2, b"\x00\xff"]}
+        v2 = {"cnf": secrets.token_hex(8), "n": [3]}
+        r1, r2 = echo(v1), echo(v2)
+    finally:
+        t.close()
+    if S.refused_as(r1, 404, "handler_not_found"):
+        return Result("SKIP", "the §7a test handlers are not installed (posture: --validate): "
+                      "system/validate/echo is 404 handler_not_found", {"echo": S.ev_summary(r1)},
+                      {"ran": False, "outcome": "not-run", "observed": {}})
+    got1, got2 = _data(r1).get("value"), _data(r2).get("value")
+    arms = [_arm("echo", S.answered_ok(r1) and got1 == v1, r1, value_equal=got1 == v1)]
+    return arms_result(arms, ctl(True, S.answered_ok(r2) and got2 == v2 and got2 != got1,
+                                 {"second_value": S.ev_summary(r2), "value_equal": got2 == v2}),
+                       "system/validate/echo returned its params' value verbatim")

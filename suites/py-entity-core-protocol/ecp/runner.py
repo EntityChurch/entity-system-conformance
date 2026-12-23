@@ -8,7 +8,7 @@ import traceback
 from . import cbor, diag, paths
 from .context import Ctx
 from . import items as I
-from .items import s31, s32, s33, s34, s35, s35b, s36, s37, s38, s39, s310, s311, s312, s313, s314, s315, s316, s317, s318, s319, s320  # noqa: F401  (registration)
+from .items import s31, s32, s33, s34, s35, s35b, s36, s37, s38, s39, s310, s311, s312, s313, s314, s315, s316, s317, s318, s319, s320, s321  # noqa: F401  (registration)
 
 
 def _document_order():
@@ -274,16 +274,24 @@ def main(argv):
 
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     results = []
-    sent_form = None
+    last = []   # observations across the whole run: run after every other item
+    if any(r["id"] == "CORE-GRANT-UNTOUCHED-1" for r in regs):
+        from .items.s33 import Sentinel
+        try:
+            ctx.sentinel = Sentinel(ctx)
+        except I.Skip as e:
+            ctx.sentinel, ctx.sentinel_why = None, str(e)
     for reg in regs:
-        if reg["id"] == "CORE-TRANSPORT-SENT-FORM-1":
-            sent_form = reg  # an observation across every session: run last
+        if reg["id"] in ("CORE-TRANSPORT-SENT-FORM-1", "CORE-GRANT-UNTOUCHED-1"):
+            last.append(reg)
             continue
         r = run_item(ctx, reg)
         results.append(r)
         print("%-40s %-14s %s" % (r["item_id"], r["outcome"], r["message"][:110]), file=sys.stderr)
-    if sent_form:
-        r = run_item(ctx, sent_form)
+        if getattr(ctx, "sentinel", None) is not None:
+            ctx.sentinel.check(reg["id"])
+    for reg in sorted(last, key=lambda r: r["id"] != "CORE-GRANT-UNTOUCHED-1"):
+        r = run_item(ctx, reg)
         results.append(r)
         print("%-40s %-14s %s" % (r["item_id"], r["outcome"], r["message"][:110]), file=sys.stderr)
 

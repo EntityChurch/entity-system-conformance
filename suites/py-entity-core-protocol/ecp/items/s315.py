@@ -12,8 +12,20 @@ from ..chain import Seat
 from . import Result, Skip, arms_result, ctl, item
 
 SEC = "3.15"
-# Arms a finding holds: reported inconclusive, named, until the finding is ruled (check-set §4 head)
+# Arms an open reading widens (check-set CSF-115): the arm is also scored against REF', the REF with the values of
+# `root` and `included` typed `core/entity` as the core's §3.1 types them, and a match is recorded as that reading
 HELD = {"core/envelope": "CSF-115"}
+CORE_ENTITY_FIELDS = ("root", "included")
+
+
+def _as_core_entity(ref):
+    """REF' for CSF-115: REF with every `primitive/any` type reference under `root` and `included` as `core/entity`."""
+    def swap(x):
+        if isinstance(x, dict):
+            return {k: ("core/entity" if k == "type_ref" and v == "primitive/any" else swap(v)) for k, v in x.items()}
+        return x
+    d = dict(ref, fields={k: (swap(v) if k in CORE_ENTITY_FIELDS else v) for k, v in ref.get("fields", {}).items()})
+    return d
 
 
 class Types(Seat):
@@ -156,10 +168,11 @@ def type_floor_definition(ctx):
         for n in names:
             if n not in answers:
                 continue
+            rs = refs[n]
             if n in HELD:
-                arms.append((n, "inconclusive", {"held": HELD[n], "content_hash": answers[n].get("content_hash")}))
-                continue
-            out, o = _against(answers[n], refs[n], peer_lookup, ref_lookup)
+                rs = rs + [("%s, the core's §3.1 field types (%s)" % (src, HELD[n]), d2, model.content_hash("system/type", d2))
+                           for src, ref, _ in refs[n] for d2 in [_as_core_entity(ref)]]
+            out, o = _against(answers[n], rs, peer_lookup, ref_lookup)
             arms.append((n, out, o))
         # the control: each answer against the next floor name's REF comes out FAIL
         same = []

@@ -606,6 +606,43 @@ def authz_not_yet_valid(ctx):
                        "a link not yet valid: 403 capability_not_yet_valid")
 
 
+@item("CORE-AUTHZ-TIME-UNREPRESENTABLE-1", SEC, "")
+def authz_time_unrepresentable(ctx):
+    from ..cbor import Tag
+    big = Tag(2, (2 ** 64).to_bytes(9, "big"))      # 2^64: a bignum, one past primitive/uint's range
+    st = Seat(ctx, need=[("system/tree", "get", "system/type/primitive/string")])
+    try:
+        st.antecedent()
+        c0 = st.C0()
+
+        def leaf(**kw):
+            c, inc = st.child(st.G, [c0], check=False, **kw)
+            return st.call(st.probe_env(c, st.G_inc + inc))
+        res = {}
+        for f, k in (("expires_at", "e"), ("not_before", "n"), ("created_at", "c")):
+            res[k + "b"] = leaf(**{f: big})
+            res[k + "n"] = leaf(**{f: -1})
+        ctrl = {"e": leaf(), "n": leaf(not_before=st.PAST_L), "c": leaf(created_at=st.t0() - 10 * MIN)}
+    finally:
+        st.close()
+    arms = []
+    for k in ("eb", "nb", "cb"):
+        r = res[k]
+        # §3.3: a responder names an envelope only once it has established the envelope is canonical ECF
+        ok = isinstance(r, S.Response) and r.signed and r.status == 400 and r.code == "non_canonical_ecf" \
+            and r.request is None
+        arms.append((k, "PASS" if ok else "FAIL", _s(r)))
+    for k in ("en", "nn", "cn"):
+        r, o = res[k], _s(res[k])
+        refused = isinstance(r, S.Response) and r.signed and r.names_sent and 400 <= r.status < 500
+        as_time = refused and r.code in ("capability_expired", "capability_not_yet_valid")
+        if refused and not as_time and r.code != "capability_denied":
+            o["note"] = "refused, but not with the text's code, capability_denied (§5.6); the check accepts it (Note)"
+        arms.append((k, "PASS" if refused and not as_time else "FAIL", o))
+    return arms_result(arms, ctl(True, all(st.probe_ok(r) for r in ctrl.values()), {k: _s(v) for k, v in ctrl.items()}),
+                       "a link whose time field is not a uint: refused, coded")
+
+
 @item("CORE-AUTHZ-REVOKED-1", SEC, "authz/authz_revoked_1, authz/authz_revoked_core_1")
 def authz_revoked(ctx):
     st = Seat(ctx, need=[("system/tree", "get", "system/type/primitive/string"), ("system/capability", "request", None),

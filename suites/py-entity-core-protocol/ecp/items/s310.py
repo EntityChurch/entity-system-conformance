@@ -8,6 +8,7 @@ item names beyond S, B and D is generated for that item (`chain.fresh`), so item
 
 import hashlib
 import secrets
+import time
 
 from .. import ed25519, model, session as S
 from ..chain import (HOUR, Seat, code, configure_entry, covers, fresh, keep_params, ptr, read_state, s_plus_l, sig,
@@ -345,16 +346,64 @@ def carry_persists_nothing(ctx):
         rput = st.call(st.authored(st.G, st.G_inc, operation="put", targets=[X],
                                    params=model.entity("system/tree/put-request", {"entity": E}), extra=extra))
         reads = {"F%d" % (i + 1): st.tree_get(ptr(F.peer_id, E["content_hash"])) for i, F in enumerate(Fs)}
+        carriers = _carriers(ctx, st, E)
     finally:
         st.close()
     arms = [("put", "PASS" if S.answered_ok(rput) else "FAIL", _s(rput))]
-    for k, r in reads.items():
+    for k, r in list(reads.items()) + carriers.pop("reads"):
         stt = read_state(r)
         arms.append((k + "_pointer", "PASS" if stt[0] == "none" else ("FAIL" if stt[0] == "entity" else "inconclusive"),
                      {"read": _s(r), "state": stt[0]}))
-    return arms_result(arms, ctl(True, True, dict(ante, note="the antecedent's read of ptr(S, E) returned the "
-                                                  "signature S wrote there; only who wrote the pointer differs")),
+    arms += carriers.pop("skipped")
+    return arms_result(arms, ctl(True, True, dict(ante, carriers=carriers,
+                                                  note="the antecedent's read of ptr(S, E) returned the signature S "
+                                                       "wrote there; only who wrote the pointer differs")),
                        "carrying stored nothing")
+
+
+def _carriers(ctx, st, E):
+    """Arms (f) and (o): signatures carried on a `get` by a carrier other than S. (f) a fresh identity F on its own
+    session, holding what p's policy delivers it, carries σ(E, F), σ(J1, F), σ(J2, F); (o) a fresh identity H that S
+    names in a policy entry carries, on its own session, its child Ch of G_H (and so σ(Ch, H)) and σ(J3, H). Returns
+    the pointer reads as (name, response) pairs, SKIP arms for a carrier whose setup did not hold, and observations."""
+    out = {"reads": [], "skipped": []}
+    Js = [test_entity("carried-%d" % i)["content_hash"] for i in (1, 2, 3)]
+    F = fresh()
+    try:
+        fs = _session_as(ctx, F)
+    except Skip as e:
+        out["skipped"].append(("f", "SKIP", {"precondition": "F did not authenticate: %s" % e}))
+    else:
+        try:
+            targets = [E["content_hash"], Js[0], Js[1]]
+            rf = fs.call(fs.probe_env(fs.G, fs.G_inc, extra=[sig(t, F) for t in targets]))
+        finally:
+            fs.close()
+        out["f_read"] = _s(rf)
+        out["reads"] += [("f_%d" % (i + 1), st.tree_get(ptr(F.peer_id, t))) for i, t in enumerate(targets)]
+    H = fresh()
+    if not covers(st.G["data"], st.p, st.p, "system/capability", "configure", "system/capability/policy/x"):
+        out["skipped"].append(("o", "SKIP", {"precondition": "G does not cover system/capability:configure"}))
+        return out
+    ok, rc, _ = configure_entry(st, H.hash, [st.C0()])
+    if not ok:
+        out["skipped"].append(("o", "SKIP", {"precondition": "E(H; [Ep]) was not written and read back",
+                                             "configure": _s(rc)}))
+        return out
+    try:
+        hs = _session_as(ctx, H)
+    except Skip as e:
+        out["skipped"].append(("o", "SKIP", {"precondition": "H did not authenticate: %s" % e}))
+        return out
+    try:
+        Ch, ich = hs.child(hs.G, [hs.C0()], check=False)
+        ro = hs.call(hs.probe_env(Ch, hs.G_inc + ich, extra=[sig(Js[2], H)]))
+    finally:
+        hs.close()
+    out["o_read"] = _s(ro)
+    out["reads"] += [("o_link", st.tree_get(ptr(H.peer_id, Ch["content_hash"]))),
+                     ("o_sig", st.tree_get(ptr(H.peer_id, Js[2])))]
+    return out
 
 
 @item("CORE-SIGNATURE-POINTER-WRITE-1", SEC, "")
@@ -906,6 +955,69 @@ def _need_configure(st):
 def _session_as(ctx, H):
     """H's own session to p (H authenticates there once). Returns its Seat."""
     return Seat(ctx, ident=H, need_live=False)
+
+
+def _past_half(seat, tok, ttl_ms, margin_ms=800):
+    """Wait, on the peer's clock (t0), until `tok` is past half its lifetime: created_at + ttl_ms/2 + margin."""
+    c = tok["data"].get("created_at")
+    now = seat.t0()
+    if isinstance(c, int) and isinstance(now, int):
+        time.sleep(max(0, c + ttl_ms // 2 + margin_ms - now) / 1000)
+    else:
+        time.sleep((ttl_ms // 2 + margin_ms) / 1000)
+
+
+@item("CORE-GRANT-REPLACED-5", SEC, "")
+def grant_replaced_5(ctx):
+    L = 12000
+    st = Seat(ctx, need=[NEED_PROBE])
+    held, arms, ctrl = [], [], {}
+    try:
+        _need_configure(st)
+        H = fresh()
+        ok, r, _ = configure_entry(st, H.hash, [_Ep(st)], ttl_ms=L)
+        if not ok:
+            raise Skip("setup: E(H; [Ep]; ttl_ms %d) was not written and read back: %r" % (L, _s(r)))
+        a = _session_as(ctx, H)
+        held.append(a)
+        T1, T1_inc = a.G, list(a.G_inc)
+        pa = a.call(a.probe_env(T1, T1_inc))
+        if not S.answered_ok(pa):
+            raise Skip("setup: PROBE by H under T1 on session A was not 200: %r" % (_s(pa),))
+        # (r) past half of T1's life, a bare renew on A
+        _past_half(a, T1, L)
+        rn = a.s.call(a.s.renew())
+        if not S.answered_ok(rn):
+            raise Skip("setup: renew on A was not answered 200: %r" % (_s(rn),))
+        t2 = rn.result.get("data", {}).get("token") if isinstance(rn.result.get("data"), dict) else None
+        f = _session_as(ctx, H)
+        held.append(f)
+        if t2 == T1["content_hash"]:
+            arms.append(("r", "not-applicable", {"note": "renew returned T1 (§4.2 MAY): no fresh mint, nothing replaced"}))
+        else:
+            out, o = _exp(f.call(f.probe_env(T1, T1_inc)), 403, "capability_revoked")
+            arms.append(("r", out, dict(o, T1=T1["content_hash"].hex(), T2=t2.hex() if isinstance(t2, bytes) else t2)))
+        rf = f.call(f.probe_env(f.G, f.G_inc))
+        ctrl["r_own_token_on_fresh_session"] = _s(rf)
+        # (a) past half of the fresh session's token's life, a fresh authenticate
+        Tx, Tx_inc = f.G, list(f.G_inc)
+        _past_half(f, Tx, L)
+        g = _session_as(ctx, H)
+        held.append(g)
+        Ty = g.G
+        if Ty["content_hash"] == Tx["content_hash"]:
+            arms.append(("a", "not-applicable", {"note": "authenticate returned the earlier token (§4.2 MAY)"}))
+        else:
+            out, o = _exp(g.call(g.probe_env(Tx, Tx_inc)), 403, "capability_revoked")
+            arms.append(("a", out, dict(o, replaced=Tx["content_hash"].hex(), fresh=Ty["content_hash"].hex())))
+        rg = g.call(g.probe_env(g.G, g.G_inc))
+        ctrl["a_own_token_on_fresh_session"] = _s(rg)
+    finally:
+        for x in held:
+            x.close()
+        st.close()
+    return arms_result(arms, ctl(True, S.answered_ok(rf) and S.answered_ok(rg), ctrl),
+                       "past half a token's life, the token a renew or a fresh authenticate replaces is revoked")
 
 
 @item("CORE-HANDSHAKE-LIFETIME-1", SEC, "")

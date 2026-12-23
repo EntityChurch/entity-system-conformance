@@ -16,4 +16,6 @@ class Ctx:
         self.ident = model.Identity(hashlib.sha256(b"py-entity-core-protocol/identity/1").digest())
         self.ident2 = model.Identity(hashlib.sha256(b"py-entity-core-protocol/identity/2").digest())
         self.ident3 = model.Identity(hashlib.sha256(b"py-entity-core-protocol/identity/3").digest())
+        # D of check-set §3.9: an identity that is never an author and never authenticates
+        self.ident4 = model.Identity(hashlib.sha256(b"py-entity-core-protocol/identity/4").digest())
         self.notes = []

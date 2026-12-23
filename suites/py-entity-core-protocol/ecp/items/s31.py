@@ -1,5 +1,5 @@
-"""Check-set §3.1 — the channel, transport messages, and the `plain` binding (plain and binding-independent
-items only; `ecs`-only items are out of scope this round)."""
+"""Check-set §3.1 (0.7, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — the channel, transport messages, and the `plain`
+binding (plain and binding-independent items only; `ecs`-only items are out of scope this round)."""
 
 import time
 
@@ -108,10 +108,14 @@ def channel_preauth_frame(ctx):
             s.send(frame_for(s, arm))
             evs = read_all(s, S.W_CLOSE)
             frames = [e for e in evs if e[0] in ("response", "undecodable")]
+            closes = [e for e in evs if e[0] == "close"]
             ended = evs[-1][0] == "eof"
-            obs = {"events": describe(evs), "close_message_seen": any(e[0] == "close" for e in evs)}
+            obs = {"events": describe(evs), "close_message_seen": bool(closes)}
             if frames:
                 out = "FAIL"
+            elif closes:
+                out = "FAIL"   # 0.7: "a CLOSE → FAIL" (no byte means neither a frame nor a CLOSE, §4.0)
+                obs["note"] = "the peer sent a CLOSE transport message: not 'no byte'"
             elif ended:
                 out = "PASS"
             else:
@@ -132,7 +136,9 @@ def channel_preauth_frame(ctx):
             f = r2[1] if r2[0] == "response" else None
             exp = {"a_authored": f is not None and f.signed and f.names_sent,
                    "b_renew": f is not None and f.status == 200 and f.result.get("type") == "system/capability/grant",
-                   "c_ping": f is not None and ((f.status == 501 and f.code == "unsupported_operation") or f.status == 200),
+                   # 0.7: "501 unsupported_operation, or any response from a peer that implements ping (the core
+                   # gives ping no params type, so a refusal of its params is still an answer)"
+                   "c_ping": f is not None and f.signed and f.names_sent,
                    "d_operation_int": f is not None and f.status == 400 and f.code == "invalid_request"}[arm]
             controls[arm] = {"authenticate": S.ev_summary(r1[1]) if r1[0] == "response" else r1[0],
                              "frame": f.summary() if f else S.ev_summary(r2), "as_expected": a_ok and exp}
@@ -424,16 +430,13 @@ def close_frame_boundary(ctx):
             obs = {"events": describe(evs)}
             if not frames and not closes and not s.ch.malformed and ended:
                 out = "PASS"
-            elif (len(frames) == 1 and frames[0][0] == "response" and frames[0][1].status == 400
-                  and frames[0][1].code == "invalid_request" and frames[0][1].signed and frames[0][1].request is None
-                  and not s.ch.malformed):
-                out = "inconclusive"
-                obs["note"] = "a signed 400 invalid_request with no request (§4.11): recorded pending CSF-1"
             elif not frames and not closes and not ended:
                 out = "inconclusive"
                 obs["note"] = "nothing received; the session had not ended at W"
             else:
-                out = "FAIL"
+                out = "FAIL"   # 0.7 (CSF-1 decided): a coded 400 is FAIL, as is any other observable
+                if frames and frames[0][0] == "response" and frames[0][1].status == 400:
+                    obs["note"] = "a coded 400: §4.11 sends a frame cut by a CLOSE to §4.0 (no byte)"
             arms.append((name, out, obs))
         finally:
             s.close()
@@ -469,9 +472,11 @@ def close_discard_after_own(ctx):
 
 @item("CORE-CLOSE-PROVES-1", SEC, "none")
 def close_proves(ctx):
-    why = ("declared exclusion (plain arm): the peer must originate a request of its own on the session, which "
-           "no core operation triggers, and the outcome its caller records is internal (GUIDE-CONFORMANCE §5.2a; "
-           "CSF-7). The ecs arm is out of scope this round. The wire-observable tail is CORE-CLOSE-DRAIN-1")
+    why = ("precondition (0.7 satisfaction mode: wire, through the outbound seam, §6.13(b), GUIDE-CONFORMANCE §7a "
+           "dispatch-outbound): the suite must have the peer originate a request to the suite through that seam and "
+           "read the outcome the seam reports; the posture declares no dispatch-outbound handler and the suite has no "
+           "listener for the peer to reach. The ecs arm is out of scope this round (plain only). The "
+           "wire-observable tail is CORE-CLOSE-DRAIN-1")
     return Result("SKIP", why, {}, ctl(False, None, None, why))
 
 
@@ -603,9 +608,8 @@ def plain_proof_fields(ctx):
                 out = "FAIL"
             elif S.established(r):
                 out = "FAIL"
-            elif r.signed and r.names_sent and r.status in (400, 401) and r.code:
-                out = "inconclusive"
-                obs = dict(obs, note="refused; (status, code) recorded pending CSF-3 / CSF-10")
+            elif S.refused_as(r, 401, "authentication_failed"):
+                out = "PASS"   # 0.7 (CSF-3 resolved): 401 authentication_failed; 400 is FAIL
             else:
                 out = "FAIL"
             arms.append((name, out, obs))
@@ -617,7 +621,7 @@ def plain_proof_fields(ctx):
         c = ctl(True, S.established(r), S.ev_summary(r))
     finally:
         s.close()
-    return arms_result(arms, c, "each refused")
+    return arms_result(arms, c, "each refused 401 authentication_failed, signed, naming the authenticate")
 
 
 @item("CORE-PLAIN-DELIMIT-1", SEC, "none")

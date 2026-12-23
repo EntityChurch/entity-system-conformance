@@ -44,9 +44,11 @@ class Registry(unittest.TestCase):
             block = text[text.index("#### `%s`" % r["id"]):]
             block = block[:block.index("\n#### ", 5)] if "\n#### " in block[5:] else block
             row = [ln for ln in block.splitlines() if ln.startswith("| oracle_check |")][0]
-            cited = re.findall(r"`([a-z_]+/[a-z0-9_]+|none)`", row) or (["none"] if re.search(r"\|\s*none\s*\|", row) else [])
+            cited = re.findall(r"`([a-z_]+/[a-z0-9_]+|none)`", row) or (["none"] if re.search(r"\|\s*none\b", row) else [])
             ours = [x.strip() for x in r["oracle_check"].split(",")]
-            self.assertEqual(ours, cited[:len(ours)], r["id"])
+            if cited[:1] == ["none"]:
+                cited = ["none"]          # `none`, then commentary naming a check that is NOT the item's (the row says so)
+            self.assertEqual(ours, cited, r["id"])
 
 
 class Transport(unittest.TestCase):
@@ -81,6 +83,34 @@ class FirstFrameJudges(unittest.TestCase):
         self.assertFalse(S.j_role(m)[0])
         self.assertFalse(S.j_binding(env, bytes(32))[0])
         self.assertFalse(S.j_identity(env, model.Identity(b"\x01" * 32).peer_id)[0])
+
+
+class ChainReading(unittest.TestCase):
+    """The suite's own §5.6 / §1.5 reading, used only for setup checks, can be made to fail."""
+
+    def test_attenuation(self):
+        from ecp import chain
+        p = model.Identity(bytes(32)).peer_id
+        q = model.Identity(b"\x01" * 32).peer_id
+        parent = {"grants": [{"handlers": {"include": ["*"]}, "resources": {"include": ["*"]},
+                              "operations": {"include": ["*"]}}]}
+        inside = {"grants": [{"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/system/type/*" % p]},
+                              "operations": {"include": ["get"]}}]}
+        foreign = {"grants": [{"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/%s/x/*" % q]},
+                               "operations": {"include": ["get"]}}]}
+        self.assertTrue(chain.attenuated(inside, parent, p, q, p))
+        self.assertFalse(chain.attenuated(foreign, parent, p, q, p))     # parent's bare * is /{p}/* (§5.5a)
+        peers_q = {"grants": [dict(inside["grants"][0], peers={"include": [p, q]})]}
+        self.assertFalse(chain.attenuated(peers_q, parent, p, q, p))     # parent's peers default {include: [p]}
+        self.assertFalse(chain.attenuated(dict(inside, expires_at=None), dict(parent, expires_at=5), p, q, p))
+
+    def test_reserved_key_type_is_not_a_peer_id(self):
+        d = bytes(32)
+        self.assertTrue(model.is_canonical_peer_id(model.b58encode(b"\x01\x00" + d)))
+        self.assertFalse(model.is_canonical_peer_id(model.b58encode(b"\x04\x00" + d)))
+        self.assertTrue(model.is_canonical_peer_id(model.b58encode(b"\x03\x01" + d)))
+        self.assertTrue(model.is_canonical_peer_id(model.b58encode(b"\xfe\x01\x01" + d)))
+        self.assertFalse(model.is_canonical_peer_id(model.b58encode(b"\x01\x01" + d)))
 
 
 class Contract(unittest.TestCase):

@@ -16,13 +16,13 @@ contributor guide, and coverage figures move independently of it.
 The first is **a check-set document for the core protocol**: an implementation-agnostic statement of every
 check a core peer must pass, written in the specification corpus's own conformance-item format, with each
 item naming the rule it drives, its expected outcome and its negative control.
-`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.6, draft) holds **152 items for
-the channel and the session**, read from `ENTITY-CORE-PROTOCOL.md` 0.8.4, and lists **38 places where the
-specification did not decide an item**. The first 37 have been answered by the specification's authors, and 0.8.4
-decides all but seven of them in its text; the 38th, on how a refused session's deadline can be measured, is new and open; the document records each one's state. The
-second is **a repeatable way to build an independent test suite from that document alone**, in any
-language (`docs/RECIPE-SUITE.md`). **One suite has been built that way**, by an author given only the
-recipe, and it has run beside the reference oracle on two peers of two independent lineages. Every
+`checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md` (version 0.7, draft) holds **174 items**,
+read from `ENTITY-CORE-PROTOCOL.md` 0.8.4: the channel and the session, and the first category of authorization.
+It lists **47 places where the specification did not decide an item**: the first 37 were answered by the
+specification's authors and 0.8.4 decides all but seven of them; ten are new and open. The second is **a repeatable
+way to build an independent test suite from that document alone**, in any language (`docs/RECIPE-SUITE.md`). **One
+suite has been built that way** and extended twice, each time by an author given only the recipe. It implements 158
+of the 174 items and has run beside the reference oracle on five peers spanning four implementation lineages. Every
 disagreement between the two instruments was triaged and sent to the owner of whichever side was wrong.
 **That is one suite lineage**, so its agreement with the oracle is not yet independent confirmation of
 anything (see *What is deliberately not claimed*). The requirement format this repository used before is
@@ -56,13 +56,31 @@ anything (see *What is deliberately not claimed*). The requirement format this r
 
 | | | |
 |---|---|---|
-| Check-set items written | **152** | group 1 of 5: the channel, the bindings and the session |
-| Items implemented by a suite built from the check set | **91** | one suite. Two independent suites per item is the bar, and no item has met it yet |
-| Peers that suite has run against | **2** | of two lineages: one generated, one ground-up. Widening to three lineages is next |
-| Core-profile categories to cover | **17** | as the architecture seat counts them. ⚠ The oracle's register flags **15**, and two of the 17 declare their checks only at run time. The discrepancy is raised upstream, not resolved here |
-| Oracle checks declared in core-profile categories | **289** | declared, not executed. Parametric checks expand when run, so the executed set is several times larger. **Always say which count** |
+| Check-set items written | **174** | the channel, the bindings and the session (152); authorization (22) |
+| Items implemented by a suite built from the check set | **158** | one suite. Two independent suites per item is the bar, and no item has met it yet |
+| Peers that suite has run against | **5** | three ground-up implementations and two generated peers (one lineage between them), at the 0.8.4 tips |
+| Reference-oracle checks in the core profile, executed | **965** in 17 categories | the target. Parametric checks are counted as executed; one item may cover a whole parametric family |
+| Of those, in categories the check set covers | **136** | `connectivity` 18, `session_layer` 87, `authz` 31 |
 | Superseded requirement files | **50** | re-read once against the current specification; to be archived. Their ids are retired, never reissued |
-| Spec snapshot pinned | `v0.8.4` | the released core revision, taken 2026-12-03, and the one released text vendored as current. Older copies stay only while something here still reads them: the suite still implements check set 0.4.1 at `v0.8.3.41` and is re-scored against 0.6 next, and the superseded requirement files cite three older texts until they are archived. `spec-data/README.md` lists each and why |
+| Spec snapshot pinned | `v0.8.4` | the released core revision, and the one released text vendored as current. The superseded requirement files cite three older texts until they are archived; `spec-data/README.md` lists each and why |
+
+**Coverage by check-set section** — items written, run against real peers by the suite, and agreeing with the
+reference oracle on at least one peer, where the oracle has a corresponding check:
+
+| section | written | run | agreeing |
+|---|---|---|---|
+| 3.1 The channel and the bindings | 36 | 22 | 3 |
+| 3.2 First frame, proofs, identity checks | 27 | 26 | 11 |
+| 3.3 The grant, negotiation, connect operations | 34 | 34 | 20 |
+| 3.4 What a session carries, responses, order | 13 | 12 | 8 |
+| 3.5 The receive boundary and dispatch | 23 | 23 | 22 |
+| 3.6 Resource admission | 7 | 7 | 5 |
+| 3.7 The zero hash and `expected_hash` | 6 | 6 | 4 |
+| 3.8 Before establishment, `request_id`, addresses, masking | 6 | 6 | 0 |
+| 3.9 Authorization | 22 | 22 | 17 |
+
+An item with no agreeing row has either no counterpart in the oracle or did not agree; the per-row comparison is an
+internal run artifact.
 
 ## What is deliberately not claimed
 
@@ -78,13 +96,13 @@ anything (see *What is deliberately not claimed*). The requirement format this r
 
 ## Next, in order
 
-Done: the current specification is pinned, the inventory of the oracle's core-profile checks is taken,
-the first group is written, and the recipe exists with one suite built from it, run beside the oracle
-with every divergence triaged.
+Done: the current specification is pinned, the first group and the first authorization category are
+written, and the recipe exists with one suite built from it, run beside the oracle on five peers with every
+divergence triaged.
 
-1. **Settle the first group's open findings** with the specification's authors, and correct the items
-   their rulings move.
-2. **Finish the first group in the suite**, and run it on peers of at least three independent lineages.
+1. **The remaining authorization and capability categories** (`security`, `capability`, `multisig`), each
+   written, implemented and run before the next.
+2. **Close the first group at 0.8.4**: items for the rules 0.8.4 added before establishment.
 3. **Archive the superseded requirement corpus** and the two suites written for it.
 4. **The remaining category groups**, each run before the next is written.
 5. **A second suite in another language from the recipe alone.** The recipe is finished when doing

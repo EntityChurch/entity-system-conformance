@@ -1,29 +1,20 @@
-"""Check-set §3.8 — draft items, PROPOSAL-POST-0.8.3.41-B (six inputs get one answer), at its DRAFT 2.
+"""Check-set §3.8 (0.7, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — before establishment, `request_id`, address
+formats, masking, and the carried chain.
 
-⚠ As §3.7: these read a proposal in DRAFT, not the pinned text. Every result here is EVIDENCE FOR THE DRAFT,
-never a conformance result at 0.8.3.41, and each verdict says so in `observed.draft` and its message.
-The §3.8 table's three rows with no separate item (G2-a, G3-a, R4-a) are settled by the results of
-CORE-RESPONSE-REQUEST-ID-1, CORE-CARRY-REPLAY-1 (a) and CORE-SIGNATURE-BROKEN-COPY-1 (b), which run unchanged.
+At check set 0.4 these items read a proposal in draft; at 0.7 they read rules that entered the pinned text at
+0.8.3.42, so they are conformance items and carry no draft marking. The §3.8 table's three rows with no item of
+their own are scored by CORE-RESPONSE-REQUEST-ID-1, CORE-CARRY-REPLAY-1 (a) and CORE-SIGNATURE-BROKEN-COPY-1 (b).
 """
 
-import hashlib
 import secrets
 
-from .. import cbor, model, session as S
-from . import Result, Skip, arms_result, ctl, established, observe_close, ready
+from .. import model, session as S
+from ..chain import Seat, respell
+from . import Result, Skip, arms_result, ctl, established, item, observe_close, ready
 from .s34 import clock_ok, known_target
-from .s35 import (Chain, Delegated, boundary_frame, call_raw, drop_signatures_over, honest_R,
-                  response_frame, rid_obs, summ, unnamed_hash_mismatch)
-from .s37 import draft_item
+from .s35 import Delegated, boundary_frame, call_raw, response_frame, rid_obs, summ, unnamed_hash_mismatch
 
 SEC = "3.8"
-DRAFT_B = {"proposal": "PROPOSAL-POST-0.8.3.41-B", "at": "DRAFT 2",
-           "reported_as": "evidence for the draft, never a conformance result at ENTITY-CORE-PROTOCOL 0.8.3.41",
-           "check_set_section": "3.8"}
-
-
-def b_item(item_id, oracle_check):
-    return draft_item(item_id, oracle_check, draft=DRAFT_B, section=SEC)
 
 
 # ---------------------------------------------------------------- before establishment: no byte
@@ -58,7 +49,7 @@ def no_byte(ctx, env_for):
         if state == "closed":
             return "PASS", obs
         if state == "bytes":
-            obs["verdict_reason"] = ("a CLOSE before the end (FAIL under the draft)" if obs.get("peer_sent") == ["CLOSE"]
+            obs["verdict_reason"] = ("a CLOSE before the end (a CLOSE is FAIL)" if obs.get("peer_sent") == ["CLOSE"]
                                      else "the peer sent bytes after its first frame")
             return "FAIL", obs
         if state == "probe-answered":
@@ -70,7 +61,7 @@ def no_byte(ctx, env_for):
         s.close()
 
 
-@b_item("CORE-PREAUTH-NO-BYTE-1", "none")
+@item("CORE-PREAUTH-NO-BYTE-1", SEC, "none")
 def preauth_no_byte(ctx):
     frame_for = preauth_frames(ctx)
     arms, controls, differed = [], {}, True
@@ -88,7 +79,7 @@ def preauth_no_byte(ctx):
             f = r2[1] if r2[0] == "response" else None
             exp = {"a_authored": f is not None and f.signed and f.names_sent,
                    "b_renew": f is not None and f.status == 200 and f.result.get("type") == "system/capability/grant",
-                   "c_ping": f is not None and ((f.status == 501 and f.code == "unsupported_operation") or f.status == 200),
+                   "c_ping": f is not None and f.signed and f.names_sent,   # 0.7: any answer (see §3.1's item)
                    "d_operation_int": f is not None and f.status == 400 and f.code == "invalid_request"}[arm]
             a_ok = r1[0] == "response" and S.established(r1[1])
             controls[arm] = {"authenticate": summ(r1), "frame": summ(r2), "as_expected": a_ok and exp}
@@ -99,7 +90,7 @@ def preauth_no_byte(ctx):
                        "every arm: no byte after the first frame (no frame, no CLOSE), and the transport ended")
 
 
-@b_item("CORE-PREAUTH-RESPONSE-ROOT-1", "none")
+@item("CORE-PREAUTH-RESPONSE-ROOT-1", SEC, "none")
 def preauth_response_root(ctx):
     out, obs = no_byte(ctx, lambda s: response_frame(ctx, "pre-" + secrets.token_hex(4)))
     # control: the same response frame AFTER establishment, then R -> discarded, and the next frame is R's response
@@ -122,7 +113,7 @@ def preauth_response_root(ctx):
 
 # ---------------------------------------------------------------- a refusal with no request: request_id
 
-@b_item("CORE-BOUNDARY-NONTEXT-REQUEST-ID-1", "none")
+@item("CORE-BOUNDARY-NONTEXT-REQUEST-ID-1", SEC, "none")
 def boundary_nontext_request_id(ctx):
     s = established(ctx)
     try:
@@ -131,69 +122,92 @@ def boundary_nontext_request_id(ctx):
     finally:
         s.close()
 
-    def score(r, want):
-        return "PASS" if (unnamed_hash_mismatch(r) and "request_id" in r.data and r.data["request_id"] == want) else "FAIL"
+    def score(r, allowed):
+        return "PASS" if (unnamed_hash_mismatch(r) and "request_id" in r.data and r.data["request_id"] in allowed) \
+            else "FAIL"
     oa, ob = rid_obs(ra), rid_obs(rb)
-    arms = [("a_integer_5", score(ra, ""), oa), ("b_text_r17", score(rb, "r-17"), ob)]
+    # 0.7: (b) carries "r-17" or "" (the boundary may read none), and nothing else
+    arms = [("a_integer_5", score(ra, ("",)), oa), ("b_text_r17", score(rb, ("r-17", "")), ob)]
+    # The control is the pair itself: (a) and (b) differ only in the request_id's type. At a peer that reads none,
+    # both carry "", which is conformant, so the pair is a baseline that holds rather than an arm that must differ.
     differed = oa.get("request_id", object()) != ob.get("request_id", object())
-    return arms_result(arms, ctl(True, differed, {"a_request_id": oa.get("request_id"), "b_request_id": ob.get("request_id")}),
-                       "400 hash_mismatch naming nothing: \"\" for the integer, \"r-17\" for the text")
+    c = {"ran": True, "outcome": "differed" if differed else ("baseline-held" if arms[1][1] == "PASS" else "same"),
+         "observed": {"a_request_id": oa.get("request_id"), "b_request_id": ob.get("request_id")}}
+    return arms_result(arms, c, "400 hash_mismatch naming nothing: \"\" for the integer, \"r-17\" or \"\" for the text")
 
 
-# ---------------------------------------------------------------- author under a format the peer does not run
+# ---------------------------------------------------------------- an address under a format the peer does not run
 
-FORMATS = ((0x01, "ecfv1-sha384", 48), (0x03, "ecfv1-blake3", 32))   # §1.2 allocated, not Reserved; §8.2 strings
-
-
-def respelled(ident, code, width):
-    """The suite identity's hash re-spelled under `code`, a well-formed digest of that format's length. Under
-    0x01 it is the SHA-384 of the identity's ECF {type, data}; under 0x03 (no BLAKE3 in the standard library)
-    it is a 32-byte digest of the right width, which no peer that does not run 0x03 can tell from the real one."""
-    basis = cbor.encode({"type": "system/peer", "data": ident.peer["data"]})
-    digest = hashlib.sha384(basis).digest() if code == 0x01 else hashlib.sha256(basis).digest()
-    return model.varint(code) + digest[:width]
+_MULTI = ("setup not constructible over the wire: a multi-granter root (§3.6) the responder co-signed and recorded. "
+          "No operation a client can reach makes the responder co-sign a root (§5.1: a co-signature is recorded 'by "
+          "the act that signs it'); FINDINGS F-38-3")
 
 
-@b_item("CORE-BOUNDARY-AUTHOR-FORMAT-1", "none")
+@item("CORE-BOUNDARY-AUTHOR-FORMAT-1", SEC, "none")
 def boundary_author_format(ctx):
-    s = established(ctx, probe=False)
+    st = Seat(ctx, need=[("system/tree", "get", "system/type/primitive/string")])
     try:
-        offered = s.first["root"]["data"].get("hash_formats", ["ecfv1-sha256"])
-        pick = next(((c, n, w) for c, n, w in FORMATS if n not in offered), None)
-        if pick is None:
-            raise Skip("precondition: the peer offers every §1.2 allocated, non-Reserved format the suite can spell "
-                       "(%r); the item's fallback, 'a code §1.2 does not allocate, never a Reserved code', names no "
-                       "code (every unallocated code in §1.2's table is Reserved, Never allocated or Experimental)" % (offered,))
-        code, hname, width = pick
-        path, e = known_target(s, "authorfmt")
-        A = ctx.ident
-        # The drive: data.author re-spelled; A's signature over the root names A by its floor hash (the signer is
-        # left as in the honest request, so only `author` differs from the control).
-        env = honest_R(s, path, request_id=None)
-        root = env["root"]
-        d = dict(root["data"], author=respelled(A, code, width))
-        nroot = model.entity(S.EXECUTE, d)
-        inc = {k: v for k, v in env["included"].items()
-               if not (v["type"] == "system/signature" and v["data"]["target"] == root["content_hash"])}
-        sig = A.signature_entity(nroot["content_hash"])
-        inc[sig["content_hash"]] = sig
-        drive = {"root": nroot, "included": inc}
-        r = s.call(drive)
-        rc = s.call(honest_R(s, path))
+        st.antecedent()
+        Sid = ctx.ident
+        c0 = st.C0()
+        C1, i1 = st.child(st.G, [c0])
+        C2, i2 = st.child(C1, [c0])
+        base = st.G_inc + i1 + i2
+        ra = st.call(st.probe_env(C2, base))
+        if not st.probe_ok(ra):
+            raise Skip("setup: the antecedent (PROBE under the chain G -> C1 -> C2, every address under 0x00) was not "
+                       "200: %r" % (S.ev_summary(ra),))
+        x = respell(Sid.peer)                               # S's identity hash under 0x02 (Reserved), 65 bytes
+        envs = {}
+        envs["a_author"] = st.probe_env(C2, base, data_over={"author": x})
+        envs["b_capability"] = st.probe_env(C2, base, data_over={"capability": respell(C2)})
+        L, il = st.child(C1, [c0], grantee=x, check=False)
+        envs["c_leaf_grantee"] = st.probe_env(L, st.G_inc + i1 + il)
+        L, il = st.child(C1, [c0], parent_field=respell(C1), check=False)
+        envs["d_link_parent"] = st.probe_env(L, st.G_inc + i1 + il)
+        L, il = _with(st, C1, c0, granter=x)
+        envs["e_leaf_granter"] = st.probe_env(L, st.G_inc + i1 + il)
+        I1, ii1 = _with(st, st.G, c0, granter=x)
+        L, il = st.child(I1, [c0], check=False)
+        envs["f_interior_granter"] = st.probe_env(L, st.G_inc + ii1 + il)
+        I1, ii1 = st.child(st.G, [c0], grantee=x, check=False)
+        L, il = st.child(I1, [c0], check=False)
+        envs["g_interior_grantee"] = st.probe_env(L, st.G_inc + ii1 + il)
+        res = {k: st.call(e) for k, e in envs.items()}
+        # control (1): the antecedent plus one candidate signature over its root whose signer is under 0x02
+        e1 = st.probe_env(C2, base)
+        cand = model.entity("system/signature", {"target": e1["root"]["content_hash"], "signer": x,
+                                                 "signature": Sid.sign_hash(e1["root"]["content_hash"])})
+        e1["included"][cand["content_hash"]] = cand
+        r1 = st.call(e1)
+        # control (2): a link's parent h'02' alone (an empty digest: does not decode) -> 403 capability_denied
+        L, il = st.child(C1, [c0], parent_field=b"\x02", check=False)
+        r2 = st.call(st.probe_env(L, st.G_inc + i1 + il))
     finally:
-        s.close()
-    o = S.ev_summary(r)
-    o.update(format_code=code, format_name=hname, offered=offered)
-    ok = S.refused_as(r, 400, "unsupported_content_hash_format")
-    differed = S.answered_ok(rc) and rc.result.get("content_hash") == e["content_hash"]
-    return Result("PASS" if ok else "FAIL", "400 unsupported_content_hash_format, signed, named the EXECUTE" if ok
-                  else "not 400 unsupported_content_hash_format named", o,
-                  ctl(True, differed, {"author_under_0x00": S.ev_summary(rc)}))
+        st.close()
+    arms = []
+    for k, r in res.items():
+        o = S.ev_summary(r)
+        arms.append((k, "PASS" if S.refused_as(r, 400, "unsupported_content_hash_format") else "FAIL", o))
+    arms.append(("h_multi_granter_signer_first", "SKIP", {"skip": _MULTI}))
+    arms.append(("i_multi_granter_signer_last", "SKIP", {"skip": _MULTI}))
+    differed = st.probe_ok(r1) and S.refused_as(r2, 403, "capability_denied")
+    return arms_result(arms, ctl(True, differed, {"c1_candidate_signer_0x02_ignored": S.ev_summary(r1),
+                                                  "c2_parent_h02_malformed_wins": S.ev_summary(r2),
+                                                  "antecedent": S.ev_summary(ra)}),
+                       "each address under 0x02: 400 unsupported_content_hash_format, named")
+
+
+def _with(st, parent, c0, granter):
+    """A child whose `granter` field is re-spelled, signed by S under its floor identity hash (only the address
+    under test differs)."""
+    c, inc = st.child(parent, [c0], check=False, granter_field=granter)
+    return c, inc
 
 
 # ---------------------------------------------------------------- masking scope
 
-@b_item("CORE-DISPATCH-MASKING-SCOPE-1", "none")
+@item("CORE-DISPATCH-MASKING-SCOPE-1", SEC, "none")
 def dispatch_masking_scope(ctx):
     s = established(ctx, probe=False)
     try:
@@ -218,7 +232,7 @@ def dispatch_masking_scope(ctx):
         else:
             out = "FAIL"
             if isinstance(r, S.Response) and r.status == 404:
-                o["note"] = "404 handler_not_found is FAIL under the draft"
+                o["note"] = "404 handler_not_found is FAIL (§6.7 masking option, normative)"
         arms.append((name, out, o))
     arms[0][2]["binding_unchanged"] = S.answered_ok(after) and after.result.get("content_hash") == e["content_hash"]
     arms[1][2]["X"] = d.X
@@ -229,41 +243,49 @@ def dispatch_masking_scope(ctx):
 
 # ---------------------------------------------------------------- a chain signature from the store
 
-@b_item("CORE-CHAIN-SIGNATURE-FROM-STORE-1", "none")
+@item("CORE-CHAIN-SIGNATURE-FROM-STORE-1", SEC, "none")
 def chain_signature_from_store(ctx):
-    s = established(ctx, probe=False)
+    B = ctx.ident2
+    st = Seat(ctx, need=[("system/tree", "get", "system/type/primitive/string"),
+                         ("system/tree", "put", "local/py-entity-core-protocol/x"),
+                         ("system/signature", "keep", "local/py-entity-core-protocol/x")])
+    sb = None
     try:
-        clock_ok(s)
-        path, e = known_target(s, "fromstore")
-        ra = s.call(honest_R(s, path))
-        if not (S.answered_ok(ra) and ra.result.get("content_hash") == e["content_hash"]):
-            raise Skip("setup: the antecedent (an authored request under the session token, its signature carried) "
-                       "was not 200 with P's entity: %r" % (S.ev_summary(ra),))
-        env = honest_R(s, path)                       # re-authored: fresh request_id
-        drop_signatures_over(env, s.token["content_hash"])
-        env = {"root": env["root"], "included": env["included"]}
-        kept = [v["type"] for v in env["included"].values()]
-        r = s.call(env)
+        st.antecedent()
+        # A (= S here) delegates C to B under its session capability, binds C at P and keeps its signature over C
+        C, ic = st.child(st.G, [st.C0()], grantee=B.hash)
+        sig = ic[1]
+        P = "local/py-entity-core-protocol/fromstore-%s" % secrets.token_hex(6)
+        rput = st.tree_put(P, C)
+        keep = model.entity("system/signature/keep-request", {"signature": sig["data"], "identity": ctx.ident.peer["data"]})
+        rkeep = st.call(st.authored(st.G, st.G_inc, uri="system/signature", operation="keep", targets=[P], params=keep))
+        setup = {"bind_C_at_P": S.ev_summary(rput), "keep": S.ev_summary(rkeep)}
+        if not (S.answered_ok(rput) and S.answered_ok(rkeep)):
+            raise Skip("setup: binding C at P and keeping A's signature over C did not both answer success (the item's "
+                       "setup needs the posture to grant system/signature:keep): %r" % (setup,))
+        # B, on its own session, presents the chain with C, A's identity and A's signature over C carried
+        sb = established(ctx, ident=B, probe=False)
+        ante = sb.call(st.probe_env(C, st.G_inc + ic, author=B))
+        if not st.probe_ok(ante):
+            raise Skip("setup: the antecedent (B presents G -> C with A's signature carried -> 200) did not hold: %r"
+                       % (S.ev_summary(ante),))
+        ra = sb.call(st.probe_env(C, st.G_inc + ic, author=B, drop=(sig["content_hash"],)))
+        rc = sb.call(st.probe_env(C, st.G_inc + ic, author=B))
     finally:
-        s.close()
-    o = S.ev_summary(r)
-    o["included_types"] = kept
-    # control: CORE-SIGNATURE-BROKEN-COPY-1 (b)'s input — a chain signature the responder does not hold, omitted
-    cs = established(ctx, probe=False)
-    try:
-        cpath, _ce = known_target(cs, "fromstore-ctl")
-        ch = Chain(ctx, cs, cpath)
-        cenv = S.deep(ch.R)
-        drop_signatures_over(cenv, ch.C["content_hash"])
-        rc = cs.call(cenv)
-    finally:
-        cs.close()
-    if S.answered_ok(r) and r.result.get("content_hash") == e["content_hash"]:
-        out, msg = "PASS", "the token's signature omitted: 200 named (the store's copy verified)"
-    elif S.refused_as(r, 403, "capability_denied"):
-        out, msg = "inconclusive", ("403 capability_denied — inconclusive: that the responder holds the signature it "
-                                    "issued in its store is the draft's premise, and the text this item read does not oblige it")
+        st.close()
+        if sb:
+            sb.close()
+    o = S.ev_summary(ra)
+    if S.refused_as(ra, 403, "capability_denied"):
+        out = "PASS"
     else:
-        out, msg = "FAIL", "neither 200 named nor 403 capability_denied"
-    differed = S.refused_as(rc, 403, "capability_denied") and not S.refused_as(r, 403, "capability_denied")
-    return Result(out, msg, o, ctl(True, differed, {"unheld_chain_signature_omitted": S.ev_summary(rc)}))
+        out = "FAIL"
+        if S.answered_ok(ra):
+            o["note"] = "200 is FAIL: the store read in place of the request (§5.1, §5.8)"
+    arms = [("a_chain_signature_omitted", out, o),
+            ("b_multi_signature_kept_cosignature_omitted", "inconclusive",
+             {"why": "a 2-of-3 multi-granter root the responder has signed and recorded is not constructible over "
+                     "the wire by this suite (no operation makes the responder co-sign a root); the item: arm (b) is "
+                     "inconclusive and says why, never not-applicable"})]
+    return arms_result(arms, ctl(True, st.probe_ok(rc), {"signature_carried": S.ev_summary(rc), "setup": setup}),
+                       "a chain signature the request does not carry is not presented, whatever the store holds")

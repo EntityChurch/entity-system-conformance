@@ -5,12 +5,12 @@ import os
 
 SUITE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(SUITE))
-SPEC_VERSION = "0.8.3.41"
+SPEC_VERSION = "0.8.4"
 SPEC_DIR = os.path.join(REPO, "spec-data", "entity-core-protocol", "v" + SPEC_VERSION)
 CORE_SPEC = os.path.join(SPEC_DIR, "ENTITY-CORE-PROTOCOL.md")
-CORE_SPEC_SHA256 = "054e124457022771a03000c8271c4e2eb918b9522f3b5e89c2d288c52e6bfbbc"  # the check-set header's pin
+CORE_SPEC_SHA256 = "79f84bb1b76d3e05dfbba9690b745bda845f9965eab1fa6cb2d9e35157548668"  # the check-set header's pin
 CHECK_SET = os.path.join(REPO, "checkset", "entity-core-protocol", "CHECK-SET-ENTITY-CORE-PROTOCOL.md")
-CHECK_SET_VERSION = "0.4"
+CHECK_SET_VERSION = "0.7"
 ECF_VECTORS = os.path.join(SPEC_DIR, "test-vectors", "ecf-conformance", "conformance-vectors.cbor")
 ECF_VECTORS_DIAG = os.path.join(SPEC_DIR, "test-vectors", "ecf-conformance", "conformance-vectors.diag")
 NAME_VECTORS = os.path.join(SPEC_DIR, "test-vectors", "ecf-conformance", "envelope-name-vectors.cbor")
@@ -18,6 +18,16 @@ NAME_VECTORS_DIAG = os.path.join(SPEC_DIR, "test-vectors", "ecf-conformance", "e
 PLAIN_VECTORS = os.path.join(SPEC_DIR, "test-vectors", "channel-bindings", "plain-binding-vectors.json")
 RFC8032 = os.path.join(REPO, "fixtures", "rfc8032-7.1.diag")
 RFC8032_CBOR = os.path.join(REPO, "fixtures", "rfc8032-7.1.cbor")
+
+
+def check_set_header():
+    """(version, sha256 hex of the core text it reads), from the check-set document's own header."""
+    import re
+    with open(CHECK_SET, encoding="utf-8") as f:
+        head = f.read(2000)
+    v = re.search(r"\*\*Version\*\*: ([0-9.]+)", head)
+    d = re.search(r"sha256\s+`([0-9a-f]{64})`", head)
+    return (v.group(1) if v else None), (d.group(1) if d else None)
 
 
 def sha256_file(path):

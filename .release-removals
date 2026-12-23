@@ -31,3 +31,5 @@ spec-data/entity-core-protocol/v0.8.2.25
 # Two things worth knowing if you are the next person here: a path that stops being published is
 # just as invisible to a reader as a path that is deleted, so both belong above; and if you
 # de-version a filename — `…-v1.<ext>` to `…-<ext>` — assume something out there pins the old one.
+# Next release: the 0.8.3.41 copy. The suite that read it now reads 0.8.4, and nothing else did.
+spec-data/entity-core-protocol/v0.8.3.41

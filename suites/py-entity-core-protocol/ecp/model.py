@@ -1,4 +1,4 @@
-"""Entities, content hashes, peer-ids, envelope names, signatures — ENTITY-CORE-PROTOCOL.md 0.8.3.40 §1.1-§1.5,
+"""Entities, content hashes, peer-ids, envelope names, signatures — ENTITY-CORE-PROTOCOL.md 0.8.4 §1.1-§1.5,
 §3.1-§3.5, §7.1-§7.4, §8.5; ENTITY-CBOR-ENCODING.md §5.3."""
 
 import hashlib
@@ -11,6 +11,11 @@ KEY_TYPE_CODES = {"ed25519": 1, "ed448": 2, "ml-dsa-65": 3, "slh-dsa-sha2-128s":
                   "experimental-test": 0xFE}  # §1.5 two-layer table
 CANONICAL_HASH_TYPE = {1: 0, 2: 1, 3: 1, 4: 0, 5: 1, 6: 1, 7: 1, 8: 1, 9: 0, 10: 0, 0xFE: 1}  # §1.5
 PUBKEY_LEN = {1: 32, 2: 57, 3: 1952, 4: 32, 5: 1312, 6: 2592, 7: 897, 8: 48, 9: 33, 10: 33, 0xFE: 64}
+# §1.5 key_type seed table at 0.8.4: ALLOCATED means listed with a status other than Reserved (§5.2
+# is_canonical_peer_id) — Production 0x01, Validated 0x02, Allocated 0x03, Experimental 0xF0-0xFD and 0xFE.
+# HAS_DECLARED_FORM is the canonical-form table (reserved codes included, §5.2 has_declared_form).
+ALLOCATED_KEY_TYPES = {0x01, 0x02, 0x03, 0xFE} | set(range(0xF0, 0xFE))
+HAS_DECLARED_FORM = set(CANONICAL_HASH_TYPE)
 # §1.2 hash-format digest widths for allocated (non-reserved) codes the suite knows
 FORMAT_DIGEST = {0x00: 32, 0x01: 48, 0x03: 32}
 
@@ -109,7 +114,7 @@ def is_canonical_peer_id(p):
     if t is None:
         return False
     kt, ht, digest = t
-    if kt not in CANONICAL_HASH_TYPE or CANONICAL_HASH_TYPE[kt] != ht:
+    if kt not in ALLOCATED_KEY_TYPES or kt not in CANONICAL_HASH_TYPE or CANONICAL_HASH_TYPE[kt] != ht:
         return False
     want = PUBKEY_LEN[kt] if ht == 0 else 32
     return len(digest) == want

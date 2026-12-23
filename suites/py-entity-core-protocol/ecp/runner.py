@@ -8,10 +8,25 @@ import traceback
 from . import cbor, diag, paths
 from .context import Ctx
 from . import items as I
-from .items import s31, s32, s33, s34, s35, s37, s38  # noqa: F401  (registration)
+from .items import s31, s32, s33, s34, s35, s35b, s36, s37, s38, s39  # noqa: F401  (registration)
+
+
+def _document_order():
+    """Run and list items in the check-set document's order (its `#### `CORE-…`` headings)."""
+    import re
+    with open(paths.CHECK_SET, encoding="utf-8") as f:
+        order = []
+        for m in re.finditer(r"^#### `(CORE-[A-Z0-9-]+)`", f.read(), re.M):
+            if m.group(1) not in order:
+                order.append(m.group(1))
+    pos = {k: i for i, k in enumerate(order)}
+    I.REGISTRY.sort(key=lambda r: pos.get(r["id"], len(pos)))
+
+
+_document_order()
 
 SUITE_NAME = "py-entity-core-protocol"
-SUITE_VERSION = "0.2.0"
+SUITE_VERSION = "0.3.0"
 FLAGS_WITH_VALUE = {"addr", "channel", "profile", "posture", "out", "items", "section", "peer"}
 FLAGS_BOOL = {"list-items", "h", "help"}
 
@@ -171,6 +186,11 @@ def main(argv):
         return 2
     if paths.sha256_file(paths.CORE_SPEC).hex() != paths.CORE_SPEC_SHA256:
         print("error: the pinned specification text does not match the check set's digest", file=sys.stderr)
+        return 2
+    hv, hd = paths.check_set_header()
+    if hv != paths.CHECK_SET_VERSION or hd != paths.CORE_SPEC_SHA256:
+        print("error: the check-set document's header (version %r, reads sha256 %r) is not the definition this "
+              "suite implements (%s, %s)" % (hv, hd, paths.CHECK_SET_VERSION, paths.CORE_SPEC_SHA256), file=sys.stderr)
         return 2
 
     # the substrate is proven against its vectors on every run, before it touches a peer (recipe §3)

@@ -1,4 +1,4 @@
-"""Check-set §3.4 — what a session carries, signed responses, and the request order.
+"""Check-set §3.4 (0.7, reading 0.8.4) — what a session carries, signed responses, and the request order.
 (CORE-EXPIRY-ABSENT-2 is secure-binding only: out of scope this round.)"""
 
 import secrets
@@ -93,6 +93,10 @@ def carry_executes(ctx):
     c = Carrier(ctx)
     try:
         path, e = known_target(c.s, "carry")
+        from ..chain import covers
+        if not covers(c.a_token["data"], c.s.responder_peer_id, c.s.responder_peer_id, "system/tree", "get", path):
+            raise Skip("precondition: A's own capability does not cover system/tree get at the probe target %s "
+                       "(the item: the suite reads the grants in A's token)" % path)
         r = c.s.call(c.carried(path))
         rc = c.s.call(c.carried(path, sig_bytes=bad_sig()))
     finally:

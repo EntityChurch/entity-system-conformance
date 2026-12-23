@@ -1,8 +1,8 @@
 {
   "header": [
-    "FINDINGS of suite py-entity-core-protocol (recipe docs/RECIPE-SUITE.md §7), round 1, stage A + §3.4.",
-    "Check set CHECK-SET-ENTITY-CORE-PROTOCOL.md 0.1, reading ENTITY-CORE-PROTOCOL.md 0.8.3.40 (round 1); round 2 (F-35-*, F-37-*, F-38-*) reads check set 0.4 and 0.8.3.41.",
-    "Each entry: the item, the text that is unclear (check set and specification), the readings, and what the suite does meanwhile.",
+    "FINDINGS of suite py-entity-core-protocol (recipe docs/RECIPE-SUITE.md §7).",
+    "Round 3 (suite 0.3.0) reads check set CHECK-SET-ENTITY-CORE-PROTOCOL.md 0.7 and ENTITY-CORE-PROTOCOL.md 0.8.4 (sha256 79f84bb1…548668). Earlier rounds read check set 0.1 at 0.8.3.40 (round 1) and 0.4 at 0.8.3.41 (round 2).",
+    "Each entry: the item, the text that is unclear (check set and specification), the readings, and what the suite does meanwhile. Each earlier entry now carries `state_at_0_7`: whether check set 0.7 resolved it.",
     "Observations cited as evidence are the suite's own runs; they are evidence about an item, not a verdict on a peer."
   ],
   "findings": [
@@ -18,7 +18,8 @@
         "The control needs a second binding; a suite that runs plain only can never score either item PASS.",
         "A suite-side mutation control (channel replaced, judged failing) would make CORE-PLAIN-CHANNEL-1 runnable on one binding."
       ],
-      "suite_does": "Runs the drive, records the observed field and an executed suite-side mutation, and scores inconclusive (the item's control did not run). Resolves when the suite gains ecs."
+      "suite_does": "Runs the drive, records the observed field and an executed suite-side mutation, and scores inconclusive (the item's control did not run). Resolves when the suite gains ecs.",
+      "state_at_0_7": "open: the suite still runs plain only, so both items' controls (over ecs) cannot run; unchanged at 0.7"
     },
     {
       "id": "F-31-2",
@@ -35,7 +36,8 @@
         "The 'negative control' of these items is a positive baseline that MUST come out the same; the contract's rule 4 cannot express it.",
         "The items have no negative control (a peer that ignores the split cannot be told from one that handles it by any arm that must differ)."
       ],
-      "suite_does": "Runs the baseline, requires it to hold (else SKIP the setup), and records the control with outcome \"baseline-held\", which the suite's rule-4 check accepts. A contract vocabulary word for a baseline is wanted."
+      "suite_does": "Runs the baseline, requires it to hold (else SKIP the setup), and records the control with outcome \"baseline-held\", which the suite's rule-4 check accepts. A contract vocabulary word for a baseline is wanted.",
+      "state_at_0_7": "open: the contract word `baseline-held` is what the suite uses; the items are unchanged at 0.7"
     },
     {
       "id": "F-31-3",
@@ -48,7 +50,8 @@
         "The control must come out exactly as CORE-TRANSPORT-MALFORMED-1 expects; a peer that fails MALFORMED-1 (sends a CLOSE) makes EMPTY-DATA-1 inconclusive too, so one defect is counted twice.",
         "The control only has to differ from the arms (the session does not continue); whether it ends with no byte is MALFORMED-1's to score."
       ],
-      "suite_does": "Second reading: the control 'differed' when the probe after the type-0x00 message was not answered (session closed, silent, or only a CLOSE sent). Observed: one development peer sends a CLOSE message here."
+      "suite_does": "Second reading: the control 'differed' when the probe after the type-0x00 message was not answered (session closed, silent, or only a CLOSE sent). Observed: one development peer sends a CLOSE message here.",
+      "state_at_0_7": "open, unchanged at 0.7"
     },
     {
       "id": "F-31-4",
@@ -65,7 +68,8 @@
         "Before authenticate the connection has no token, so (a) must carry a token from an earlier session of the identity; the pipelined authenticate in the control then mints afresh and revokes it, so the control's (a) is answered 403 capability_revoked at a peer that mints afresh and 200 at one that reuses, and 'the probe's answer' is not one value.",
         "'Answered' means any signed, named response, whatever its status."
       ],
-      "suite_does": "Second reading: control (a) passes on any signed response naming the frame. Observed on the development peers: 403 capability_revoked at one, 200 at the other."
+      "suite_does": "Second reading: control (a) passes on any signed response naming the frame. Observed on the development peers: 403 capability_revoked at one, 200 at the other.",
+      "state_at_0_7": "open, unchanged at 0.7 (CORE-CHANNEL-PREAUTH-FRAME-1's control (a) still passes on any signed, named response)"
     },
     {
       "id": "F-32-1",
@@ -81,7 +85,8 @@
         "The harness gives the suite an address and an UP.diag with no peer_id, so every run's first dial is a discovery dial; the 'known peer_id' must come from somewhere the suite is not handed.",
         "Trust on first use within the run satisfies the setup for every connection after the first."
       ],
-      "suite_does": "Second reading: the run's discovery dial learns the peer_id; every later connection, including these items', is judged against it. The verdict records peer_id_source. A peer_id in UP.diag would remove the question."
+      "suite_does": "Second reading: the run's discovery dial learns the peer_id; every later connection, including these items', is judged against it. The verdict records peer_id_source. A peer_id in UP.diag would remove the question.",
+      "state_at_0_7": "open: UP.diag still carries no peer_id; trust on first use within the run, as before"
     },
     {
       "id": "F-32-2",
@@ -97,7 +102,8 @@
         "(d) re-derived honestly removes the proof's peer_id too, adding a CSF-10-shaped fault (a required proof member absent).",
         "(d) keeps the proof's peer_id as A0's, so authenticate.peer_id's absence is the only fault."
       ],
-      "suite_does": "Second reading (one fault per arm). Both readings expect 400 invalid_request at step 4, so the outcome is the same unless CSF-10 is ruled to type the proof before the params."
+      "suite_does": "Second reading (one fault per arm). Both readings expect 400 invalid_request at step 4, so the outcome is the same unless CSF-10 is ruled to type the proof before the params.",
+      "state_at_0_7": "open, unchanged at 0.7"
     },
     {
       "id": "F-33-1",
@@ -112,7 +118,8 @@
         "With an Ed25519 suite identity at an Ed25519 responder (every floor pair) 'omits the responder's' and 'contains the suite's own' contradict; the item is unconstructible without a second key type in the suite.",
         "'Contains the suite's own' is not needed for a single-dimension failure: the other half is the responder's set containing the suite's key type, which key_types does not touch. key_types = [\"ed448\"] fails only this half."
       ],
-      "suite_does": "Second reading: key_types = [\"ed448\"] (from scratch, the suite holds Ed25519 only); recorded in the result's observed note."
+      "suite_does": "Second reading: key_types = [\"ed448\"] (from scratch, the suite holds Ed25519 only); recorded in the result's observed note.",
+      "state_at_0_7": "open at 0.7: the item now adds 'or a value §8.1 does not allocate beside the suite's own', but with the suite's own key type equal to the responder's (ed25519 at every development peer) 'omits the responder's' and 'contains the suite's own' still contradict. The suite keeps key_types = [\"ed448\"]"
     },
     {
       "id": "F-33-2",
@@ -127,7 +134,8 @@
         "postures/open.diag has no member that names an extension, so not-applicable can never be declared and a peer that serves ping lands outside both arms.",
         "A peer serving ping is FAIL (the expect is 501)."
       ],
-      "suite_does": "Scores inconclusive with the observed answer when ping is served (200). Observed: one development peer serves ping. A posture member listing the extensions a peer runs is wanted."
+      "suite_does": "Scores inconclusive with the observed answer when ping is served (200). Observed: one development peer serves ping. A posture member listing the extensions a peer runs is wanted.",
+      "state_at_0_7": "open; widened at 0.7: one development peer now answers ping 400 invalid_params (its ping handler judging the empty params), another 501. The suite scores a 200 or a 400 invalid_params as the item's undeclared not-applicable condition (inconclusive), 400 invalid_request FAIL"
     },
     {
       "id": "F-34-1",
@@ -140,7 +148,8 @@
       "readings": [
         "The only posture declared (open) gives every identity one grant over everything, and the posture format has no member for a per-identity entry or a chain-depth bound, so these setups cannot hold on any peer this round."
       ],
-      "suite_does": "SKIP with the precondition named (OWN-CAPABILITY-1 whole; DEADLINE-BEFORE-CHAIN-1 arms (a) and (c); its arm (b) runs). Needs a second posture."
+      "suite_does": "SKIP with the precondition named (OWN-CAPABILITY-1 whole; DEADLINE-BEFORE-CHAIN-1 arms (a) and (c); its arm (b) runs). Needs a second posture.",
+      "state_at_0_7": "open: the posture still has no member for a per-identity policy entry or a chain-depth bound"
     },
     {
       "id": "F-34-2",
@@ -152,7 +161,8 @@
       "readings": [
         "Where the responder declares no skew_ms the control costs over five minutes per run; this is a cost, not an ambiguity."
       ],
-      "suite_does": "Waits expires_at + S + 3 s, with S = hello.skew_ms when present, else 300 s; records the wait and its source."
+      "suite_does": "Waits expires_at + S + 3 s, with S = hello.skew_ms when present, else 300 s; records the wait and its source.",
+      "state_at_0_7": "unchanged (a cost, not an ambiguity)"
     },
     {
       "id": "F-33-3",
@@ -168,7 +178,8 @@
       "check_set": ["oracle_check cells read bare none, where every other item writes `none`"],
       "spec": [],
       "readings": ["Formatting only; a parser keyed on backticks reads no value."],
-      "suite_does": "Copies none."
+      "suite_does": "Copies none.",
+      "state_at_0_7": "resolved in practice: the suite's oracle_check test now reads a bare leading none"
     },
     {
       "id": "F-SUB-1",
@@ -180,7 +191,8 @@
       "readings": [
         "Already recorded upstream; restated because a suite's vector tests must special-case three rows of the corpus they are told to pass."
       ],
-      "suite_does": "Its Ed25519 reproduces the three artifacts' bytes over the ECF construction, and its tests assert the §7.3 construction gives different bytes; on the wire it signs per §7.3."
+      "suite_does": "Its Ed25519 reproduces the three artifacts' bytes over the ECF construction, and its tests assert the §7.3 construction gives different bytes; on the wire it signs per §7.3.",
+      "state_at_0_7": "unchanged (the corpus files did not move at 0.8.4)"
     },
     {
       "id": "F-SUB-2",
@@ -192,13 +204,12 @@
       "readings": [
         "The .diag source is not strict diagnostic notation; a strict parser cannot read it. It is declared non-normative (Appendix E.2); the .cbor is the artifact."
       ],
-      "suite_does": "Loads the .cbor; its test records that a strict parse of the .diag fails. envelope-name-vectors.diag is strict and is checked against its .cbor."
+      "suite_does": "Loads the .cbor; its test records that a strict parse of the .diag fails. envelope-name-vectors.diag is strict and is checked against its .cbor.",
+      "state_at_0_7": "unchanged"
     },
     {
       "id": "F-35-1",
-      "items": [
-        "CORE-BOUNDARY-EMPTY-REQUEST-ID-1"
-      ],
+      "items": ["CORE-BOUNDARY-EMPTY-REQUEST-ID-1"],
       "check_set": [
         "negative control: \"... Arm (b) is blocked by a finding\"",
         "drive (b): \"the root's request_id is an integer\"; expect: \"both arms: ... request_id present and equal to \\\"\\\"\""
@@ -210,13 +221,12 @@
         "Arm (b) is scored as the expect row says (both arms \"\").",
         "Arm (b) is recorded and not scored, because the item says it is blocked (an integer may or may not be a request_id 'read')."
       ],
-      "suite_does": "Scores arm (a) only; records arm (b)'s observation under observed.b_integer_request_id as 'recorded, not scored'. The item should say how a blocked arm is scored. CORE-BOUNDARY-NONTEXT-REQUEST-ID-1 (draft -41-B G2) is the arm's draft resolution."
+      "suite_does": "Scores arm (a) only; records arm (b)'s observation under observed.b_integer_request_id as 'recorded, not scored'. The item should say how a blocked arm is scored. CORE-BOUNDARY-NONTEXT-REQUEST-ID-1 (draft -41-B G2) is the arm's draft resolution.",
+      "state_at_0_7": "resolved at 0.7 (CSF-26 decided): arm (b) is scored, and its control is the text request_id read back as itself or \"\""
     },
     {
       "id": "F-35-2",
-      "items": [
-        "CORE-SIGNATURE-BROKEN-COPY-1"
-      ],
+      "items": ["CORE-SIGNATURE-BROKEN-COPY-1"],
       "check_set": [
         "setup: \"for arm (b), R's capability is a chain G -> C where C is a child of G delegated by A to A's own author identity and signed by A\""
       ],
@@ -225,13 +235,12 @@
         "Arm (a) runs on the honest R under G.",
         "Both arms run on one R, the chain R (R's root must be unchanged between the copy and R, so one R per arm)."
       ],
-      "suite_does": "Uses the chain R for both arms (the negative control R alone is then the chain R, which also establishes that the chain is honoured). C is narrowed from G's grant entry covering every operation: handlers system/tree, operations get, resources as G's."
+      "suite_does": "Uses the chain R for both arms (the negative control R alone is then the chain R, which also establishes that the chain is honoured). C is narrowed from G's grant entry covering every operation: handlers system/tree, operations get, resources as G's.",
+      "state_at_0_7": "unchanged"
     },
     {
       "id": "F-37-1",
-      "items": [
-        "CORE-TREE-PUT-CAS-SPELLING-1"
-      ],
+      "items": ["CORE-TREE-PUT-CAS-SPELLING-1"],
       "check_set": [
         "drives: \"§6.3 put admission step 1 (pinned): 'A system/hash that does not decode ... is 400 invalid_request'\"",
         "expect: \"each: 400 invalid_request, binding unchanged\""
@@ -244,14 +253,12 @@
         "400 invalid_request, as the draft's Z2 states (the item).",
         "400 invalid_params, the code the pinned text gives a mistyped member of params.data; the pinned §6.3 passage the item cites does not reach expected_hash."
       ],
-      "suite_does": "Implements the item (400 invalid_request) and records the code observed; a peer answering 400 invalid_params with the binding unchanged is FAIL under the draft and the observation says so. The item should cite the draft's text only, or say why invalid_params is not the answer."
+      "suite_does": "Implements the item (400 invalid_request) and records the code observed; a peer answering 400 invalid_params with the binding unchanged is FAIL under the draft and the observation says so. The item should cite the draft's text only, or say why invalid_params is not the answer.",
+      "state_at_0_7": "resolved at 0.7: the item now expects 400 invalid_params for (a)-(c) and (e), and 400 unsupported_content_hash_format for (d), as the pinned §3.9 put-request text says"
     },
     {
       "id": "F-37-2",
-      "items": [
-        "CORE-AUTHN-ZERO-GRANT-TOKEN-1",
-        "CORE-AUTHN-MALFORMED-GRANT-TOKEN-1"
-      ],
+      "items": ["CORE-AUTHN-ZERO-GRANT-TOKEN-1", "CORE-AUTHN-MALFORMED-GRANT-TOKEN-1"],
       "check_set": [
         "ZERO negative control: \"CORE-AUTHN-MALFORMED-GRANT-TOKEN-1: the same drive with a token that does not decode -> 400\"",
         "MALFORMED negative control: \"CORE-AUTHN-ZERO-GRANT-TOKEN-1 (the 33-byte spelling -> 200), and the same drive with no grant -> 200\""
@@ -261,13 +268,12 @@
         "Both controls of MALFORMED must hold: a peer that refuses ZERO_HASH makes MALFORMED inconclusive although its own drive came out as required and the no-grant arm differed.",
         "The no-grant arm alone is the control (only presence differs), and the ZERO_HASH arm is ZERO-GRANT-TOKEN-1's own result, already scored there."
       ],
-      "suite_does": "Requires both (the item says 'and'), so MALFORMED is inconclusive wherever ZERO-GRANT-TOKEN-1 fails, and the result counts one peer behaviour twice. The item should say whether the no-grant arm suffices."
+      "suite_does": "Requires both (the item says 'and'), so MALFORMED is inconclusive wherever ZERO-GRANT-TOKEN-1 fails, and the result counts one peer behaviour twice. The item should say whether the no-grant arm suffices.",
+      "state_at_0_7": "resolved at 0.7: MALFORMED's control is the no-grant authenticate only"
     },
     {
       "id": "F-37-3",
-      "items": [
-        "CORE-AUTHN-ZERO-GRANT-TOKEN-1"
-      ],
+      "items": ["CORE-AUTHN-ZERO-GRANT-TOKEN-1"],
       "check_set": [
         "expect: \"The grant delivered is the one the same authenticate with no grant is delivered (§4.4)\""
       ],
@@ -278,13 +284,12 @@
         "The same token (it cannot be: each authenticate is its own session and may mint).",
         "The same grant: the delivered token's grants (scope) equal those delivered to the no-grant authenticate."
       ],
-      "suite_does": "Compares the delivered token's grants with those of a no-grant authenticate run beside it, and records the comparison."
+      "suite_does": "Compares the delivered token's grants with those of a no-grant authenticate run beside it, and records the comparison.",
+      "state_at_0_7": "unchanged; the suite still compares the delivered tokens' grants"
     },
     {
       "id": "F-38-1",
-      "items": [
-        "CORE-BOUNDARY-AUTHOR-FORMAT-1"
-      ],
+      "items": ["CORE-BOUNDARY-AUTHOR-FORMAT-1"],
       "check_set": [
         "drive: \"whose data.author is the suite identity's hash re-spelled under that format code ..., every content_hash and included key under 0x00\"",
         "setup: \"otherwise a code §1.2 does not allocate. Never a Reserved code\""
@@ -296,14 +301,12 @@
         "The author's signature names its signer by the identity's floor hash (only author differs from the control).",
         "The signature's signer is re-spelled with author, so the signature still names the author."
       ],
-      "suite_does": "Leaves the signer as the floor hash, so only author differs from the control, as the control row requires. The fallback code names no code: §1.2 leaves nothing that is unallocated and not Reserved/Never allocated except the Experimental range, which a peer MAY use. The suite picks 0x01 (ecfv1-sha384) or else 0x03 and would SKIP naming this if a peer offered both."
+      "suite_does": "Leaves the signer as the floor hash, so only author differs from the control, as the control row requires. The fallback code names no code: §1.2 leaves nothing that is unallocated and not Reserved/Never allocated except the Experimental range, which a peer MAY use. The suite picks 0x01 (ecfv1-sha384) or else 0x03 and would SKIP naming this if a peer offered both.",
+      "state_at_0_7": "resolved at 0.7: the item names format 0x02 (Reserved), 65 bytes, and addresses (a)-(i); the suite re-spells under 0x02"
     },
     {
       "id": "F-38-2",
-      "items": [
-        "CORE-PREAUTH-NO-BYTE-1",
-        "CORE-PREAUTH-RESPONSE-ROOT-1"
-      ],
+      "items": ["CORE-PREAUTH-NO-BYTE-1", "CORE-PREAUTH-RESPONSE-ROOT-1"],
       "check_set": [
         "NO-BYTE expect: \"no byte ... and the transport ends\"",
         "RESPONSE-ROOT drive: \"a canonical, closed, signed frame whose root type is system/protocol/execute/response\""
@@ -312,13 +315,12 @@
       "readings": [
         "'The transport ends' is observed within the suite's declared window W; what is sent if it has not ended is not stated for NO-BYTE (RESPONSE-ROOT names 'answers an authenticate')."
       ],
-      "suite_does": "Waits W for the end; if the connection is still open it sends the honest authenticate and scores an answer FAIL, silence inconclusive, as RESPONSE-ROOT states. RESPONSE-ROOT's frame is signed by the suite's identity (the item does not say by whom)."
+      "suite_does": "Waits W for the end; if the connection is still open it sends the honest authenticate and scores an answer FAIL, silence inconclusive, as RESPONSE-ROOT states. RESPONSE-ROOT's frame is signed by the suite's identity (the item does not say by whom).",
+      "state_at_0_7": "unchanged"
     },
     {
       "id": "F-34-3",
-      "items": [
-        "CORE-CARRY-REPLAY-1"
-      ],
+      "items": ["CORE-CARRY-REPLAY-1"],
       "check_set": [
         "drive ④: \"S's own get P with mode: \\\"hash\\\"\"",
         "expect: \"The witness is ④ (§2.4c): the hash bound at P is E1's\""
@@ -333,14 +335,12 @@
         "The result is some entity carrying the hash in a member of data (the text names no member).",
         "mode may be ignored and the entity returned (the text does not say a peer must honour mode)."
       ],
-      "suite_does": "Round 1 read result.data.hash only, an unstated shape, and could read nothing else: a suite defect, corrected in round 2. Now ④ is sent as written and its result shape recorded verbatim; the literal form is read as the witness; any other shape is not interpreted and the binding is read by an entity get (§6.3 defines that answer). The witness (E1 bound at P) is unchanged. The item should use an entity get, or the text should fix the mode-hash result's shape."
+      "suite_does": "Round 1 read result.data.hash only, an unstated shape, and could read nothing else: a suite defect, corrected in round 2. Now ④ is sent as written and its result shape recorded verbatim; the literal form is read as the witness; any other shape is not interpreted and the binding is read by an entity get (§6.3 defines that answer). The witness (E1 bound at P) is unchanged. The item should use an entity get, or the text should fix the mode-hash result's shape.",
+      "state_at_0_7": "unchanged"
     },
     {
       "id": "F-31-5",
-      "items": [
-        "CORE-CHANNEL-PREAUTH-FRAME-1",
-        "CORE-PREAUTH-NO-BYTE-1"
-      ],
+      "items": ["CORE-CHANNEL-PREAUTH-FRAME-1", "CORE-PREAUTH-NO-BYTE-1"],
       "check_set": [
         "negative control (c): \"is answered 501 unsupported_operation (or served, where the peer implements ping)\""
       ],
@@ -351,7 +351,111 @@
         "A peer that implements ping and refuses the suite's empty params 400 invalid_params has answered the frame, which is all the control needs to show (establishment changed the outcome).",
         "Only 501 or a served ping count, as the row says; a params refusal is outside it."
       ],
-      "suite_does": "Scores the row as written: a 400 invalid_params from a ping-implementing peer is not as expected, so the control comes out 'same' and a PASS of the item becomes inconclusive. The core gives ping no params type, so the suite cannot send well-formed params; the row should range over 'answered with any coded response'."
+      "suite_does": "Scores the row as written: a 400 invalid_params from a ping-implementing peer is not as expected, so the control comes out 'same' and a PASS of the item becomes inconclusive. The core gives ping no params type, so the suite cannot send well-formed params; the row should range over 'answered with any coded response'.",
+      "state_at_0_7": "resolved at 0.7: the control row now admits any answer from a peer that implements ping"
+    },
+    {
+      "id": "F-39-1",
+      "items": ["CORE-AUTHZ-PEERS-UNREADABLE-1"],
+      "check_set": [
+        "negative control: \"(c′) {include: [p, q]} → 200; witness equal. (c) against (c′) catches a peer that filters the unreadable value out of include and keeps the rest\"",
+        "§3.9 terms: \"Posture open, declared. Every authenticating identity receives from p one grant over every handler, every resource (local and /*/*) and every operation.\""
+      ],
+      "spec": [
+        "§3.6 grant-entry: peers absent \"defaults to local peer only ({include: [local_peer_id]}) … and is still checked\"",
+        "§5.6 grant_subset: child_peers ⊆ parent_peers, the absent parent default being {include: [local_peer_id]}"
+      ],
+      "readings": [
+        "(c′) is a child of G, so it must be attenuated from G. Where G's grant carries no peers (one development peer delivers the open grant with no peers; another with peers [\"*\"]), {include: [p, q]} is not a subset of {include: [p]} and (c′) is refused at the chain step whatever the readability rule says, so the mirror cannot come out 200.",
+        "The item assumes the open posture's grant carries peers [\"*\"] (or covers q); the posture file names no peers dimension."
+      ],
+      "suite_does": "Builds (c′) only when the suite's §5.6 reading says it is a child of G; otherwise arm (c) is SKIP naming this finding, and arms (a), (b), (d) are scored with (a′) as their control. The posture should name a peers dimension, or (c′) should be built under a root p mints with peers covering q."
+    },
+    {
+      "id": "F-38-3",
+      "items": ["CORE-BOUNDARY-AUTHOR-FORMAT-1", "CORE-CHAIN-SIGNATURE-FROM-STORE-1"],
+      "check_set": [
+        "AUTHOR-FORMAT-1 setup: \"for (h)–(i), a multi-granter root (§3.6) whose threshold the other signers meet\"; satisfaction mode: wire",
+        "CHAIN-SIGNATURE-FROM-STORE-1 (b): \"a 2-of-3 multi-granter root the responder has recorded … where a suite cannot construct one over the wire, arm (b) is inconclusive and says why\""
+      ],
+      "spec": [
+        "§5.5 root trust: a multi-sig root is honoured only if the local peer is a signer AND signed",
+        "§5.1: \"A root the peer's key signs outside any operation of the peer (an operator's or an embedding application's act, a multi-sig co-signature) is recorded by the act that signs it\""
+      ],
+      "readings": [
+        "No operation a client can reach makes the responder co-sign a root, so (h), (i) and FROM-STORE (b) are not constructible over the wire by any suite.",
+        "FROM-STORE-1 states that disposition (inconclusive); AUTHOR-FORMAT-1 states none for (h)-(i), so two items with the same unconstructible setup are scored differently."
+      ],
+      "suite_does": "AUTHOR-FORMAT-1 (h), (i): SKIP naming the setup (recipe §6a: a setup the posture cannot express). FROM-STORE-1 (b): inconclusive, as that item says. AUTHOR-FORMAT-1 should state the satisfaction mode of (h)-(i) (GUIDE-CONFORMANCE §5.2b.1)."
+    },
+    {
+      "id": "F-33-4",
+      "items": ["CORE-CONNECT-REFUSED-DEADLINE-1"],
+      "check_set": [
+        "setup: \"The peer's declared deadline D is posture data: without a declared D the item is SKIP with that precondition named\""
+      ],
+      "spec": ["§4.2: the responder MUST end the refused session \"within a finite time it declares\""],
+      "readings": [
+        "The posture format (postures/*.diag, UP.diag) has no member that carries D, so the item is SKIP at every peer until one is added; the suite reads `refused_session_deadline_ms` (or `drain_deadline_ms`) from the posture record if present, a name it chose."
+      ],
+      "suite_does": "SKIP naming the precondition. When a posture carries D under one of those names, the arm and its control run, with A = 5 000 ms. The posture schema should name the member (the suite will follow whatever name it gets)."
+    },
+    {
+      "id": "F-35-3",
+      "items": ["CORE-PREADMISSION-REFUSAL-1"],
+      "check_set": [
+        "§3.5 has two `#### CORE-PREADMISSION-REFUSAL-1` headings (the item, and \"(d) — arm (d)\"), and §5 counts 24 entries for 23 ids"
+      ],
+      "spec": ["docs/DESIGN-THE-SUITE-CONTRACT.md §2: one result per item, keyed by item_id"],
+      "readings": [
+        "One result for the id, arm (d)'s four inputs scored as arms of it.",
+        "Two results under one item_id, which a differential joining on item_id cannot tell apart."
+      ],
+      "suite_does": "First reading: one result; arms a1, a2, b, c, d_i–d_iv, e, f. Arm (c) is SKIP (the declared maximum envelope size is not posture data); arm (e) is scored as CORE-AUTHN-POSSESSION-1 (b) is."
+    },
+    {
+      "id": "F-39-2",
+      "items": ["CORE-AUTHZ-RECORD-ABSENT-1"],
+      "check_set": ["drive: \"drop Ta's record (answered 200; a second drop answers 404 not_found, §6.3)\""],
+      "spec": [
+        "§3.9 put-request.entity: \"Absent or null: remove binding at path; 404 not_found if none (§6.3, 0.8.3.31)\""
+      ],
+      "readings": [
+        "The parenthetical is part of the item's expectation and a second drop that is not 404 fails the item.",
+        "It is a tree-operation rule stated to show the drop was live, not this item's obligation."
+      ],
+      "suite_does": "Second reading: the second drop's answer is recorded in the control's observation and not scored; the item scores the refusal after the drop and the 200 after the re-bind."
+    },
+    {
+      "id": "F-31-6",
+      "items": ["CORE-PLAIN-RECORDED-1"],
+      "check_set": [
+        "drives: \"PLAIN §4 rule 4: \\\"system/connection.parameters.channel records it (§3.13)\\\"\"",
+        "satisfaction mode: \"wire where the peer populates system/connection and the posture grants the read; otherwise inconclusive pending the finding\"",
+        "§4 table: CSF-8 \"folded (0.8.3.42) … re-read when the items that read §3.13 are written\""
+      ],
+      "spec": [
+        "ENTITY-CHANNEL-PLAIN.md 1.5 (pinned with 0.8.4) §4 rule 4: \"Both ends' proofs carry channel: \\\"plain\\\", and a peer that keeps system/connection records (ENTITY-CORE-PROTOCOL.md §3.13, a SHOULD) records it in parameters.channel.\""
+      ],
+      "readings": [
+        "The item quotes rule 4 as PLAIN 1.3 wrote it (unconditional). At the pinned 1.5 the rule binds only a peer that keeps records, so a peer that keeps none has measured a permitted absence: not-applicable, with the condition named and verified (GUIDE-CONFORMANCE §3.6a rule 2).",
+        "The item keeps its 0.4 disposition (inconclusive) until it is re-read."
+      ],
+      "suite_does": "Keeps the item's own disposition (inconclusive when no record is found), since not-applicable must be declared by the item, never inferred; the quotation in `drives` disagrees with the pinned PLAIN 1.5 text."
+    },
+    {
+      "id": "F-33-5",
+      "items": ["CORE-CONNECT-BARE-2"],
+      "check_set": ["drive row (3): \"capability (any well-formed hash)\""],
+      "spec": [
+        "§1.2: ZERO_HASH \"is never a content hash. A peer recognizes it by value wherever this document names it\"",
+        "§4.2a: a connect EXECUTE carries none of author, capability, audience and expires_at; \"a receiver refuses one that carries any (§4.7 step 4)\""
+      ],
+      "readings": [
+        "Any well-formed system/hash, ZERO_HASH included: a present `capability` member is refused whatever it holds.",
+        "ZERO_HASH is set apart (\"never a content hash\"), so a suite should not use it where the item means a hash of something."
+      ],
+      "suite_does": "Round 2 sent ZERO_HASH (0x00 followed by 32 zero bytes) for row (3). Round 3 sends the content hash of an entity. One development peer established the authenticate under the ZERO_HASH spelling and refused the content-hash spelling 400 invalid_request, so the choice decides that peer's result: the item should say whether ZERO_HASH is in the row's domain."
     }
   ]
 }

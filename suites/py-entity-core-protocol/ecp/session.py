@@ -1,4 +1,4 @@
-"""The session, as the initiator (ENTITY-CORE-PROTOCOL.md 0.8.3.40 §4.1, §4.4, §4.6, §4.7), over `plain`.
+"""The session, as the initiator (ENTITY-CORE-PROTOCOL.md 0.8.4 §4.1, §4.4, §4.6, §4.7), over `plain`.
 
 Builds the honest authenticate A0 (check-set §3.2 head), authored requests (check-set §2: author, capability,
 audience, a signature over the root, and expires_at over a binding that is not secure), and judges the
@@ -308,6 +308,7 @@ class Session:
         self.auth_resp = None
         self.ident = None
         self.sent = {}           # request_id -> envelope name
+        self.late = []           # responses to earlier requests that arrived while waiting for a later one
 
     # -- channel and first frame
     def open(self):
@@ -319,6 +320,7 @@ class Session:
         if ev[0] != "frame":
             return ev
         self.first_raw = ev[1]
+        self.first_mono = time.monotonic()   # when the first frame arrived (the §3.9 t0 estimate)
         env, viol, err = decode_frame(ev[1])
         self.first = env
         if env is None:
@@ -374,10 +376,30 @@ class Session:
         return ("response", r)
 
     def call(self, env, timeout=T_RESPONSE):
-        """Send env and return its response (or the event that came instead)."""
+        """Send env and return its response (or the event that came instead). A response that names an EARLIER
+        request this session sent (a late answer, §3.3: a caller accepts a response only by `request`) is set aside
+        in `self.late` and the wait continues; any other frame is returned as it is."""
         name = self.send(env)
-        ev = self.next(timeout, name)
-        return ev[1] if ev[0] == "response" else ev
+        deadline = time.monotonic() + timeout
+        while True:
+            ev = self.next(max(0.01, deadline - time.monotonic()), name)
+            if ev[0] == "response" and ev[1].is_response and ev[1].request != name and \
+                    ev[1].request in self.sent.values():
+                self.late.append(ev[1].summary())
+                continue
+            if ev[0] == "response" and not ev[1].is_response:
+                root = ev[1].env.get("root") if isinstance(ev[1].env, dict) else None
+                d = root.get("data") if isinstance(root, dict) and isinstance(root.get("data"), dict) else {}
+                if isinstance(root, dict) and root.get("type") == EXECUTE:
+                    # a request the peer sends on the session (§4.2a: a session carries both directions); the
+                    # suite serves nothing, and such a frame is not the answer to the request awaited
+                    seen = {"uri": d.get("uri"), "operation": d.get("operation")}
+                    self.late.append({"peer_request": seen})
+                    note = "the peer sent a request of its own on a session (not answered by the suite): %r" % (seen,)
+                    if note not in self.ctx.notes:
+                        self.ctx.notes.append(note)
+                    continue
+            return ev[1] if ev[0] == "response" else ev
 
     # -- authenticate
     def build_auth(self, ident, *, params=None, params_del=(), proof=None, proof_del=(), execute=None,
@@ -493,6 +515,14 @@ class Session:
         for k in data_del:
             d.pop(k, None)
         return model.make_envelope(model.entity(EXECUTE, d))
+
+    def t0(self):
+        """check-set §3.9 t0: the responder's hello.timestamp (its clock, §3.8) plus the time the suite's monotonic
+        clock has measured since that frame arrived. None when the hello carries no usable timestamp."""
+        ts = self.first.get("root", {}).get("data", {}).get("timestamp") if isinstance(self.first, dict) else None
+        if not isinstance(ts, int) or isinstance(ts, bool):
+            return None
+        return ts + int((time.monotonic() - self.first_mono) * 1000)
 
     def close(self):
         self.ch.close()

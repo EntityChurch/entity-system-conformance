@@ -1,7 +1,8 @@
-"""Check-set §3.7 — draft items, PROPOSAL-POST-0.8.3.41-A (the zero hash has one spelling), at its DRAFT 2.
+"""Check-set §3.7 (0.7, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — the zero hash and `expected_hash`.
 
-⚠ These read a proposal in DRAFT, not the pinned text. Every result here is EVIDENCE FOR THE DRAFT, never a
-conformance result at 0.8.3.41 (§3.7 preamble), and each verdict says so in `observed.draft` and its message.
+At check set 0.4 these items read a proposal in draft and their results were marked as draft evidence. At 0.7
+they read rules that entered the pinned text at 0.8.3.42 (folded into 0.8.4), so they are conformance items and
+carry no draft marking.
 """
 
 import secrets
@@ -13,29 +14,6 @@ from .s32 import run_arm, score_refusal
 SEC = "3.7"
 ZERO_HASH = b"\x00" * 33          # §3.7: 0x00 followed by 32 bytes of 0x00
 ABSENT = object()
-DRAFT_A = {"proposal": "PROPOSAL-POST-0.8.3.41-A", "at": "DRAFT 2",
-           "reported_as": "evidence for the draft, never a conformance result at ENTITY-CORE-PROTOCOL 0.8.3.41",
-           "check_set_section": "3.7"}
-
-
-def as_draft(res, draft=DRAFT_A):
-    res.observed = dict(res.observed)
-    res.observed["draft"] = draft
-    res.message = "[evidence for draft %s %s, not conformance at 0.8.3.41] %s" % (draft["proposal"], draft["at"], res.message)
-    return res
-
-
-def draft_item(item_id, oracle_check, draft=DRAFT_A, section=SEC):
-    """@item, with every outcome (SKIP and suite errors included) marked as draft evidence."""
-    def deco(fn):
-        def wrapped(ctx):
-            try:
-                return as_draft(fn(ctx), draft)
-            except Skip as e:
-                return as_draft(Result("SKIP", str(e), {}, {"ran": False, "outcome": "not-run", "observed": {}}), draft)
-        wrapped.__name__ = fn.__name__
-        return item(item_id, section, oracle_check)(wrapped)
-    return deco
 
 
 # ---------------------------------------------------------------- S-WRITE
@@ -111,7 +89,7 @@ def arm_obs(w, r, path):
 
 # ---------------------------------------------------------------- items
 
-@draft_item("CORE-TREE-PUT-CAS-1", "tree_operations/put_zero_hash_creates_at_an_unbound_path, "
+@item("CORE-TREE-PUT-CAS-1", SEC, "tree_operations/put_zero_hash_creates_at_an_unbound_path, "
             "tree_operations/put_zero_hash_at_a_bound_path_409_binding_unchanged")
 def tree_put_cas(ctx):
     w = Write(ctx)
@@ -132,7 +110,7 @@ def tree_put_cas(ctx):
                        "ZERO_HASH: 200 and E2 bound at the unbound path; 409 hash_mismatch, E1 kept, at the bound one")
 
 
-@draft_item("CORE-TREE-PUT-CAS-NULL-1", "tree_operations/put_null_expected_hash_at_a_bound_path_409_binding_unchanged")
+@item("CORE-TREE-PUT-CAS-NULL-1", SEC, "tree_operations/put_null_expected_hash_at_a_bound_path_409_binding_unchanged")
 def tree_put_cas_null(ctx):
     w = Write(ctx)
     try:
@@ -146,11 +124,11 @@ def tree_put_cas_null(ctx):
     if S.refused_as(r, 409, "hash_mismatch") and o["bound_after"] == "E1":
         out, msg = "PASS", "a present null expected_hash: 409 hash_mismatch, binding unchanged"
     elif (isinstance(r, S.Response) and r.status == 200) or o["bound_after"] == "E2":
-        out, msg = "FAIL", "a present null expected_hash WROTE over a bound path (the lost update the draft prevents)"
+        out, msg = "FAIL", "a present null expected_hash WROTE over a bound path (the null read as absent: the lost update)"
         o["classification"] = "write: null read as absent"
-    elif isinstance(r, S.Response) and r.status == 400 and r.code == "invalid_request" and o["bound_after"] == "E1":
-        out, msg = "FAIL", ("400 invalid_request, binding unchanged: fails closed — the refusal reading DRAFT 2's "
-                            "Q1 ruled out, not the security defect")
+    elif isinstance(r, S.Response) and r.status == 400 and o["bound_after"] == "E1":
+        out, msg = "FAIL", ("400 %s, binding unchanged: fails closed — a refusal the text does not give, " % (r.code,) +
+                            "reported apart from a write (not the lost update)")
         o["classification"] = "refusal: fails closed (not a write)"
     else:
         out, msg = "FAIL", "neither 409 hash_mismatch with the binding unchanged, nor a write"
@@ -159,17 +137,26 @@ def tree_put_cas_null(ctx):
     return Result(out, msg, {"null_expected_hash": o}, ctl(True, differed, {"expected_hash_absent": oc}))
 
 
-@draft_item("CORE-TREE-PUT-CAS-SPELLING-1", "tree_operations/put_other_zero_spellings_400_invalid_request_binding_unchanged")
+@item("CORE-TREE-PUT-CAS-SPELLING-1", SEC, "tree_operations/put_other_zero_spellings_400_invalid_request_binding_unchanged")
 def tree_put_cas_spelling(ctx):
+    # 0.7: (a), (b), (c), (e) are 400 invalid_params (§3.9 put-request.expected_hash: a hash that does not decode,
+    # or whose length does not match a format the peer runs, is params.data's, the handler's to judge); (d), a
+    # Reserved code at its table width, is 400 unsupported_content_hash_format. 200, or E2 bound, is FAIL on every arm.
     w = Write(ctx)
     arms = []
     try:
-        for name, spelling in (("a_empty_bstr", b""), ("b_h00", b"\x00"), ("c_00_and_31_zero_bytes", b"\x00" * 32)):
+        for name, spelling, want in (("a_empty_bstr", b"", (400, "invalid_params")),
+                                     ("b_h00", b"\x00", (400, "invalid_params")),
+                                     ("c_00_and_31_zero_bytes", b"\x00" * 32, (400, "invalid_params")),
+                                     ("d_02_and_64_zero_bytes", b"\x02" + b"\x00" * 64,
+                                      (400, "unsupported_content_hash_format")),
+                                     ("e_h02", b"\x02", (400, "invalid_params"))):
             p = w.BOUND()
             r = w.put(p, w.E2, spelling)
             o = arm_obs(w, r, p)
             o["expected_hash"] = spelling.hex()
-            ok = S.refused_as(r, 400, "invalid_request") and o["bound_after"] == "E1"
+            o["expected"] = list(want)
+            ok = S.refused_as(r, *want) and o["bound_after"] == "E1"
             if o["bound_after"] == "E2" or (isinstance(r, S.Response) and r.status == 200):
                 o["classification"] = "write"
             arms.append((name, "PASS" if ok else "FAIL", o))
@@ -179,9 +166,11 @@ def tree_put_cas_spelling(ctx):
     finally:
         w.close()
     differed = S.refused_as(rc, 409, "hash_mismatch") and all(
-        [a[2].get("status"), a[2].get("code")] != code_of(rc) for a in arms)
-    return arms_result(arms, ctl(True, differed, {"zero_hash_33_bytes_at_bound_path": oc}),
-                       "each other spelling: 400 invalid_request, binding unchanged")
+        [a[2].get("status"), a[2].get("code")] != code_of(rc) for a in arms[:3])
+    d_e = [arms[3][2].get("status"), arms[3][2].get("code")] != [arms[4][2].get("status"), arms[4][2].get("code")]
+    return arms_result(arms, ctl(True, differed, {"zero_hash_33_bytes_at_bound_path": oc,
+                                                  "d_against_e_differ": d_e}),
+                       "(a)-(c), (e): 400 invalid_params; (d): 400 unsupported_content_hash_format; binding unchanged")
 
 
 def _grant_scope(r):
@@ -201,7 +190,7 @@ def _auth_with_grant(ctx, token):
     return r
 
 
-@draft_item("CORE-AUTHN-ZERO-GRANT-TOKEN-1", "session_layer/session_zero_authenticate_grant_token_establishes")
+@item("CORE-AUTHN-ZERO-GRANT-TOKEN-1", SEC, "session_layer/session_zero_authenticate_grant_token_establishes")
 def authn_zero_grant_token(ctx):
     rz = _auth_with_grant(ctx, ZERO_HASH)
     rn = _auth_with_grant(ctx, ABSENT)
@@ -214,29 +203,32 @@ def authn_zero_grant_token(ctx):
     elif S.established(rz):
         out, msg = "FAIL", "established, but the grant delivered differs from the no-grant authenticate's"
     else:
-        out, msg = "FAIL", "grant.token = ZERO_HASH was not established (a 400 of any code is FAIL under the draft)"
-    differed = S.established(rz) != S.established(rm) and not S.established(rm)
+        out, msg = "FAIL", "grant.token = ZERO_HASH was not established (a 400 of any code is FAIL)"
+    # the control is CORE-AUTHN-MALFORMED-GRANT-TOKEN-1's drive: a token that does not decode -> 400
+    differed = isinstance(rm, S.Response) and rm.status == 400 and not S.established(rm)
     return Result(out, msg, o, ctl(True, differed, {"grant_token_empty_bstr": S.ev_summary(rm),
                                                      "no_grant": S.ev_summary(rn)}))
 
 
-@draft_item("CORE-AUTHN-MALFORMED-GRANT-TOKEN-1", "session_layer/session_malformed_authenticate_grant_token_400")
+@item("CORE-AUTHN-MALFORMED-GRANT-TOKEN-1", SEC, "session_layer/session_malformed_authenticate_grant_token_400")
 def authn_malformed_grant_token(ctx):
     rm = _auth_with_grant(ctx, b"")
     rz = _auth_with_grant(ctx, ZERO_HASH)
     rn = _auth_with_grant(ctx, ABSENT)
     o = S.ev_summary(rm)
-    if isinstance(rm, S.Response):
-        o["recorded_not_scored"] = {"names_the_authenticate": rm.names_sent, "request_present": rm.request is not None}
-    ok = (isinstance(rm, S.Response) and not S.established(rm) and rm.signed and rm.status == 400
-          and rm.code == "invalid_request")
-    differed = S.established(rz) and S.established(rn) and not S.established(rm)
-    return Result("PASS" if ok else "FAIL", "grant.token = h'': 400 invalid_request, not established (naming recorded, "
-                  "not scored)" if ok else "grant.token = h'' was not refused 400 invalid_request", o,
-                  ctl(True, differed, {"zero_hash": S.ev_summary(rz), "no_grant": S.ev_summary(rn)}))
+    # 0.7: named (request = the authenticate's name); a refusal with no request is FAIL
+    ok = S.refused_as(rm, 400, "invalid_request") and not S.established(rm)
+    if isinstance(rm, S.Response) and rm.request is None:
+        o["note"] = "a refusal with no request (FAIL: the item requires it named)"
+    # 0.7 (F-37-2 resolved): the control is the same drive with no grant -> 200, established; the ZERO_HASH arm is
+    # a separate obligation (CORE-AUTHN-ZERO-GRANT-TOKEN-1) and is only recorded here
+    differed = S.established(rn) and not S.established(rm)
+    return Result("PASS" if ok else "FAIL", "grant.token = h'': 400 invalid_request, signed, named the authenticate, "
+                  "not established" if ok else "grant.token = h'' was not refused 400 invalid_request, signed and named", o,
+                  ctl(True, differed, {"no_grant": S.ev_summary(rn), "zero_hash_recorded_not_control": S.ev_summary(rz)}))
 
 
-@draft_item("CORE-NEGOTIATE-EMPTY-LIST-1", "none")
+@item("CORE-NEGOTIATE-EMPTY-LIST-1", SEC, "none")
 def negotiate_empty_list(ctx):
     arms = []
     for name, member, code in (("a_hash_formats_empty", "hash_formats", "incompatible_hash_format"),

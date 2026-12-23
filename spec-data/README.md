@@ -15,7 +15,6 @@ corpus, the suites and the tooling — not this directory.
 | Snapshot | Covers | State |
 |---|---|---|
 | `entity-core-protocol/v0.8.4` | the whole `specs/` tree: the three core documents, the three channel-binding documents the core makes normative, and three vector corpora | **current, and the one released text this repository vendors.** The check set reads it, pinned by digest. Taken 2026-12-03 |
-| `entity-core-protocol/v0.8.3.41` | as `v0.8.4` | **retained because something reads it:** the suite `suites/py-entity-core-protocol` is still built against it (its own pin, with a digest). It goes in the commit that moves that suite to `v0.8.4` |
 | `entity-core-protocol/v0.8.3.19` | the three core normative documents + the encoding-vector corpus | **retained because something reads it:** three files of the superseded requirement corpus cite it, and the prototype suite's tests load its corpus. It goes with that corpus |
 | `entity-core-protocol/v0.8.2.26` | the same documents, previous pin | **retained because something reads it:** three requirement files cite it and both older suites declare it. It goes with the requirement corpus |
 | `entity-core-protocol/v0.8.2.21` | the same six files at `0.8.2.21` / `1.6` / `4.2.1` | **retained because something reads it:** 44 of the 50 requirement files cite it, the id index is computed from it, and the prototype suite's tests load its corpus. It goes with the requirement corpus |

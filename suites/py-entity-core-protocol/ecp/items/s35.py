@@ -1,4 +1,4 @@
-"""Check-set §3.5 — the receive boundary and dispatch refusals: the four items the §3.8 drafts lean on.
+"""Check-set §3.5 (0.7, reading 0.8.4) — the receive boundary, member types and dispatch refusals.
 
 Names are the §3.5 head's: A is the suite's session identity (ctx.ident), G the grant delivered to A at
 authenticate, P a bound path G covers for get, R the honest request (get of P, resource {targets: [P]}, the
@@ -225,7 +225,8 @@ def dispatch_unauthorized_operation(ctx):
     if S.refused_as(r, 403, "capability_denied"):
         out, msg = "PASS", "X under C1: 403 capability_denied, named, signed"
     elif S.refused_as(r, 404, "handler_not_found"):
-        out, msg = "inconclusive", "X under C1: 404 handler_not_found — inconclusive pending the RT-8 finding (the item)"
+        out, msg = "FAIL", ("X under C1: 404 handler_not_found — FAIL (0.7, CSF-25 decided: C1 covers the handler for "
+                            "get, so §6.7's masking makes the answer 403 capability_denied [MUST])")
     else:
         out, msg = "FAIL", "X under C1: not 403 capability_denied"
     differed = S.refused_as(r2, 501, "unsupported_operation")
@@ -281,26 +282,22 @@ def boundary_empty_request_id(ctx):
     try:
         ra = call_raw(s, boundary_frame(s, None))
         rb = call_raw(s, boundary_frame(s, 5))
-        rt = call_raw(s, boundary_frame(s, "text"))
+        tid = "py-ecp-text-" + secrets.token_hex(4)
+        rt = call_raw(s, boundary_frame(s, tid))
     finally:
         s.close()
-    if not unnamed_hash_mismatch(rt):
-        raise Skip("setup: the antecedent (the same frame with a text request_id) was not refused 400 hash_mismatch "
-                   "naming nothing, signed: %r" % (rid_obs(rt),))
 
     def score(r):
-        return "PASS" if unnamed_hash_mismatch(r) and r.data.get("request_id") == "" and "request_id" in r.data else "FAIL"
-    arms = [("a_no_request_id", score(ra), rid_obs(ra))]
-    ob = rid_obs(rb)
-    ob["scored"] = False
-    ob["why_not_scored"] = ("the item: 'Arm (b) is blocked by a finding' — with a request_id read the peer MAY echo "
-                            "it and the pinned text does not say what a non-text one yields; recorded, not scored")
-    res = arms_result(arms, {"ran": False, "outcome": "not-constructible",
-                             "observed": {"reason": "the item: no differing arm is constructible at the pin",
-                                          "antecedent_ran": True, "antecedent": rid_obs(rt)}},
-                      "arm (a): 400 hash_mismatch, names nothing, signed, request_id present and \"\"")
-    res.observed["b_integer_request_id"] = {"outcome": "recorded, not scored", "observed": ob}
-    return res
+        return "PASS" if unnamed_hash_mismatch(r) and "request_id" in r.data and r.data.get("request_id") == "" else "FAIL"
+    # 0.7 (CSF-26 decided): both arms are scored: 400 hash_mismatch, names nothing, signed, request_id present and ""
+    arms = [("a_no_request_id", score(ra), rid_obs(ra)), ("b_integer_request_id", score(rb), rid_obs(rb))]
+    # The control: the same frame with a text request_id -> 400 hash_mismatch, and its request_id is that string or
+    # "" (the boundary may read none), and nothing else. It is a baseline that MUST hold; at a peer that reads none
+    # it comes out the same as the arms, which is conformant, so it is recorded as baseline-held when it holds.
+    tobs = rid_obs(rt)
+    held = unnamed_hash_mismatch(rt) and isinstance(rt, S.Response) and rt.data.get("request_id") in (tid, "")
+    c = {"ran": True, "outcome": "baseline-held" if held else "same", "observed": {"text_request_id": tid, "control": tobs}}
+    return arms_result(arms, c, "both arms: 400 hash_mismatch, names nothing, signed, request_id present and \"\"")
 
 
 # ---------------------------------------------------------------- response frames from the suite

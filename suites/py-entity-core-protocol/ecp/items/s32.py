@@ -1,4 +1,4 @@
-"""Check-set §3.2 — the responder's first frame, session proofs, and authenticate's identity checks.
+"""Check-set §3.2 (0.7, reading 0.8.4) — the responder's first frame, session proofs, and authenticate's identity checks.
 (CORE-FIRSTFRAME-ECS-SEALED-1 is ecs-only: out of scope this round.)"""
 
 import hashlib
@@ -400,18 +400,11 @@ def authn_proof_member_absent(ctx):
     arms = []
     for m in ("channel", "declarations", "binding", "role"):
         r, _ = run_arm(ctx, _auth(ctx, proof_del=(m,)))
-        if m in ("channel", "declarations"):
-            out, obs = score_refusal(r, 401, "authentication_failed")
-        else:
-            obs = S.ev_summary(r)
-            if not isinstance(r, S.Response) or S.established(r) or not r.signed or not r.names_sent:
-                out = "FAIL"
-            else:
-                out = "inconclusive"
-                obs = dict(obs, note="(status, code) recorded verbatim pending CSF-10")
+        # 0.7 (CSF-10 decided): every arm 401 authentication_failed; 400 → FAIL
+        out, obs = score_refusal(r, 401, "authentication_failed")
         arms.append(("no_" + m, out, obs))
     ok, cobs = a0_control(ctx, 2)
-    return arms_result(arms, ctl(True, ok, {"A0": cobs}), "refused as stated")
+    return arms_result(arms, ctl(True, ok, {"A0": cobs}), "every arm 401 authentication_failed, not established")
 
 
 @item("CORE-AUTHN-POSSESSION-1", SEC, "session_layer/session_authenticate_bad_signature_401")
@@ -480,6 +473,34 @@ def authn_possession_any(ctx):
     rc, _ = run_arm(ctx, build("c", honest=False))
     out, cobs = score_refusal(rc, 401, "authentication_failed")
     return arms_result(arms, ctl(True, out == "PASS", cobs), "each arm established")
+
+
+@item("CORE-AUTHN-NO-PEER-ENTITY-1", SEC, "none")
+def authn_no_peer_entity(ctx):
+    k2 = ctx.ident2
+
+    def a(s):
+        env, _ = s.build_auth(ctx.ident)
+        del env["included"][ctx.ident.hash]
+        return env
+
+    def b(s):
+        env, parts = s.build_auth(ctx.ident, sign_proof=False)
+        ph = parts["proof"]["content_hash"]
+        bad = ctx.ident.signature_entity(ph, signer=ctx.ident.hash, sig=k2.sign_hash(ph))
+        env["included"][bad["content_hash"]] = bad
+        del env["included"][ctx.ident.hash]
+        return env
+    ra, _ = run_arm(ctx, a)
+    rb, _ = run_arm(ctx, b)
+    a_out = "PASS" if S.established(ra) else "FAIL"
+    b_out, b_obs = score_refusal(rb, 401, "authentication_failed")
+    arms = [("a_no_system_peer", a_out, S.ev_summary(ra)), ("b_no_system_peer_signature_by_K2", b_out, b_obs)]
+    # (b) is (a)'s control: it differs only in the signature, so (a)'s 200 is attributable to possession verified
+    # against the identity derived from {public_key, key_type}, not to step 2 skipped
+    differed = S.established(ra) and isinstance(rb, S.Response) and not S.established(rb)
+    return arms_result(arms, ctl(True, differed, {"b": S.ev_summary(rb)}),
+                       "(a) established without the system/peer; (b) 401 authentication_failed")
 
 
 @item("CORE-AUTHN-IDENTITY-BINDING-1", SEC, "session_layer/session_authenticate_identity_mismatch_401")

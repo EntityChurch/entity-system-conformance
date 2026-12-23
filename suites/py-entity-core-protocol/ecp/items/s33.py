@@ -1,6 +1,7 @@
-"""Check-set §3.3 — what authenticate returns, negotiation, and the connect operations."""
+"""Check-set §3.3 (0.7, reading 0.8.4) — what authenticate returns, negotiation, and the connect operations."""
 
 import secrets
+import time
 
 from .. import ed25519, model, session as S
 from . import Result, Skip, arms_result, ctl, established, item, read_all, describe
@@ -312,6 +313,54 @@ def grant_replaced_2(ctx):
     return _replaced(ctx, True)
 
 
+@item("CORE-GRANT-REPLACED-3", SEC, "none")
+def grant_replaced_3(ctx):
+    a, b = S.Session(ctx), S.Session(ctx)
+    try:
+        for s in (a, b):
+            why = s.ready()
+            if why:
+                raise Skip("setup: " + why)
+        ea, _ = a.build_auth(ctx.ident)
+        eb, _ = b.build_auth(ctx.ident)
+        a.ident = b.ident = ctx.ident
+        na, nb = a.send(ea), b.send(eb)          # both sent before either response is read
+        ra, rb = a.next(S.T_RESPONSE, na), b.next(S.T_RESPONSE, nb)
+        obs = {"both_sent_before_either_read": True,
+               "authenticate_A": S.ev_summary(ra[1]) if ra[0] == "response" else ra[0],
+               "authenticate_B": S.ev_summary(rb[1]) if rb[0] == "response" else rb[0]}
+        for s, r in ((a, ra), (b, rb)):
+            if r[0] != "response" or not S.established(r[1]):
+                raise Skip("setup: both handshakes must establish: %r" % (obs,))
+            s.auth_resp = r[1]
+            s.take_grant(r[1])
+        ta, tb = a.token["content_hash"], b.token["content_hash"]
+        obs.update(Ta=ta.hex(), Tb=tb.hex())
+        if ta == tb:
+            return Result("not-applicable", "Ta = Tb: the granter returned a previously minted token (§4.2 MAY)", obs,
+                          ctl(False, None, None, "no fresh mint, nothing to revoke"))
+        pa, pb = a.call(a.probe()), b.call(b.probe())
+    finally:
+        a.close()
+        b.close()
+    obs.update(P_on_A_under_Ta=S.ev_summary(pa), P_on_B_under_Tb=S.ev_summary(pb))
+    rev = [S.refused_as(pa, 403, "capability_revoked"), S.refused_as(pb, 403, "capability_revoked")]
+    live = [not_refused_auth(pa), not_refused_auth(pb)]
+    ok = (rev[0] and live[1]) or (rev[1] and live[0])
+    # the control is the probe under the token that was not revoked: admissible, so the other's refusal is its token's
+    differed = ok
+    if not ok and live[0] and live[1]:
+        msg = "both tokens live: the granter holds two live handshake tokens for one identity"
+    elif not ok:
+        msg = "not exactly one probe 403 capability_revoked with the other admitted"
+    else:
+        msg = "exactly one of the two tokens revoked (403 capability_revoked), the other admitted"
+    return Result("PASS" if ok else "FAIL", msg, obs,
+                  ctl(True, differed, {"the_unrevoked_token_admitted": any(live), "note": "the probe under the token "
+                      "that was not revoked is the control (0.7); a pass does not show the 0.8.3.41 interleaving was "
+                      "exercised (the item's caveat)"}))
+
+
 @item("CORE-RENEW-GRANT-1", SEC, "session_layer/session_renew_returns_current_grant")
 def renew_grant(ctx):
     s = established(ctx, probe=False)
@@ -433,10 +482,14 @@ def connect_unimplemented(ctx):
     obs = S.ev_summary(r)
     if S.refused_as(r, 501, "unsupported_operation"):
         out, msg = "PASS", "501 unsupported_operation"
-    elif isinstance(r, S.Response) and r.status == 200:
-        out, msg = "inconclusive", "ping was served; the posture names no extension, so not-applicable is not declared"
+    elif isinstance(r, S.Response) and r.signed and r.names_sent and not (r.status == 400 and r.code == "invalid_request") \
+            and (r.status == 200 or (r.status == 400 and r.code == "invalid_params")):
+        # the peer runs ping (it served it, or its handler judged ping's params): the item's not-applicable
+        # condition, which the posture does not declare (FINDINGS F-33-2)
+        out, msg = "inconclusive", ("ping was handled (served, or its params judged by a ping handler); the posture "
+                                    "names no extension, so not-applicable is not declared (F-33-2)")
     else:
-        out, msg = "FAIL", "not 501 unsupported_operation"
+        out, msg = "FAIL", "not 501 unsupported_operation (400 invalid_request is FAIL)"
     return Result(out, msg, obs, ctl(True, S.answered_ok(rc) and rc.result.get("type") == GRANT, S.ev_summary(rc)))
 
 
@@ -511,6 +564,60 @@ def _members(ctx, s):
             "audience": s.responder_peer_id, "expires_at": S.now_ms() + 120000}
 
 
+@item("CORE-CONNECT-REFUSED-DEADLINE-1", SEC, "none")
+def connect_refused_deadline(ctx):
+    post = ctx.posture or {}
+    d = None
+    for k in ("refused_session_deadline_ms", "drain_deadline_ms"):
+        if isinstance(post.get(k), int):
+            d = post[k]
+    why = ("precondition: the peer's declared deadline D for ending a refused session is posture data (the item), and "
+           "the posture %r declares none; a declaration is not wire-observable, so the item does not run (SKIP, "
+           "GUIDE-CONFORMANCE §3.6a rule 3). The suite's own allowance A would be 5000 ms." % (post.get("name"),))
+    if d is None:
+        return Result("SKIP", why, {"posture": post.get("name"), "D": None, "A_ms": 5000},
+                      ctl(False, None, None, "not run: precondition"))
+    k2 = ctx.ident2
+    allowance = 5.0
+
+    def refused(s):
+        env, parts = s.build_auth(ctx.ident, sign_proof=False)
+        ph = parts["proof"]["content_hash"]
+        bad = ctx.ident.signature_entity(ph, sig=k2.sign_hash(ph))
+        env["included"][bad["content_hash"]] = bad
+        return env
+    # the arm: the suite sends nothing more, does not end the transport, and acts on nothing it receives (the bytes
+    # are left to the kernel/the channel buffer, which the peer cannot observe)
+    s, ev = first_frame(ctx)
+    try:
+        s.judge_first()
+        s.ch.send_frame(S.encode_env(refused(s)))
+        t0 = time.monotonic()
+        state, _extra = s.ch.conn.wait_eof(t0 + d / 1000.0 + allowance)
+        ended = round(time.monotonic() - t0, 3) if state == "eof" else None
+    finally:
+        s.close()
+    # the control: the same refused authenticate, then the suite reads the refusal and the CLOSE and sends its own
+    s, ev = first_frame(ctx)
+    try:
+        s.judge_first()
+        s.ch.send_frame(S.encode_env(refused(s)))
+        evs = read_all(s, S.W_CLOSE)
+        t1 = time.monotonic()
+        from .. import plain as _plain
+        s.ch.send_raw(_plain.message(_plain.CLOSE))
+        cstate, _ = s.ch.conn.wait_eof(t1 + S.W_CLOSE)
+        cended = round(time.monotonic() - t1, 3) if cstate == "eof" else None
+    finally:
+        s.close()
+    obs = {"D_ms": d, "A_ms": int(allowance * 1000), "ended_after_s": ended}
+    differed = cended is not None and cended < d / 1000.0
+    out = "PASS" if ended is not None else "FAIL"
+    return Result(out, "the refused session ended within D + A" if ended is not None else
+                  "the transport was still open at D + A", obs,
+                  ctl(True, differed, {"suite_closes_at_once": describe(evs), "ended_after_suite_close_s": cended}))
+
+
 @item("CORE-CONNECT-BARE-1", SEC, "session_layer/session_amend_d6_connect_operation_is_bare, "
       "session_layer/session_amend_d13_connect_carries_no_authoring_member")
 def connect_bare_1(ctx):
@@ -538,7 +645,9 @@ def connect_bare_1(ctx):
 def connect_bare_2(ctx):
     k = ctx.ident
     rows = [("1_author", {"author": k.hash}, False), ("2_author_signed", {"author": k.hash}, True),
-            ("3_capability", {"capability": b"\x00" + bytes(32)}, False), ("4_audience", None, False),
+            # "any well-formed hash": a content hash of an entity, not ZERO_HASH (which §1.2 sets apart by value)
+            ("3_capability", {"capability": model.content_hash("primitive/any", {"py-ecp": "capability"})}, False),
+            ("4_audience", None, False),
             ("5_expires_at", {"expires_at": S.now_ms() + 120000}, False)]
     arms = []
     for name, over, signed in rows:

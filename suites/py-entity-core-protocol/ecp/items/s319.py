@@ -62,7 +62,8 @@ def deep_frame(heads=66):
 
 
 def over_frame(B):
-    return (B + 1).to_bytes(4, "big"), b"\x00" * (B + 1)
+    """OVER: the length prefix one past B, and none of the body (check set, §3.19's definitions)."""
+    return (B + 1).to_bytes(4, "big"), b""
 
 
 def send_pipe(s, frames, sep=False):
@@ -154,11 +155,11 @@ def preauth_pipeline(ctx):
     a, ev, _ = run_arm(ctx, mk(lambda s: A(s, ctx), nc_frame()))
     arms["p1b"] = (accepted_then(ev, a, 400, "non_canonical_ecf"), shape(ev))
     p1b_ev = ev
-    a, ev, _ = run_arm(ctx, mk(lambda s: A(s, ctx), over_frame(B)), window=60.0)
+    a, ev, _ = run_arm(ctx, mk(lambda s: A(s, ctx), over_frame(B)))
     arms["p1c"] = (accepted_then(ev, a, 413, "payload_too_large"), shape(ev))
     a, ev, _ = run_arm(ctx, mk(lambda s: A(s, ctx), deep_frame()))
     arms["p1d"] = (accepted_then(ev, a, 400, "invalid_request"), shape(ev))
-    a, ev, _ = run_arm(ctx, mk(lambda s: A_bad(s, ctx), over_frame(B)), window=60.0)
+    a, ev, _ = run_arm(ctx, mk(lambda s: A_bad(s, ctx), over_frame(B)))
     arms["p1e"] = (refused_then_close(ev, 401, "authentication_failed"), shape(ev))
 
     def second(s):
@@ -324,10 +325,11 @@ def preauth_depth(ctx):
         s.close()
     s2 = fresh(ctx)
     try:
-        c = s2.authenticate(ctx.ident, A(s2, ctx, params={"deep": nested(60 - base)}))
+        # the member nested one level: the bound is the peer's to declare (§4.10(d)), and some sit well under 64
+        c = s2.authenticate(ctx.ident, A(s2, ctx, params={"deep": nested(1)}))
         csum = c.summary() if isinstance(c, S.Response) else c
     finally:
         s2.close()
     arms = [("depth", "PASS" if state == "closed" else "FAIL", dict(o, state=state))]
-    return arms_result(arms, ctl(True, isinstance(c, S.Response) and S.established(c), {"depth_60": csum}),
+    return arms_result(arms, ctl(True, isinstance(c, S.Response) and S.established(c), {"nested_1": csum}),
                        "before establishment a frame past the depth bound ends the session with no byte")

@@ -220,3 +220,51 @@ def signature_verifies(target_hash, signer_hash, signer_entity, included):
                 if isinstance(sd.get("signature"), bytes) and ed25519.verify(pk, target_hash, sd["signature"]):
                     return True
     return False
+
+
+# ---------------------------------------------------------------- the two registries (§1.2, §1.5), as computed
+
+# §1.2's table: the digest function and width of each code the suite computes under
+DIGEST_OF = {0x00: (hashlib.sha256, 32), 0x01: (hashlib.sha384, 48)}
+KEY_TYPE_STRING = {v: k for k, v in KEY_TYPE_CODES.items()}       # §1.5 two-layer table, code -> string
+
+
+def content_hash_under(etype, data, code):
+    """§1.2 content_hash(entity): varint(code) + the code's digest of ECF({type, data})."""
+    fn, _ = DIGEST_OF[code]
+    return varint(code) + fn(cbor.encode({"type": etype, "data": data})).digest()
+
+
+def interpret(h, supported=(0x00, 0x01)):
+    """§1.2 format-code interpretation of a system/hash: None when accepted, else (status, code)."""
+    a = read_varint(h, 0) if isinstance(h, bytes) else None
+    if a is None:
+        return 400, "invalid_request"                              # §7.3: not a minimal varint
+    code, i = a
+    if code not in supported:
+        return 400, "unsupported_content_hash_format"
+    if len(h) - i != DIGEST_OF[code][1]:
+        return 400, "unsupported_content_hash_format"              # §1.2: length must match the code
+    return None
+
+
+def construct_peer_id(public_key, key_type_code, hash_type=None):
+    """A peer-id, only in the one form §1.5 admits; raises ValueError for any other (§1.5 One form per key_type)."""
+    if key_type_code not in CANONICAL_HASH_TYPE or key_type_code not in ALLOCATED_KEY_TYPES:
+        raise ValueError("key_type %d has no canonical form" % key_type_code)
+    ht = CANONICAL_HASH_TYPE[key_type_code]
+    if hash_type is not None and hash_type != ht:
+        raise ValueError("hash_type %d is not key_type %d's canonical form" % (hash_type, key_type_code))
+    return derive_peer_id(public_key, key_type_code)
+
+
+def peer_entity(public_key, key_type, code=0x00):
+    """The system/peer identity entity, pinned to the floor (§4.5a item 1a); raises ValueError under any other code."""
+    if code != 0x00:
+        raise ValueError("a system/peer is authored under 0x00 only (§4.5a item 1a)")
+    return entity("system/peer", {"public_key": public_key, "key_type": key_type})
+
+
+def chain_freeze_holds(link_hashes):
+    """§5.3 cap-chain format-code freeze over the links' own content hashes (no re-signing event is modelled)."""
+    return len({hash_format(h) for h in link_hashes}) == 1

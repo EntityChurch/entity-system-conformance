@@ -866,7 +866,7 @@ each arm so that the only difference between the arms is the property under test
 | expect | Each arm: `401`, `authentication_failed`, signed, naming the authenticate. Not established. A `400 invalid_request` on arm (b) is FAIL: §4.7 step 4 judges *"a field the operation's params type declares (§3.8)"*, and a session proof's members are §4.6 step 1's |
 | negative control | A0 → establishes. |
 | satisfaction mode | `wire` |
-| oracle_check | `session_layer/session_authenticate_reflected_role_401` (part: arm (a), the reflection) |
+| oracle_check | `session_layer/session_authenticate_reflected_role_401` (arm a), the reflection |
 
 #### `CORE-AUTHN-PROOF-PEERID-1` — an authenticate whose proof names a different `peer_id` is 401
 
@@ -1712,7 +1712,7 @@ All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4/`
 | expect | ① and ③ each `200`, named, signed by T, with the same `request` = name(R) — the response cannot tell the presentations apart (§1.12), so it is not the witness. **The witness is ④ (§2.4c): the hash bound at P is E1's**, which only the second execution of R can have put there after ② |
 | negative control | The same sequence with ③ sent after the suite's clock passes R's `expires_at` + 300 s + margin (R built with `expires_at` a few seconds after ①, still live at ①): ③ → `403 request_expired`, named; ④ → E2's hash (unchanged, the §2.4a state probe). Differs from the item only in time. ⚠ Costs a wait greater than T's `S` (≤ 300 s; T's `hello.skew_ms` where declared) |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_carried_request_replay_executes_again` (part: arm (a)), `session_layer/session_once_is_an_unknown_member` (its repetition half: arm (b)) |
+| oracle_check | `session_layer/session_carried_request_replay_executes_again` (arm a), `session_layer/session_once_is_an_unknown_member` (arm b), its repetition half |
 
 #### `CORE-CARRY-UNAUTHORED-1` — an EXECUTE with no `author` outside the connect path is `401`
 
@@ -1742,7 +1742,7 @@ All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4/`
 | expect | Each member: `400 invalid_request`, named, signed by T. The structure step precedes the signature (§5.2 order), so this answer does not depend on the signature; the drive is validly signed so that only the structure step can fail |
 | negative control | (a) R with `expires_at` = LIVE → `200` (`CORE-CARRY-EXECUTES-1`). (b) The same own request on `plain` with `expires_at` = LIVE, *"presenting the session's own grant → it runs"* (§9.1) → `200`. Each differs only in the presence of `expires_at`. Cross-member: `CORE-EXPIRY-ABSENT-2` is the same own request over a secure binding |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_carried_request_without_expires_at_400`, `session_layer/session_own_request_without_expires_at` (its `plain` arm) |
+| oracle_check | `session_layer/session_carried_request_without_expires_at_400`, `session_layer/session_own_request_without_expires_at` (arm b), its `plain` arm |
 
 #### `CORE-EXPIRY-ABSENT-2` — a request on its author's own session over a secure binding needs no `expires_at`
 
@@ -1832,7 +1832,7 @@ All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4/`
 | expect | Each: `401 authentication_failed`, named, signed by T. Never `403 request_expired` |
 | negative control | The same request with S's valid signature → `403 request_expired` (differs only in the signature; this is the antecedent that the deadline would fire) |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_order_expired_bad_signature_401`, `security/tampered_signature` (part: a) |
+| oracle_check | `session_layer/session_order_expired_bad_signature_401`, `security/tampered_signature` (arm a) |
 
 #### `CORE-ORDER-DEADLINE-BEFORE-CHAIN-1` — an expired, validly signed request is `403 request_expired` whatever its chain would answer
 
@@ -1862,7 +1862,7 @@ All quotations are from the pinned text `spec-data/entity-core-protocol/v0.8.4/`
 | expect | `200`, `result` = X's entity, named (`request` = name of this envelope), signed by T. Never `400 invalid_request`, `501`, or `409` |
 | negative control | The same request with `true` placed under a member §3.2 **does** declare with another type (`bounds: true`; `bounds` is a `system/bounds`) → `400 invalid_request` at member types, named. Differs only in whether the member is declared, so the `200` is attributable to the undeclared-member rule rather than to a peer that types nothing |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_once_is_an_unknown_member` (its first half; the repetition half is `CORE-CARRY-REPLAY-1` (b)) |
+| oracle_check | `session_layer/session_once_is_an_unknown_member`, its first half: this item whole. The repetition half is `CORE-CARRY-REPLAY-1` (b) |
 
 ### 3.5 The receive boundary, member types, and dispatch refusals
 
@@ -1914,7 +1914,7 @@ with no coded frame). Arm (d) has its own entry below, because it carries four i
 | expect | each arm: status 400, `result.data.code` `hash_mismatch`, names nothing, signed. The connection's close afterwards is the peer's choice and is not asserted |
 | negative control | each arm paired with the same envelope correctly keyed: (i)–(iii) R itself → 200 named R; (iv) R plus the same extra entity under its correct key → 200 named that envelope. `400 non_canonical_ecf` on any arm is non-conformant (§5.2a) |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_fold_unreferenced_miskeyed_entry_400` (part: arm (d)); arm also driven inside `session_layer/session_preadmission_refusal_names_only_an_established_envelope` (part), `security/chain_content_hash_substitution` (part: d, ii) |
+| oracle_check | `session_layer/session_fold_unreferenced_miskeyed_entry_400` (arm d); `security/chain_content_hash_substitution` (part: d, ii). Arm (d) is also driven inside `session_preadmission_refusal_names_only_an_established_envelope` |
 
 #### `CORE-BOUNDARY-ROOT-HASH-1` — a root whose `content_hash` does not bind is refused `400 hash_mismatch`
 
@@ -2064,7 +2064,7 @@ with no coded frame). Arm (d) has its own entry below, because it carries four i
 | expect | (a) **401 `authentication_failed`** (§5.2a, *Signature tampered*) **named the copy** (`request` = name(copy) ≠ name(R)); (b) a refusal **403 `capability_denied`** (§5.2 order: the chain step covers *"linkage, signatures, attenuation and caveats"*; §5.2a's `401` rows are the request's own signature) named the copy; then R's response 200 named R |
 | negative control | R alone → 200 named R. The discriminating witness is `request`: a peer that names by root hash, or by R's name, gives the copy's refusal a name the suite cannot tell from R's |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_broken_copy_refusal_names_the_copy`, `security/tampered_signature` (part: a) |
+| oracle_check | `session_layer/session_broken_copy_refusal_names_the_copy`, `security/tampered_signature` (arm a) |
 
 #### `CORE-MEMBER-TYPES-BEFORE-SIGNATURE-1` — a mistyped member is refused at member types, before the signature
 
@@ -2094,7 +2094,7 @@ with no coded frame). Arm (d) has its own entry below, because it carries four i
 | expect | each arm: 400, `invalid_request`, named, signed. Not 403 on (ii), not 500 anywhere |
 | negative control | admitted arms just outside the set (§2.4a mirror): R with `{targets: [P]}` → 200; R with `{targets: [P], exclude: []}` → 200 (an empty `exclude` has no stated minimum) |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_amend_d2_member_types_depth` (arms `targets: 5`, `exclude: []` with no targets) |
+| oracle_check | `session_layer/session_amend_d2_member_types_depth` (arms i, ii): `targets: 5`, `exclude: []` with no targets |
 
 #### `CORE-MEMBER-PARAMS-ENTITY-1` — a `params` that is not an entity is refused at member types
 
@@ -2109,7 +2109,7 @@ with no coded frame). Arm (d) has its own entry below, because it carries four i
 | expect | 400, `invalid_request`, named, signed |
 | negative control | R with the empty-params shape (§3.2: a `primitive/any` entity whose `data` is the empty map, hash bound) → 200 |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_amend_d2_member_types_depth` (arm `params = {}`) |
+| oracle_check | `session_layer/session_amend_d2_member_types_depth`, its `params = {}` arm: this item whole |
 
 #### `CORE-MEMBER-PARAMS-HASH-1` — a `params` whose `content_hash` does not bind is refused `400 invalid_request`, never 500
 
@@ -2124,7 +2124,7 @@ with no coded frame). Arm (d) has its own entry below, because it carries four i
 | expect | 400, `invalid_request`, named, signed |
 | negative control | R (params hash bound) → 200 |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_amend_d2_member_types_depth` (arm "params whose content_hash does not bind") |
+| oracle_check | `session_layer/session_amend_d2_member_types_depth`, its arm *params whose content_hash does not bind*: this item whole |
 
 #### `CORE-MEMBER-STATED-MINIMUMS-1` — `targets: []` and `request_id: ""` are refused at member types
 
@@ -2199,7 +2199,7 @@ with no coded frame). Arm (d) has its own entry below, because it carries four i
 | expect | 401, `unresolvable_grantee`, named, signed. 0.8.4 also makes drivable, not yet an arm here: a `grantee` under a format the peer does not run → `400 unsupported_content_hash_format`; a `grantee` of 32 zero bytes (the wrong width) → `401 unresolvable_grantee` |
 | negative control | C granted to B (the author) → 200; and the discriminating arm, C granted to a third identity D whose `system/peer` is included (well-formed, present, not the author) → 403 `capability_denied` |
 | satisfaction mode | wire |
-| oracle_check | `session_layer/session_amend_f135_zero_grantee_401`, `security/chain_leaf_grantee_not_well_formed_401_unresolvable_grantee` (part: ZERO_HASH) |
+| oracle_check | `session_layer/session_amend_f135_zero_grantee_401`, `security/chain_leaf_grantee_not_well_formed_401_unresolvable_grantee` (its ZERO_HASH grantee: this item whole) |
 
 #### `CORE-DISPATCH-UNSUPPORTED-OPERATION-1` — an operation a registered handler does not implement is `501 unsupported_operation`, under a grant that covers it
 
@@ -2586,11 +2586,11 @@ obligation an item already scores, there is no separate item, and the table belo
 | drives | §5.1: *"An `author`, a `capability`, or an address inside the chain that decodes under a format the peer does not run, and is not `ZERO_HASH` (§1.2), is neither: it is refused named, `400 unsupported_content_hash_format`, at the step that resolves it, and never looked up, compared or read as a miss"*. §5.2: *"Every address `verify_request` resolves is tested for its format where it sits, never only where it is looked up `[MUST]` (0.8.3.42)."* and *"Every listed signer is tested, whatever count the threshold has reached"*; *"a candidate whose `signer` is under a format the peer does not run is ignored, never refused (§1.2)"*; *"`403 capability_denied` for an address inside the chain"* that does not decode. §1.2, Reserved: *"A peer **MUST NOT** emit a reserved code and **MUST** refuse one it receives"*. **§9:** the §5.2a step-2 row (`author`) and step-3 row (`capability`, the leaf `grantee`, *"a `parent` collection reaches, a single-sig `granter`, any listed signer of a multi-granter, a `grantee`"*) agree with the body |
 | binding | any |
 | setup | an established session; a delegation chain of at least two links that the peer honours, presented by the author (**antecedent:** that request answers `200`); for (h)–(i), a multi-granter root (§3.6) whose threshold the other signers meet. The format code is `0x02` (Reserved, §1.2), and each address under it is 65 bytes: `0x02` followed by a 64-byte digest. Every `content_hash` and `included` key is under `0x00`, and the request's signature names its signer under `0x00`, so only the address under test differs |
-| drive | the antecedent request, re-authored with one address under `0x02`, one connection or request per arm: **(a)** `data.author`; **(b)** `data.capability`; **(c)** the leaf link's `grantee`; **(d)** a link's `parent`; **(e)** a single-sig `granter` at the leaf; **(f)** a single-sig `granter` at an interior link; **(g)** an interior link's `grantee`; **(h)** a multi-granter `signers` entry, listed first; **(i)** the same, listed last |
-| expect | each: `400 unsupported_content_hash_format`, signed, and **named**: `request` = the EXECUTE's name |
-| negative control | **(1)** the antecedent request with one extra candidate signature in `included` whose `signer` is under `0x02` → the candidate is ignored and the request executes, `200` named. **(2)** a link's `parent` of `h'02'` alone (an empty digest, which does not decode) → `403 capability_denied`, named: malformed wins. The antecedent itself (every address under `0x00` → `200`) is the control that only the format code differs |
+| drive | the antecedent request, re-authored with one address under `0x02`, one connection or request per arm: **(a)** `data.author`; **(b)** `data.capability`; **(c)** the leaf link's `grantee`; **(d)** a link's `parent`; **(e)** a single-sig `granter` at the leaf; **(f)** a single-sig `granter` at an interior link; **(g)** an interior link's `grantee`; **(h)** a multi-granter `signers` entry, listed first; **(i)** the same, listed last; **(1)** the antecedent request with one extra candidate signature in `included` whose `signer` is under `0x02`; **(2)** a link's `parent` of `h'02'` alone (an empty digest, which does not decode) |
+| expect | **(a)**–**(i)**: `400 unsupported_content_hash_format`, signed, and **named**: `request` = the EXECUTE's name. **(1)**: the candidate is ignored and the request executes, `200` named. **(2)**: `403 capability_denied`, named: malformed wins |
+| negative control | The antecedent itself (every address under `0x00` → `200`) is the control that only the format code differs |
 | satisfaction mode | wire |
-| oracle_check | `security/chain_author_unrun_format_400_unsupported_content_hash_format` (part: a), `security/chain_capability_unrun_format_400_unsupported_content_hash_format` (part: b), `security/chain_parent_unrun_format_400_unsupported_content_hash_format` (part: d), `security/chain_granter_unrun_format_400_unsupported_content_hash_format` (part: e, f), `security/chain_interior_grantee_unrun_format_400_unsupported_content_hash_format` (part: g), `security/chain_multisig_listed_signer_unrun_format_400_unsupported_content_hash_format` (part: h, i), `security/chain_candidate_signer_unrun_format_ignored` (part: control 1), `security/chain_parent_not_well_formed_403_capability_denied` (part: control 2) |
+| oracle_check | `security/chain_author_unrun_format_400_unsupported_content_hash_format` (arm a), `security/chain_capability_unrun_format_400_unsupported_content_hash_format` (arm b), `security/chain_parent_unrun_format_400_unsupported_content_hash_format` (arm d), `security/chain_granter_unrun_format_400_unsupported_content_hash_format` (arms e, f), `security/chain_interior_grantee_unrun_format_400_unsupported_content_hash_format` (arm g), `security/chain_multisig_listed_signer_unrun_format_400_unsupported_content_hash_format` (arms h, i), `security/chain_candidate_signer_unrun_format_ignored` (arm 1), `security/chain_parent_not_well_formed_403_capability_denied` (arm 2) |
 
 #### `CORE-DISPATCH-MASKING-SCOPE-1` — a caller holding a grant on a handler is answered `403`, never `404`, for an operation the grant does not cover
 
@@ -2605,7 +2605,7 @@ obligation an item already scores, there is no separate item, and the table belo
 | expect | each: `403 capability_denied`, named, signed. **`404 handler_not_found` is FAIL** |
 | negative control | B → `get` of P under C1 → `200` (the grant on the handler is real and usable) |
 | satisfaction mode | wire |
-| oracle_check | `security/chain_operation_not_granted_403_not_404` (part: a), `security/operation_scope_denied` |
+| oracle_check | `security/chain_operation_not_granted_403_not_404` (arm a), `security/operation_scope_denied` |
 
 #### `CORE-CHAIN-SIGNATURE-FROM-STORE-1` — a chain signature the responder's store holds and the request does not carry is not presented
 
@@ -2620,7 +2620,7 @@ obligation an item already scores, there is no separate item, and the table belo
 | expect | each: `403 capability_denied`, signed, named. **`200` is FAIL: the store read in place of the request** |
 | negative control | each arm's same request with the omitted signature carried → `200`, named. Only whether the request carries the signature differs |
 | satisfaction mode | wire. Arm (b) needs a multi-granter root the responder has signed and recorded; where a suite cannot obtain one (§3.14's co-signing seam, CSF-109), arm (b) is SKIP, naming that precondition, never `not-applicable` (§5.2b.1; aligned with §3.14 at 0.8) |
-| oracle_check | `security/chain_signature_kept_at_responder_not_carried_403` (part: a), `security/multisig_signature_kept_at_responder_not_carried_403` (part: b) |
+| oracle_check | `security/chain_signature_kept_at_responder_not_carried_403` (arm a), `security/multisig_signature_kept_at_responder_not_carried_403` (arm b) |
 
 ⚠ **What these items do not cover.** The 0.8.3.42 rules that assign satisfaction modes have no wire check,
 and no item is written for them here.
@@ -2658,7 +2658,7 @@ This section scores what a peer answers when a request authenticates but its aut
 | expect | **(r)** `403 capability_denied`. **(h)** and **(p)**: `403 capability_denied`, or `404 handler_not_found` where the peer masks, the same answer both times (§6.7: a masking peer *"MUST be **consistent for each caller and presented capability**"*). In every arm, never `verification_failed` or any other code, never `401`, `500` or `200`. A `404` on **(r)** is `inconclusive` (finding CSF-81) |
 | negative control | PROBE under C0 → `200`, witness equal. Each arm differs from it in one dimension only |
 | satisfaction mode | wire |
-| oracle_check | `authz/authz_deny_default_1`, `security/handler_scope_denied` (part: h), `security/handler_scope_denied_core_1` (part: h), `security/resource_scope_denied` (part: r) |
+| oracle_check | `authz/authz_deny_default_1`, `security/handler_scope_denied` (arm h), `security/handler_scope_denied_core_1` (arm h), `security/resource_scope_denied` (arm r) |
 
 #### `CORE-AUTHZ-DELEGATE-GRANT-1` — `delegate` under a capability that does not cover it is `403 capability_denied`, not `501` and not `scope_exceeds_authority`
 
@@ -2727,7 +2727,7 @@ The three items below share two presented capabilities.
 | expect | **(A)**, **(C)**: `403 scope_exceeds_authority`, and the read-back returns no policy entry for Z (nothing written, `GUIDE-CONFORMANCE` §2.4a). **(B)**, **(D)**: success, and the read-back returns the entry; witness: its `grants` equal `[A(X)]` and its `minted_under` equals the presented capability's hash |
 | negative control | as `CORE-MINT-FRAME-REQUEST-1`: (A)↔(B), (C)↔(D) |
 | satisfaction mode | wire. The read-back of an unbound path is not decided by core; only "returns no policy entry for Z" is asserted |
-| oracle_check | `authz/authz_mint_foreign_granter_subset_configure`, `security/s15_configure_beyond_caller_refused` (part: A, C) |
+| oracle_check | `authz/authz_mint_foreign_granter_subset_configure`, `security/s15_configure_beyond_caller_refused` (arms A, C) |
 
 #### `CORE-MINT-FRAME-REGISTER-1` — `register` bounds the handler grant it mints by the presented capability, each side in its own frame, and a refused registration installs nothing
 
@@ -2742,7 +2742,7 @@ The three items below share two presented capabilities.
 | expect | **(A)**, **(C)**: `403 scope_exceeds_authority`, and neither read returns an entity this registration wrote. **(B)**, **(D)**: `200`; witness: `register-result.grant.grants` equals `[A(X)]` and its `minted_under` equals the presented capability's hash. Admitted arms are then unregistered |
 | negative control | as `CORE-MINT-FRAME-REQUEST-1` |
 | satisfaction mode | wire |
-| oracle_check | `authz/authz_mint_foreign_granter_subset_register`, `security/s15_register_beyond_caller_refused` (part: A, C), `security/s15_register_within_caller_is_that_grant` (part: B, D) |
+| oracle_check | `authz/authz_mint_foreign_granter_subset_register`, `security/s15_register_beyond_caller_refused` (arms A, C), `security/s15_register_within_caller_is_that_grant` (arms B, D) |
 
 #### `CORE-MINT-PEERS-FORM-1` — a mint refuses a `peers` value in a form §1.5 does not admit `400 unsupported_key_type`, ahead of the subset bound
 
@@ -2757,7 +2757,7 @@ The three items below share two presented capabilities.
 | expect | **(a)**, **(b)**, **(e)**: `400 unsupported_key_type` (never `403 scope_exceeds_authority` in (e)). **(c)**, **(d)**: `400 invalid_request` |
 | negative control | E with `peers: {include: [p]}` → `200`; witness: the issued token's `grants[0].peers.include` equals `[p]` |
 | satisfaction mode | wire. `delegate` is not driven: a remote caller's `delegate` is `501` (§3.6) |
-| oracle_check | `authz/request_peers_wrong_length_unsupported_key_type` (part: arm (a)) |
+| oracle_check | `authz/request_peers_wrong_length_unsupported_key_type` (arm a) |
 
 ---
 
@@ -2802,11 +2802,11 @@ The three items below share two presented capabilities.
 | drives | §3.6 *id-scope pattern grammar*: *"A pattern carrying that path syntax (`/*/get`, `/{peer}/op`, `/*/*`) is therefore matched **only as a literal string** and does not match a bare identifier value."* and *"a peer that canonicalizes `id-scope` over-grants on `include` path-form patterns and inverts the intent on `exclude`."* §3.6: *"An id-scope pattern (`operations`, `peers`) matches the **raw value as a literal string** with exactly two wildcard forms"*. **§9:** §9.1 lists no separate row for the grammar; the *Dispatch-level resource authorization* and *Structured grant attenuation* rows cite §5.2 and §5.6 only (searched §9.1 for "id-scope", "literal", "operations"). The home is §3.6 |
 | binding | any |
 | setup | PROBE antecedent. Children of G with C0's handlers and resources, differing only in `operations` |
-| drive | PROBE (operation `get`), authored by S, under the child whose `operations` is: **(x1)** `{include: ["get"], exclude: ["/*/get"]}`; **(x2)** `{include: ["get"], exclude: ["/{p}/get"]}`; **(i1)** `{include: ["/*/get"]}`; **(i2)** `{include: ["/{p}/get"]}`; **(i3)** `{include: ["/*/*"]}`; **(i4)** `{include: ["/*/{p}"]}` |
-| expect | **(x1)**, **(x2)**: `200`, witness equal (the exclude is a literal that names no operation called `get`). **(i1)–(i4)**: `403 capability_denied` (no include matches the literal `get`) |
-| negative control | **(g)** `{include: ["get"]}` → `200`, the include-only control that isolates the exclude in (x1)–(x2); **(e)** `{include: ["get"], exclude: ["get"]}` → `403 capability_denied`, which shows an exclude is read at all, so a `200` on (x1) is the literal reading and not an ignored exclude |
+| drive | PROBE (operation `get`), authored by S, under the child whose `operations` is: **(x1)** `{include: ["get"], exclude: ["/*/get"]}`; **(x2)** `{include: ["get"], exclude: ["/{p}/get"]}`; **(i1)** `{include: ["/*/get"]}`; **(i2)** `{include: ["/{p}/get"]}`; **(i3)** `{include: ["/*/*"]}`; **(i4)** `{include: ["/*/{p}"]}`; **(e)** `{include: ["get"], exclude: ["get"]}` |
+| expect | **(x1)**, **(x2)**: `200`, witness equal (the exclude is a literal that names no operation called `get`). **(i1)–(i4)**: `403 capability_denied` (no include matches the literal `get`). **(e)**: `403 capability_denied`: an exclude is read at all, so a `200` on (x1) is the literal reading and not an ignored exclude |
+| negative control | **(g)** `{include: ["get"]}` → `200`, the include-only control that isolates the exclude in (x1)–(x2) and in (e) |
 | satisfaction mode | wire |
-| oracle_check | `authz/f40_id_scope_exclude_literal`, `authz/f40_id_scope_include_control`, `authz/f40_id_scope_include_no_overgrant`, `security/chain_operation_exclude_denied` (part: control e) |
+| oracle_check | `authz/f40_id_scope_exclude_literal`, `authz/f40_id_scope_include_control`, `authz/f40_id_scope_include_no_overgrant`, `security/chain_operation_exclude_denied` (arm e) |
 
 ---
 
@@ -2825,7 +2825,7 @@ The three items below share two presented capabilities.
 | expect | **(d1)**, **(d2)**: `403 capability_denied`. A `401 unresolvable_grantee` on (d2) is FAIL: the comparison precedes resolution. **(a)**, **(m)**, **(w)**: `401 unresolvable_grantee` |
 | negative control | the child with `grantee` = S → `200`, witness equal. (d1) against (d2) differs only in whether D resolves, so equal answers show the comparison ran first |
 | satisfaction mode | wire |
-| oracle_check | `authz/authz_grantee_1`, `security/grantee_author_mismatch` (part: d1, d2), `security/chain_leaf_grantee_not_well_formed_401_unresolvable_grantee` (part: a) |
+| oracle_check | `authz/authz_grantee_1`, `security/grantee_author_mismatch` (arms d1, d2), `security/chain_leaf_grantee_not_well_formed_401_unresolvable_grantee` (arm a) |
 
 #### `CORE-AUTHZ-NO-CATCHALL-1` — a granter whose identity the request does not carry is `403 capability_denied`, never a catch-all
 
@@ -2874,7 +2874,7 @@ The three items below share two presented capabilities.
 | expect | each: `403 capability_expired`. Never `capability_denied`, `capability_revoked`, `401`, or a catch-all |
 | negative control | **(l′)** Ce with `expires_at` = LIVE_L → `200`; **(i′)** C1 without `not_before` (and C2 under it) → `200`; **(r′)** Tl = the same `request` without `ttl_ms` → `200`. Witness equal; one field differs in each |
 | satisfaction mode | wire |
-| oracle_check | `authz/authz_expired_1`, `security/expired_capability_denied` (part: l), `security/validity_empty_interval_expired` (part: i), `security/chain_per_link_temporal_denied` (part: i), `security/chain_mid_link_expiry_denied` (part: i) |
+| oracle_check | `authz/authz_expired_1`, `security/expired_capability_denied` (arm l), `security/validity_empty_interval_expired` (arm i), `security/chain_per_link_temporal_denied` (arm i), `security/chain_mid_link_expiry_denied` (arm i) |
 
 #### `CORE-AUTHZ-NOT-YET-VALID-1` — a link not yet valid is `403 capability_not_yet_valid`, and a future `created_at` is not yet valid whatever `not_before`
 
@@ -2889,7 +2889,7 @@ The three items below share two presented capabilities.
 | expect | each: `403 capability_not_yet_valid` |
 | negative control | each with the future instant replaced by t0 − 10 min → `200`, witness equal |
 | satisfaction mode | wire |
-| oracle_check | `security/not_before_denied` (part: n), `security/validity_future_dated_link_not_yet_valid` (part: c), `security/validity_future_created_at_past_not_before_not_yet_valid` (part: cn), `security/chain_per_link_temporal_denied` (part: i) |
+| oracle_check | `security/not_before_denied` (arm n), `security/validity_future_dated_link_not_yet_valid` (arm c), `security/validity_future_created_at_past_not_before_not_yet_valid` (arm cn), `security/chain_per_link_temporal_denied` (arm i) |
 
 #### `CORE-AUTHZ-REVOKED-1` — a link with a revocation marker is `403 capability_revoked`, at every link, never `401`
 
@@ -2904,7 +2904,7 @@ The three items below share two presented capabilities.
 | expect | each: `403 capability_revoked`. `401` of any code is FAIL. Each `revoke` answers success, and its marker is readable at its path (state probe) |
 | negative control | the antecedent requests, before each revoke → `200`. After (i), PROBE under Cg → `200` (a marker on Tr revokes nothing outside Tr's chain) |
 | satisfaction mode | wire |
-| oracle_check | `authz/authz_revoked_1`, `authz/authz_revoked_core_1`, `security/revocation_leaf_link_denied` (part: l), `capability/revoked_cap_denied_on_use` |
+| oracle_check | `authz/authz_revoked_1`, `authz/authz_revoked_core_1`, `security/revocation_leaf_link_denied` (arm l), `capability/revoked_cap_denied_on_use` |
 
 #### `CORE-AUTHZ-ORDER-1` — scope's refusal precedes validity's, and validity's precedes revocation's
 
@@ -2983,7 +2983,7 @@ The three items below share two presented capabilities.
 | expect | each: `400 invalid_path`, named. `400 invalid_request` is FAIL: the namespace comparison was judged first |
 | negative control | the mirrors from just outside the refused set: `/{Y3}/system/tree` (W3 with the declared hash_type) and `/{Y0B}/system/tree` (no declared form) → `400 invalid_request` (`CORE-ADDRESS-FOREIGN-NAMESPACE-1` (c), (d)); `/{p}/system/tree` → `200` |
 | satisfaction mode | wire |
-| oracle_check | `authz/path_first_segment_wrong_length_invalid_path` |
+| oracle_check | `authz/path_first_segment_wrong_length_invalid_path`, `peer_canonicalization/peer_mut_2_no_auto_correlation_across_forms` (arm b) |
 
 #### `CORE-ADDRESS-ORDER-1` — on an established session the address is judged before the signature, the deadline and the capability
 
@@ -3211,7 +3211,7 @@ This section scores how a peer judges a signature it is shown, what it keeps of 
 | expect | **(i)**, **(k)**, **(a)**, **(a3)**, **(ps)**: `400 invalid_params`; **(r0)**: `400 path_required`; **(r2)**: `400 ambiguous_resource`; **(rp)**: `400 malformed_resource`. In (a3), `400 unsupported_key_type` is FAIL (the signer test precedes the key type). Each: stored nothing, at ptr(S, K) or ptr(D, K) or ptr(D3, K), and in (ps) at ptr(S, Σ) |
 | negative control | keep(σ(K, S), P) → `200` (`CORE-KEEP-STORES-1` (f)). Each arm differs from it in one field |
 | satisfaction mode | wire |
-| oracle_check | `security/signature_keep_self_chained_refused_after_the_first` (arm ps), `security/signature_keep_unverifiable_key_type` (arm a3), `security/signature_keep_strict_verification_exact_set` (part: arm a), `security/signature_keep_is_decided_by_the_request` (part: arm i), `security/signature_keep_refusals_are_ordered` (part: arms k, r0, r2, rp) |
+| oracle_check | `security/signature_keep_self_chained_refused_after_the_first` (arm ps), `security/signature_keep_unverifiable_key_type` (arm a3), `security/signature_keep_strict_verification_exact_set` (arm a), `security/signature_keep_is_decided_by_the_request` (arm i), `security/signature_keep_refusals_are_ordered` (arms k, r0, r2, rp) |
 
 #### `CORE-KEEP-VERIFY-1` — `keep` refuses `400 signature_unverified` an identity that is not the signer's, or bytes that do not verify, and stores nothing
 
@@ -3226,7 +3226,7 @@ This section scores how a peer judges a signature it is shown, what it keeps of 
 | expect | each: `400 signature_unverified`, and stored nothing at ptr(S, K). In (x), `400 invalid_params` is FAIL (an unknown member is not a type failure, §2.10) |
 | negative control | keep(σ(K, S), P) → `200`, `stored: true`. Each arm differs from it in one field |
 | satisfaction mode | wire. Arms (d) and (x) are scored as the order states; CSF-88 asks whether they are reachable as the text describes them |
-| oracle_check | `security/signature_keep_is_decided_by_the_request` (part: arms d, x), `security/signature_keep_stores_what_verifies` (part: arms l, t) |
+| oracle_check | `security/signature_keep_is_decided_by_the_request` (arms d, x), `security/signature_keep_stores_what_verifies` (arms l, t) |
 
 #### `CORE-KEEP-AUTHORITY-1` — `keep` is authorized by a grant on the operation, and needs the caller's read of P, not a grant over any pointer
 
@@ -3256,7 +3256,7 @@ This section scores how a peer judges a signature it is shown, what it keeps of 
 | expect | **(n)**, **(d)**, **(rc)**, **(rr)** and (2) at P1: `404 target_not_held`, stored nothing. (2) at P2: `200`, `stored: true` |
 | negative control | **(n′)** (n) repeated after K is bound at Pu → `200`; (2) at P2 is (2) at P1's control. Only the binding at the path named differs |
 | satisfaction mode | wire. The release of a peer's own retention when its authority is unbound is not observable at a remote caller's `keep` (§6.2: a retained-only target is not held for a remote caller, and *"when it is then collected is the implementation's choice"*); no item drives it |
-| oracle_check | `security/signature_keep_held_is_visible_retention` (arms d, 2), `security/signature_keep_core_retention_ends_at_removal_or_replacement` (part: arm rc), `security/signature_keep_core_retention_ends_at_unregister_or_replacement` (part: arm rr), `security/signature_keep_is_decided_by_the_request` (part: arm n) |
+| oracle_check | `security/signature_keep_held_is_visible_retention` (arms d, 2), `security/signature_keep_core_retention_ends_at_removal_or_replacement` (arm rc), `security/signature_keep_core_retention_ends_at_unregister_or_replacement` (arm rr), `security/signature_keep_is_decided_by_the_request` (arm n) |
 
 #### `CORE-KEEP-ORDER-1` — `keep` answers the first of its checks that fails
 
@@ -3301,11 +3301,11 @@ This section scores how a peer judges a signature it is shown, what it keeps of 
 | drives | §5.5a: *"A bare `*` means `/{granter_peer_id}/*` — the granter's own namespace, NOT a universal cross-peer wildcard."*; *"A bare peer-relative resource on a foreign-granted cap does NOT authorize the target peer's namespace; presenting such a cap cross-peer MUST fail at dispatch with **403 `capability_denied`**."*; surface 1: *"**Dispatch boundary** — when `verify_request` checks whether a presented capability covers an incoming request's target path. Conformance gate: V2(a) `captok_form_dispatch_minted_pl_presented_xpeer`."*; surface 4: *"A peer-relative pattern in a foreign-granted capability is not refused: read in its granter's frame, it names the granter's namespace and grants nothing beyond it."* §5.2 `check_permission`: *"The resources dimension is read in the presented"* (the comment continues *"capability's granter's frame (§5.5a surface 1)"*). **§9:** §9.1 *"Pattern canonicalization (§5.4) — canonicalize both path and pattern before calling matches_pattern"* does not say in which frame a capability's pattern is canonicalized; the only §9.1 row naming the granter's frame is *Mints at a caller's request* (surface 4). The row is narrower than its home (finding CSF-92) |
 | binding | any |
 | setup | PROBE antecedent. Children of G, granter S (so their frame is q's), with C0's handlers and operations, differing only in `resources`: **Cl** `{include: ["system/type/*"]}`; **Cw** `{include: ["*"]}`; **Ca** `{include: ["/{p}/system/type/*"]}`; **Cx** `{include: ["/*/system/type/*"]}`. Each is a subset of G (`/{q}/…` and `/{p}/…` ⊆ `/*/*`) |
-| drive | PROBE authored by S under **(l)** Cl and **(w)** Cw. **(m)** under Cw, `system/tree:get` with `targets: [ptr(S, E)]`, the pointer the antecedent of `CORE-CARRY-PERSISTS-NOTHING-1` bound |
-| expect | **(l)**, **(w)**: `403 capability_denied`, named; a `404 handler_not_found` is `inconclusive` (CSF-81). **(m)**: `200`, returning σ(E, S) (equal `content_hash`): in its granter's frame Cw's `*` is `/{q}/*`, which covers the target. (m) needs the pointer read antecedent; without it, SKIP, named |
-| negative control | PROBE under **(a)** Ca and **(x)** Cx → `200`, witness equal. (l) against (a) differs only in whether the pattern is written in explicit cross-peer form; (w) against (m) only in the target. A peer reading the link in its own frame answers (l) and (w) `200` and (m) `403`; one refusing every peer-relative pattern answers (m) `403` |
+| drive | PROBE authored by S under **(l)** Cl, **(w)** Cw, **(a)** Ca and **(x)** Cx. **(m)** under Cw, `system/tree:get` with `targets: [ptr(S, E)]`, the pointer the antecedent of `CORE-CARRY-PERSISTS-NOTHING-1` bound |
+| expect | **(l)**, **(w)**: `403 capability_denied`, named; a `404 handler_not_found` is `inconclusive` (CSF-81). **(m)**: `200`, returning σ(E, S) (equal `content_hash`): in its granter's frame Cw's `*` is `/{q}/*`, which covers the target. (m) needs the pointer read antecedent; without it, SKIP, named. **(a)**, **(x)**: `200`, witness equal: a pattern written in explicit or cross-peer form names p's namespace however it is read |
+| negative control | the arms pair as each other's controls. (l) against (a) differs only in whether the pattern is written in explicit cross-peer form; (w) against (m) only in the target. A peer reading the link in its own frame answers (l) and (w) `200` and (m) `403`; one refusing every peer-relative pattern answers (m) `403` |
 | satisfaction mode | wire |
-| oracle_check | `security/captok_form_dispatch_minted_pl_presented_xpeer` (arms l, w), `security/captok_form_dispatch_minted_xpeer_presented_pl` (the controls a, x) |
+| oracle_check | `security/captok_form_dispatch_minted_pl_presented_xpeer` (arms l, w), `security/captok_form_dispatch_minted_xpeer_presented_pl` (arms a, x) |
 
 ---
 
@@ -3450,7 +3450,7 @@ This section scores what a peer answers about the chain a request presents: whet
 | expect | **(a)**, **(c)**: `400 invalid_request`, named (member types names its envelope, §5.2). **(g0)**, **(g2)**: `401 unresolvable_grantee`, named. **(i)**, **(r)**: `403 capability_denied`, named. On every arm `400 unsupported_content_hash_format` is FAIL: the format code is judged only on a hash that decodes. On (i), `401 unresolvable_grantee` is `inconclusive`: §5.2 gives an undecodable address inside the chain `403`, while §5.5's per-link grantee resolution says unresolvable grantees *"are rejected with status 401 `unresolvable_grantee` at chain validation"*, the tension CSF-80 records for an interior identity that is not carried |
 | negative control | **(a)**, **(c)**, **(g2)**, **(i)**, **(r)**: the same address replaced by F2 — the same format code at its table width, so only the digest length differs — → `400 unsupported_content_hash_format`, named (`CORE-BOUNDARY-AUTHOR-FORMAT-1` (a), (b), (c), (g), (e)). **(g0)**: the `grantee` replaced by S's identity hash, a well-formed `0x00` hash → `200`, witness equal |
 | satisfaction mode | wire |
-| oracle_check | `security/chain_leaf_grantee_not_well_formed_401_unresolvable_grantee` (part: arms g0, g2) |
+| oracle_check | `security/chain_leaf_grantee_not_well_formed_401_unresolvable_grantee` (arms g0, g2) |
 
 ---
 
@@ -3517,7 +3517,7 @@ This section scores what a peer answers about the chain a request presents: whet
 | expect | each: `403 capability_denied`, named. **(a)** or **(l)** `200` is FAIL: the store was read in place of the request. **(d)** `400 chain_depth_exceeded` is FAIL: the held chain was walked |
 | negative control | **(a′)** (a) with P and its signature carried → `200`, witness equal. **(d′)** (d) with every link carried → `400 chain_depth_exceeded` (the held chain is too deep, so the store would have answered `400`). **(l′)** Lh carried → `200`. Only carriage differs in each pair |
 | satisfaction mode | wire. Arms (a) and (l) discriminate only where p hosts `system/signature` and the posture grants `keep`: otherwise a store-reading peer that found the link without its signature also refuses, and the arms are scored but do not discriminate. (b) and (d) discriminate on every peer |
-| oracle_check | `security/chain_uncarried_parent_403_whatever_the_store_holds` (arms b, d), `security/capability_not_in_included` (part: arm l), `security/s15_persisted_token_not_carried_denied` (part: arm l) |
+| oracle_check | `security/chain_uncarried_parent_403_whatever_the_store_holds` (arms b, d), `security/capability_not_in_included` (arm l), `security/s15_persisted_token_not_carried_denied` (arm l) |
 
 #### `CORE-CHAIN-DEPTH-1` — a chain at the depth bound is walked, and one delegation more is `400 chain_depth_exceeded`, never `403`
 
@@ -3566,7 +3566,7 @@ This section scores what a peer answers about the chain a request presents: whet
 | expect | **(h)**, **(o)**, **(r)**, **(p)**: `403 capability_denied`, named. **(s)**, **(n)**, **(k)**, **(b)**: `200`, witness equal |
 | negative control | each refused arm differs from (s) in one dimension of C2's grant. Since each refused C2 still covers PROBE, only attenuation can refuse it |
 | satisfaction mode | wire |
-| oracle_check | `security/chain_valid_delegation_admitted` (arms s and b) |
+| oracle_check | `security/chain_valid_delegation_admitted` (arms s, b) |
 
 #### `CORE-CHAIN-ATTENUATION-EXCLUDE-1` — a child inherits every exclude of the parent scope that covers it, in every dimension, even where the exclude is irrelevant to the child
 
@@ -3581,7 +3581,7 @@ This section scores what a peer answers about the chain a request presents: whet
 | expect | each: `403 capability_denied`, named |
 | negative control | **(c)** C2 = X1 → `200`; **(a)** C2 = X1 with one more `resources` exclude, `"/{p}/system/type/primitive/int"` → `200` (a child may add). Witness equal. Each refused arm differs from (c) in one exclude |
 | satisfaction mode | wire |
-| oracle_check | `security/chain_parent_exclude_drop_denied`, `security/chain_operation_exclude_denied` (part: arm o) |
+| oracle_check | `security/chain_parent_exclude_drop_denied`, `security/chain_operation_exclude_denied` (arm o) |
 
 #### `CORE-CHAIN-ATTENUATION-EXPIRY-1` — a child may not outlive its parent: an `expires_at` later than the parent's, or none under a parent that has one, is `403 capability_denied`
 
@@ -3596,7 +3596,7 @@ This section scores what a peer answers about the chain a request presents: whet
 | expect | each: `403 capability_denied`, named |
 | negative control | **(e)** C2 with `expires_at` = E1 → `200`, witness equal: equal is not later. **(n′)** where G carries no `expires_at`: C1 and C2 both without one → `200` (an infinite child under an infinite parent; only constructible at such a posture, and not driven otherwise) |
 | satisfaction mode | wire |
-| oracle_check | `security/chain_link_expiring_after_parent_denied` (arm a), `security/chain_link_no_expiry_under_expiring_parent_denied` (arm n), `security/chain_child_absent_field_still_compared_denied` (part: arm n) |
+| oracle_check | `security/chain_link_expiring_after_parent_denied` (arm a), `security/chain_link_no_expiry_under_expiring_parent_denied` (arm n), `security/chain_child_absent_field_still_compared_denied` (arm n) |
 
 #### `CORE-CHAIN-ATTENUATION-ALLOWANCES-1` — a child may not add an `allowances` key its parent lacks, including where the parent carries no `allowances` at all
 
@@ -3611,7 +3611,7 @@ This section scores what a peer answers about the chain a request presents: whet
 | expect | each: `403 capability_denied`, named |
 | negative control | each arm with the added `allowances` removed → `200`; each arm with `allowances: {}` → `200` (a map that adds no key, just outside the refused set). Witness equal |
 | satisfaction mode | wire. Value changes are not driven: they need a parent carrying `allowances`, and G's does not in the usual case. Constraint attenuation is not driven: a `constraints` key the target handler does not declare makes the entry unreadable at dispatch whatever its parent holds (§5.6), so with no handler declaring `constraint_keys` the arms cannot come out differently |
-| oracle_check | `security/chain_child_absent_field_still_compared_denied` (part: allowances arm) |
+| oracle_check | `security/chain_child_absent_field_still_compared_denied` (arms i, l): in both, the parent carries no `allowances` |
 
 #### `CORE-AUTHZ-GRANT-UNREADABLE-1` — a grant missing a required dimension, or carrying a non-map `constraints` or `allowances`, satisfies nothing
 
@@ -3703,9 +3703,9 @@ The four items below put the caveat on C1 = child(G) and present a chain below i
 | drives | §5.7 table: `max_delegation_ttl`, *"Maximum lifetime (ms) for delegated capabilities"*; `check_delegation_caveats`: *"child_ttl = child.data.expires_at - min(child.data.created_at, now + S)"*, *"if child_ttl > caveats.max_delegation_ttl: return false"*, and for an absent `expires_at` *"Infinite lifetime exceeds any finite limit"*. §5.7: *"under `max_delegation_ttl` a link with no `expires_at` is refused, and `child_ttl` is measured from `min(created_at, now + S)` so a back-dated `created_at` buys nothing"*. **§9:** §9.1 *"Delegation caveat checking (§5.7)"* |
 | binding | any |
 | setup | PROBE antecedent. C1 = child(G) with DC(`{max_delegation_ttl: 1800000}`) (30 min) and `expires_at` = LIVE_L. C2 = child(C1) with `created_at` = c and `expires_at` = e. Every e below is earlier than t0 + 30 min, so no arm also outlives C1 |
-| drive | PROBE authored by S under G → C1 → C2 with: **(x)** c = t0 − 10 min, e = c + 1 800 001 ms; **(b)** c = t0 − 60 min, e = t0 + 5 min (a lifetime of 65 min, of which 5 remain); **(n)** no `expires_at` |
-| expect | each: `403 capability_denied`, named. A `200` on (b) is FAIL: the lifetime was measured from now |
-| negative control | **(eq)** c = t0 − 10 min, e = c + 1 800 000 ms → `200` (equal to the caveat; differs from (x) by 1 ms). **(b′)** c = t0 − 10 min, e = t0 + 5 min → `200` (differs from (b) only in `created_at`). Witness equal. Both measures use the link's own `created_at`, which is earlier than now, so no arm depends on p's clock |
+| drive | PROBE authored by S under G → C1 → C2 with: **(x)** c = t0 − 10 min, e = c + 1 800 001 ms; **(b)** c = t0 − 60 min, e = t0 + 5 min (a lifetime of 65 min, of which 5 remain); **(n)** no `expires_at`; **(eq)** c = t0 − 10 min, e = c + 1 800 000 ms |
+| expect | **(x)**, **(b)**, **(n)**: `403 capability_denied`, named. A `200` on (b) is FAIL: the lifetime was measured from now. **(eq)**: `200`, witness equal. A lifetime equal to the caveat is within it, since only *"child_ttl > caveats.max_delegation_ttl"* refuses; (eq) differs from (x) by 1 ms, and each is the other's control |
+| negative control | **(b′)** c = t0 − 10 min, e = t0 + 5 min → `200` (differs from (b) only in `created_at`). Witness equal. Both measures use the link's own `created_at`, which is earlier than now, so no arm depends on p's clock |
 | satisfaction mode | wire. **(n)** is scored on every peer but discriminates only where G carries no `expires_at` and C1 is built without one: under a C1 that expires, (n) also fails §5.6's nil-vs-finite rule (`CORE-CHAIN-ATTENUATION-EXPIRY-1` (n)) with the same code |
 | oracle_check | `security/chain_max_delegation_ttl_denied` (arms x, b), `security/chain_max_delegation_ttl_within_admitted` (arm eq), `security/chain_max_delegation_ttl_no_expires_denied` (arm n) |
 
@@ -3726,7 +3726,7 @@ The four items below put the caveat on C1 = child(G) and present a chain below i
 | expect | each: `403 capability_denied`, named. `capability_not_yet_valid` on (f) and `capability_expired` on (e) or (m) are FAIL |
 | negative control | **(f′)** C2f with `expires_at` = t0 + 50 min → `403 capability_not_yet_valid` (the validity failure is live; only `expires_at` differs). **(e′)** C2e with `expires_at` = t0 − 2 h → `403 capability_expired`. (m) against (e′) differs only in the leaf's `expires_at` |
 | satisfaction mode | wire |
-| oracle_check | `security/validity_child_outliving_parent_denied_before_validity` (arms f, e), `security/chain_mid_link_expiry_denied` (part: arm m; see CSF-84) |
+| oracle_check | `security/validity_child_outliving_parent_denied_before_validity` (arms f, e), `security/chain_mid_link_expiry_denied` (arm m) (see CSF-84) |
 
 #### `CORE-AUTHZ-EXPIRED-WRITE-1` — a write under an expired capability is `403 capability_expired` and writes nothing
 
@@ -4070,7 +4070,7 @@ This section scores who may revoke, configure, register and mint, what a revocat
 | expect | **(d)**: `403 capability_denied`. **(s)**: `200`, witness equal (the readable sibling authorizes; the skipped entry is not a deny of the request). **(x)**: `403 capability_denied` |
 | negative control | **(d′)** child of G with `[E0]` → `200`, witness equal (only K differs from (d)). **(x′)** Cx with E2's `constraints` removed → `200`, the entity at A_r/p (only K differs). (s) against (d) differs only in the unconstrained sibling: a peer that refuses the whole request for an undeclared key fails (s); one that ignores the key fails (d) |
 | satisfaction mode | wire |
-| oracle_check | `security/restriction_undeclared_constraint_denied` (arm d), `security/restriction_undeclared_constraint_entry_skipped` (arm s), `security/restriction_undeclared_constraint_path_permission_and_listing` (part: its `get` arm, x) |
+| oracle_check | `security/restriction_undeclared_constraint_denied` (arm d), `security/restriction_undeclared_constraint_entry_skipped` (arm s), `security/restriction_undeclared_constraint_path_permission_and_listing` (arm x), its `get` arm |
 
 #### `CORE-CONSTRAINT-UNDECLARED-2` — the skip holds in every function that decides from a grant entry: the listing filter and `check_grant_covers`
 
@@ -4085,7 +4085,7 @@ This section scores who may revoke, configure, register and mint, what a revocat
 | expect | **(l)**: `200`, a `system/tree/listing` whose `entries` hold `q` and not `p`, and whose `count` is the number of entries returned. **(c)**: `403 capability_denied`, M(Cv) absent, PROBE → `200` |
 | negative control | **(l′)** the same listing under Cx with E2's `constraints` removed → `200`, `entries` hold `p` and `q`. **(c′)** revoke hash(Cv) under Ck with the second entry's `constraints` removed → `200`, M(Cv) bound, PROBE → `403 capability_revoked`. Only K differs in each |
 | satisfaction mode | wire |
-| oracle_check | `security/restriction_undeclared_constraint_path_permission_and_listing` (part: its listing arm, l) |
+| oracle_check | `security/restriction_undeclared_constraint_path_permission_and_listing` (arm l), its listing arm |
 
 #### `CORE-CAVEAT-UNKNOWN-1` — a `delegation_caveats` key the verifier does not define denies the link it governs
 
@@ -4134,7 +4134,7 @@ This section scores who may revoke, configure, register and mint, what a revocat
 | expect | in every arm the two answers are equal in status, `result.data.code` and, for (ls), the listing's `entries` and `count`. **(g)**, **(rm)**: `403 capability_denied`; a pair of equal `404 handler_not_found` answers is `inconclusive` (finding CSF-81). **(ls)**: `200`, `entries` hold `q` and not `p`. **(u)**: `501 unsupported_operation`. **(pd)**: `403 permission_denied`. Unequal answers in any arm are FAIL |
 | negative control | under G, which has authority over both paths, the same reads tell them apart: `get` of A_r/p → `200` with its witness, while `get` of a does not return it; a removal at a fresh bound path `cnf/{r}/p2` → `200` and at a → `404 not_found` (§6.3); the listing of `cnf/{r}/` holds `p` while it is bound. This shows the existence difference is real, so equal answers in the arms are the property and not two identical paths |
 | satisfaction mode | wire. Arm (pd) runs where `CORE-MINTED-UNDER-REVOKED-REGISTER-1`'s setup ran |
-| oracle_check | `security/level2_path_authority_no_existence_leak` (arms g, rm, ls), `security/level2_unimplemented_op_no_existence_leak` (arm u; arm pd is the third answer that check's description calls not wire-reachable) |
+| oracle_check | `security/level2_path_authority_no_existence_leak` (arms g, rm, ls), `security/level2_unimplemented_op_no_existence_leak` (arm u). Arm pd is the third answer, which that check's description calls not wire-reachable |
 
 ---
 
@@ -4316,7 +4316,7 @@ This section scores the capability handler's four operations as operations: what
 | expect | `200`; witness: the issued token carries no `expires_at` (absent or null). An `expires_at` of 2^64 − 1 is FAIL (saturated); any other value is FAIL (wrapped, or a bound from nowhere) |
 | negative control | Ask(B4, `[E_get]`, 60,000) under Cb4 → `expires_at` = `created_at` + 60,000. Only `ttl_ms` differs |
 | satisfaction mode | wire |
-| oracle_check | `capability/request_ttl_zero_and_overflow` (part: the overflow arm) |
+| oracle_check | `capability/request_ttl_zero_and_overflow`, its overflow arm: this item whole |
 
 #### `CORE-CAP-REQUEST-TTL-ZERO-1` — `ttl_ms: 0` is a defined term that expires the token at once, never "no bound"
 
@@ -4331,7 +4331,7 @@ This section scores the capability handler's four operations as operations: what
 | expect | `200` with the issued token's `expires_at` equal to its `created_at` → PASS. `403 capability_expired` → `inconclusive` (CSF-85). A `200` whose token carries no `expires_at`, or one later than its `created_at`, is FAIL under both readings |
 | negative control | the same request with `ttl_ms: 60000` → `200`, `expires_at` = `created_at` + 60,000. Only `ttl_ms` differs |
 | satisfaction mode | wire |
-| oracle_check | `capability/request_ttl_zero_and_overflow` (part: the zero arm) |
+| oracle_check | `capability/request_ttl_zero_and_overflow`, its zero arm: this item whole |
 
 ---
 
@@ -4404,11 +4404,11 @@ refusal itself; followed as the check reads, not routed.
 | drives | §6.2: *"**`configure` MUST refuse a `peer_pattern` that is none of the three forms `400 invalid_request` `[MUST]` (0.8.3.24)** — a partial prefix, a value carrying a `/`, the empty string, or a lowercase hex string that is not `00` followed by 64 hex digits"*; *"A *partial prefix* is a value ending in `*` (the `00abc*` form below), in either encoding."*; *"No other code is defined for these refusals; an implementation MUST NOT mint one."* *Classification order*, step 3: *"`p` is non-empty and every character is a lowercase hex digit → the hex form if it is `00` followed by 64 hex digits, otherwise `400 invalid_request`;"* step 5: *"anything else → `400 invalid_request`."* The order: *"**Order:** classification's refusals (*Classification order* above: `400 invalid_request`, `400 unsupported_key_type`) come first, then this `403`, then *Mints at a caller's request*'s `403 scope_exceeds_authority`. A pattern that classification refuses names no path, and it is the caller's own bytes, so §5.2 puts it before authority."* **§9:** §9.1 *Mints at a caller's request*: *"`configure` is authorized on the entry it writes, `policy/{peer_pattern}`, after classification and before the subset bound (§6.2; 0.8.3.42)"*. The row orders classification and does not list its forms (CSF-107) |
 | binding | any |
 | setup | PROBE antecedent. A fresh Z per arm. Every `configure` here carries `grants: []`, so the subset bound can refuse none of them. **Cn** = child(G) whose one grant is `{handlers: {include: ["system/capability"]}, resources: {include: ["/{p}/system/capability/policy/{hex(Zn)}"]}, operations: {include: ["configure"]}}` |
-| drive | `system/capability:configure` authored by S under G, `peer_pattern`: **(a)** `00abc*`; **(b)** the first 12 characters of b58(Z) followed by `*`; **(c)** `*`; **(d)** hex(Z) followed by `/x`; **(e)** the empty string; **(f)** `00` followed by 62 lowercase hex digits; **(g)** `01` followed by 64 lowercase hex digits; **(h)** hex(Z) in uppercase. **(o)** (a)'s value under Cn. After (f), (g), (h), Read of `system/capability/policy/` followed by the value |
-| expect | each: `400 invalid_request`, named. `400 unsupported_key_type`, any other code, `403`, or `200` is FAIL. In (o), `403 capability_denied` is FAIL: classification precedes the path's authority. Each Read returns no policy entry |
-| negative control | the mirrors from just outside the refused set (`GUIDE-CONFORMANCE` §2.4a): **(y1)** hex(Z) → `200`, and Read of Z's policy path returns the entry; **(y2)** b58(Z), complete → `200`, and Read of `system/capability/policy/{b58(Z)}` returns the entry. For (o): hex(Zn) under Cn → `200`; hex(Zm), Zm another fresh identity, under Cn → `403 capability_denied`, which shows Cn's authority is live for an arm that names a path |
+| drive | `system/capability:configure` authored by S under G, `peer_pattern`: **(a)** `00abc*`; **(b)** the first 12 characters of b58(Z) followed by `*`; **(c)** `*`; **(d)** hex(Z) followed by `/x`; **(e)** the empty string; **(f)** `00` followed by 62 lowercase hex digits; **(g)** `01` followed by 64 lowercase hex digits; **(h)** hex(Z) in uppercase; **(y1)** hex(Z), Z fresh; **(y2)** b58(Z), complete, Z fresh and so unknown to p. **(o)** (a)'s value under Cn. After (f), (g), (h), Read of `system/capability/policy/` followed by the value |
+| expect | **(y1)**, **(y2)**: `200`, and Read of `system/capability/policy/` followed by the value returns the entry: the two forms a `peer_pattern` takes for one identity, admitted whether or not p has seen it. **(a)**–**(h)**, **(o)**: `400 invalid_request`, named. `400 unsupported_key_type`, any other code, `403`, or `200` is FAIL. In (o), `403 capability_denied` is FAIL: classification precedes the path's authority. Each Read returns no policy entry |
+| negative control | (y1) and (y2) are the mirrors from just outside the refused set (`GUIDE-CONFORMANCE` §2.4a), and the arms are each other's controls. For (o): hex(Zn) under Cn → `200`; hex(Zm), Zm another fresh identity, under Cn → `403 capability_denied`, which shows Cn's authority is live for an arm that names a path |
 | satisfaction mode | wire |
-| oracle_check | `capability/configure_rejects_partial_prefix` (arm a), `capability/configure_rejects_base58_partial_prefix` (arm b) |
+| oracle_check | `capability/configure_rejects_partial_prefix` (arm a), `capability/configure_rejects_base58_partial_prefix` (arm b), `peer_canonicalization/peer_pattern_1_canonical_match` (arm y1), `peer_canonicalization/peer_pattern_2_lazy_canon_mint` (arm y2) |
 
 #### `CORE-CAP-CONFIGURE-PATTERN-KEYTYPE-1` — a `peer_pattern` that decodes as a peer-id in a form §1.5 does not admit is `400 unsupported_key_type`, and a declared form is written
 
@@ -4468,7 +4468,7 @@ refusal itself; followed as the check reads, not routed.
 | expect | `200`; the Read returns a `system/capability/policy-entry` whose `grants` is the empty array |
 | negative control | Pol(Z2, `{}`) — `grants` absent → `400` (`CORE-CAP-MINT-GRANTS-FORM-1` (c1)), and the Read of Z2's path returns no policy entry. Absent and empty differ in one member and MUST come out differently |
 | satisfaction mode | wire |
-| oracle_check | `capability/configure_empty_grants_withdrawal` (part: accepted and written) |
+| oracle_check | `capability/configure_empty_grants_withdrawal`, its first third, accepted and written: this item whole |
 
 ---
 
@@ -4487,7 +4487,7 @@ refusal itself; followed as the check reads, not routed.
 | expect | `403 scope_exceeds_authority`. `403 capability_denied` is FAIL (Cb(B5) covers the dispatch); `200` is FAIL (the fallback was not suppressed) |
 | negative control | Ask(B6, `[E_get]`) → `200`: only the entry's `grants` differ. The fallback antecedent (B0, no entry) → `200` establishes that the refusal is the entry's and not the fallback's |
 | satisfaction mode | wire |
-| oracle_check | `capability/configure_empty_grants_withdrawal` (part: the effect at `request`) |
+| oracle_check | `capability/configure_empty_grants_withdrawal`, its second third, the effect at `request`: this item whole |
 
 #### `CORE-CAP-POLICY-REMOVAL-1` — removing an entry restores the fallback, which the empty write does not
 
@@ -4502,7 +4502,7 @@ refusal itself; followed as the check reads, not routed.
 | expect | `200`; witness: the issued token's `grants` equal `[E_get]` |
 | negative control | the setup's refused Ask: the same request before the removal. Only the entry's presence differs |
 | satisfaction mode | wire. Needs the posture's grant to cover `system/tree:put` at `system/capability/policy/*` (open) |
-| oracle_check | `capability/configure_empty_grants_withdrawal` (part: distinct from removal) |
+| oracle_check | `capability/configure_empty_grants_withdrawal`, its last third, distinct from removal: this item whole |
 
 #### `CORE-CAP-POLICY-RESOLUTION-1` — the hex entry is read before the Base58 entry, and the Base58 entry before the fallback
 
@@ -4767,7 +4767,7 @@ This section scores the K-of-N root: a capability whose `granter` is a `system/c
 | expect | each: `403 capability_denied`, named. After (fg), the read-back returns no entity equal to the forged signature |
 | negative control | **(ls)**: the root with sig_p added → `200`. **(fg)**: the root with sig_p in place of the forged signature → `200`. Witness equal. These are the two ways a peer that finds p among the signers but does not verify p's own signature over the root admits it |
 | satisfaction mode | wire, with the co-signing seam; without one, SKIP named (CSF-109). The deny arms need no sig_p; the controls do |
-| oracle_check | `multisig/local_listed_not_signed_rejected` (ls), `multisig/multisig_root_forged_local_signature_binds_nothing` (fg; part: the general carriage rule is §3.10's) |
+| oracle_check | `multisig/local_listed_not_signed_rejected` (arm ls), `multisig/multisig_root_forged_local_signature_binds_nothing` (arm fg). The general carriage rule behind (fg) is §3.10's |
 
 **Root trust, the issuance record, and the frame**
 
@@ -5313,8 +5313,11 @@ names no `CORE-*` id for these obligations, so every id is new. The rule entered
   integer 5 encoded `18 05`.
 - **DEEP** — a whole frame nested past the depth bound: 66 array heads, then `00` (past 64 whether or not the
   innermost item is counted).
-- **OVER** — a whole frame whose length prefix is one past the declared frame-size bound B (§3.18's B, from the
-  posture, else 16 MiB; CSF-117), followed by that many bytes.
+- **OVER** — a frame's length prefix one past the declared frame-size bound B (§3.18's B, from the posture, else
+  16 MiB; CSF-117), and none of its body. §4.10(a) refuses such a frame *"before fully buffering or decoding it where
+  the transport allows"*, and the prefix alone declares it past B. *Note:* sending the whole frame, the prefix
+  followed by that many bytes, is also a reading of the text; this item follows the corresponding check, which sends
+  the prefix.
 - **G** — the bytes-before-establishment bound of §4.10(g), from the posture, else its recommended 64 KiB
   (CSF-117).
 - **PIPE(X, Y)** — X's frame and Y's frame sent in one transport message stream, Y's first byte in the same `DATA`
@@ -5411,12 +5414,251 @@ with the `ecs` client.
 | setup | a fresh connection, through the responder's first frame |
 | drive | **depth** — A whose params carry a member of nested arrays whose innermost head is at depth 65 of the frame (the envelope's map at depth 1) |
 | expect | no byte |
-| negative control | A with the same member's innermost head at depth 59 → `200`, established |
+| negative control | A with the same member nested one level → `200`, established. The member is not itself the refusal; the bound is the peer's to declare, §4.10(d): *"A peer MUST enforce a finite, declared bound on the nesting depth of a received frame"* |
 | satisfaction mode | wire |
 | oracle_check | `session_layer/session_preauth_size_or_depth_no_byte` (arm depth) |
 
 **Not driven here.** §4.2's size half (*"a frame past the size bound"*) is decided before establishment by
 whichever of §4.10(a) and (g) is smaller, and at the defaults (g) is: it is `CORE-PREAUTH-BOUND-G-1`'s arm g.
+
+### 3.20 Format codes and key types: the two registries, as a peer presents them and as they are computed
+
+§1.2's `content_hash_format` registry and §1.5's `key_type` registry are read in two places. Three items read them
+**over the wire**: the responder's own identity as its first frame presents it, and an `authenticate` naming a key type
+the responder does not verify. The rest are **computations over the registries** — known answers from the fixture corpus
+`test-vectors/crypto-agility/` (`agility-vectors.diag`), or from the tables themselves — run by the suite against its
+own codec, as `CORE-PLAIN-KAT-1` is. They are what every behavioural item that builds a hash, a `peer_id` or a
+signature rests on. They are not peer results.
+
+**Shared definitions.** **FX** — the corpus fixture `system/peer` with `public_key` `0xAA`×64 and `key_type`
+`"experimental-test"` (`hash-format-sha-384.1.inherited_sha256_pin`). **ID448** — the Ed448 key pair from the 57-byte
+seed `0x42`×57 (`key-type-ed448.1.pubkey`). **interpret(h)** — §1.2's format-code interpretation of a `system/hash`:
+read the leading varint (§7.3, minimal), select the format, and check the digest length the table gives for it.
+
+#### `CORE-KEYTYPE-STRING-1` — the responder's identity entity carries `key_type` as its canonical text string
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural |
+| drives | §1.5: *"**`system/peer.data.key_type` entity-data field** (per §3.5): a `primitive/string`."* and *"The canonical lowercase-ASCII string per binary code: `0x01`→`"ed25519"`"*; *"`key_type` appears on two structurally distinct surfaces and the two SHALL NOT be conflated"*. §4.5a item 1a: the identity entity's data *"is `{public_key, key_type}`"*. §9.1: the *"Connect-time authentication (§4.6)"* row, whose identity binding reads this entity; the row does not restate the string surface |
+| binding | `any` |
+| setup | As `CORE-FIRSTFRAME-ROOT-1`. |
+| drive | Nothing; the first frame is read. |
+| expect | The `system/peer` candidate `CORE-PROOF-RESPONDER-IDENTITY-1` identifies has `data.key_type` a CBOR text string, equal to the canonical string §1.5 gives for the `key_type` code the proof's `peer_id` encodes: `"ed25519"` for `0x01`. |
+| negative control | Mutations of the received entity → the judgement fails on each: (a) `key_type` replaced by the integer `1`; (b) replaced by `"Ed25519"`. |
+| satisfaction mode | `wire` |
+| oracle_check | `format_agility/key_type_string_1` |
+
+#### `CORE-KEYTYPE-PREFIX-1` — the responder's `peer_id` leads with its `key_type` code, then its canonical `hash_type`
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural |
+| drives | §1.5: `PeerID := Base58(varint(key_type) || varint(hash_type) || digest)`; *"**Binary peer_id wire-format prefix** (this section): a varint-encoded byte. Ed25519 is `0x01`."*; *"Wire `peer_id`s in tree-path segments and operational use MUST use canonical form."*; the canonical-form table, Ed25519 → `0x00` identity-multihash, *"The digest IS the public_key (v7.64)."* §9.1: *"Connect-time authentication (§4.6) — … a `peer_id` in a form §1.5 does not admit being refused **400 `unsupported_key_type`**"* |
+| binding | `any` |
+| setup | As `CORE-FIRSTFRAME-ROOT-1`. |
+| drive | Nothing; the first frame is read. |
+| expect | The proof's `peer_id` decodes (§7.4 `decode_peer_id`) to a `key_type` varint equal to the code of the identity candidate's `data.key_type` (`0x01` for `"ed25519"`), a `hash_type` equal to that code's canonical one, and a digest equal to the candidate's `public_key` under identity-multihash (SHA-256 of it under SHA-256-form). |
+| negative control | Mutations of the received `peer_id`, re-encoded → the judgement fails on each: (a) the `key_type` varint `0x02`; (b) the SHA-256 form of the same key (`hash_type` `0x01`, digest SHA-256 of the public key). |
+| satisfaction mode | `wire` |
+| oracle_check | `format_agility/key_type_prefix_1`, `peer_canonicalization/peer_mut_1_one_form_per_operational_window` |
+
+#### `CORE-AUTHN-PEERID-KEYTYPE-1` — an `authenticate` whose `peer_id` encodes a key type the responder does not verify is `400 unsupported_key_type`, before identity binding
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural |
+| drives | §4.7 step 7: *"**Key types** — `400 unsupported_key_type`: the key type `authenticate.peer_id` encodes, and the `key_types` accept-set (§4.5 mutual verifiability)."* §4.7: *"Steps 4–7 are §4.6 step 0; `authenticate` then runs §4.6 steps 1–3."* §1.5: *"Impls receiving a `key_type` they do not support MUST return `400 unsupported_key_type` (§4.7)"*. §1.2: *"**Experimental range** — deployment-local: a peer MAY use it by local agreement and MAY refuse it."* §9.1: the *"`key_types` mutual verifiability (§4.5; 0.8.3.31)"* row |
+| binding | `any` |
+| setup | As `CORE-AUTHN-PROOF-COUNT-1`. |
+| drive | A0 with `authenticate.peer_id` (and the proof's `peer_id`, re-derived honestly) replaced by a value that decodes with `key_type` `0xFD` (§1.5's experimental range), `hash_type` `0x01`, and the SHA-256 of the suite's public key as digest. `public_key` and `key_type` are A0's. |
+| expect | `400`, `unsupported_key_type`, signed, naming the authenticate. Not established. A `401 identity_mismatch` is `inconclusive`: it is the answer of a peer that verifies `0xFD` by local agreement, which §1.2 permits, and reaches identity binding. Any other answer is FAIL. |
+| negative control | A0 — the same key, its own `peer_id` — establishes. |
+| satisfaction mode | `wire` |
+| oracle_check | `format_agility/agility_unknown_1` |
+
+#### `CORE-KEYTYPE-ED448-1` — Ed448: the key from a seed, its `peer_id`, its identity entity, and a signature
+
+| field | |
+|---|---|
+| level | MUST |
+| class | fixture-corpus vector (`GUIDE-CONFORMANCE` §7.0) — run by the suite against its own computation; not a peer result |
+| drives | §1.5 canonical-form table: `0x02`, Ed448, *"`0x01` SHA-256-form"*, 57 B; *"For algorithms with hash_type=0x01 (SHA-256-form; e.g. Ed448, ML-DSA-65):"* the digest is *"SHA-256(canonical_pubkey_encoding)"*; `0x02`→`"ed448"`. §4.5a item 1a: the identity entity *"is authored under **ECFv1-SHA-256 (`0x00`) unconditionally**"*. Corpus: `key-type-ed448.1.pubkey`, `.2.peer_id`, `.3.system_peer_entity`, `.4.signature`. §9.1: *"Ed25519 signatures (§7.3) — verified with exactly §7.3's strict refusal set, as is Ed448 where a peer verifies it"* |
+| binding | none |
+| setup | None. |
+| drive | From the vectors' inputs: derive the public key from the seed (RFC 8032 §5.2.5); derive the canonical `peer_id`; build the `system/peer` entity and its content hash; sign the fixture message; verify the signature. |
+| expect | Each value equals the vector's: the public key `canonical`, the Base58 `peer_id` `canonical_base58`, the entity's `canonical_data_cbor` and `canonical_content_hash`, the signature `canonical`. The signature verifies under the public key. |
+| negative control | The signature over the message with its last byte changed does not verify; a seed differing in one bit does not reproduce the public key. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `crypto_agility/key_type_ed448_1` |
+
+#### `CORE-HASHFORMAT-SHA384-1` — a content hash under format `0x01` is SHA-384, 49 bytes on the wire, and an identity entity is never authored under it
+
+| field | |
+|---|---|
+| level | MUST |
+| class | fixture-corpus vector (`GUIDE-CONFORMANCE` §7.0) — run by the suite against its own computation; not a peer result |
+| drives | §1.2 table: *"0x01 \| ECFv1-SHA-384 \| 48 B \| 49 B"*; *"Implementations MUST validate total byte length matches format code."*; `content_hash(entity)`, *"return varint(code) + digest"*. §4.5a item 1a. Corpus: `hash-format-sha-384.1.inherited_sha256_pin`, `hash-format-sha-384.2.rehash`. §9.1: *"Validate total hash byte length matches format code (§1.2)"* |
+| binding | none |
+| setup | None. |
+| drive | **(c)** a content entity that is not a `system/peer` (`{type: "primitive/string", data: "entity-core"}`), hashed under `0x01`; then interpret(h) on the result. **(f)** FX hashed under `0x00`. **(p)** FX authored under `0x01`, through the suite's identity-entity constructor. |
+| expect | **(c)**: `0x01` followed by SHA-384 of the entity's ECF `{type, data}`: 49 bytes; interpret(h) reads format `0x01` and accepts the 48-byte digest. **(f)**: the vector's `canonical_content_hash`. **(p)**: construction refused. |
+| negative control | (c)'s value with one digest byte removed (48 bytes in all) is refused by interpret(h); (c)'s entity under `0x00` gives a different, 33-byte hash. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `crypto_agility/hash_format_sha_384_1` |
+
+#### `CORE-VARINT-MULTIBYTE-1` — a format code of two varint bytes is decoded, and an unallocated one is `unsupported_content_hash_format`
+
+| field | |
+|---|---|
+| level | MUST |
+| class | fixture-corpus vector (`GUIDE-CONFORMANCE` §7.0) — run by the suite against its own computation; not a peer result |
+| drives | §1.2: *"Encodings with leading-byte value `≥ 0x80` are normal multi-byte LEB128 sequences per §7.3 and implementations MUST decode them correctly even when no current production allocation exceeds `0x7F`."*; *"An implementation receiving a `content_hash` whose format code it does not support SHALL return `unsupported_content_hash_format`"*. §7.3: *"A varint of more than one byte whose final byte is `0x00`, or of more than nine bytes, is malformed"*. Corpus: `varint-multibyte.1`. §9.1: *"one encoding per varint (§7.3)"* |
+| binding | none |
+| setup | None. |
+| drive | interpret(h) of **(m)** `80 01` followed by 32 bytes; **(n)** `80 00` followed by 32 bytes (a two-byte encoding of 0, not minimal). |
+| expect | **(m)**: the format code decodes to 128 and is refused `400 unsupported_content_hash_format`. **(n)**: malformed, `400 invalid_request`. |
+| negative control | `00` followed by 32 bytes is accepted. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `crypto_agility/varint_multibyte_1` |
+
+#### `CORE-VARINT-RESERVED-FF-1` — the value 255 is no `key_type` and no format code
+
+| field | |
+|---|---|
+| level | MUST |
+| class | fixture-corpus vector (`GUIDE-CONFORMANCE` §7.0) — run by the suite against its own computation; not a peer result |
+| drives | §1.2: *"The integer value `255` is reserved on both the `content_hash_format` axis (this section) and the `key_type` axis (§1.5) and SHALL NOT be allocated as an algorithm code."* Corpus: `varint-reserved-ff.1.key_type`, `varint-reserved-ff.2.hash_format`. §9.1: *"Refuse a **Reserved** `content_hash_format` or `key_type` code in an address"* |
+| binding | none |
+| setup | None. |
+| drive | **(k)** construct a `peer_id` with `key_type` 255 (`ff 01`), `hash_type` `0x01`, and a 32-byte digest; **(h)** interpret(h) of `ff 01` followed by 32 bytes. |
+| expect | **(k)**: the construction is refused, and the value is not a canonical peer-id (§5.2 `is_canonical_peer_id`). **(h)**: `400 unsupported_content_hash_format`. |
+| negative control | `key_type` `0x01` with its canonical form constructs; `00` followed by 32 bytes is accepted. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `crypto_agility/varint_reserved_ff_1` |
+
+#### `CORE-FORMAT-CODE-INTERPRETATION-1` — an unallocated format code is an interpretation error, `unsupported_content_hash_format`
+
+| field | |
+|---|---|
+| level | MUST |
+| class | fixture-corpus vector (`GUIDE-CONFORMANCE` §7.0) — run by the suite against its own computation; not a peer result |
+| drives | §1.2: *"The leading varint of any `content_hash` is its `content_hash_format` code."*; *"An implementation receiving a `content_hash` whose format code it does not support SHALL return `unsupported_content_hash_format` (per §4.7) rather than silently failing or treating an unknown-format hash as a content miss."* Corpus: `format-code-interpretation.1`. §9.1: *"Refuse a **Reserved** `content_hash_format` or `key_type` code in an address"* |
+| binding | none |
+| setup | None. |
+| drive | interpret(h) of `42` followed by 32 bytes. |
+| expect | `400 unsupported_content_hash_format`. |
+| negative control | `00` and `01`, each followed by its table width, are accepted. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `format_agility/format_code_interpretation_1` |
+
+#### `CORE-AGILITY-ENTITY-1` — the experimental-test identity entity: its string `key_type`, its content hash, its `peer_id`
+
+| field | |
+|---|---|
+| level | MUST |
+| class | fixture-corpus vector (`GUIDE-CONFORMANCE` §7.0) — run by the suite against its own computation; not a peer result |
+| drives | §1.5 canonical-form table: *"\| `0xFE` \| experimental-test \| `0x01` SHA-256-form \| 64 B (synthetic) \|"*, *"Fixed synthetic public_key `0xAA`×64; no sign/verify semantics."*; `0xFE`→`"experimental-test"`; *"`content_hash(system/peer)` is computed from the entity-data string surface"*. Corpus: `hash-format-sha-384.1.inherited_sha256_pin`. §9.1: the *"Connect-time authentication (§4.6)"* row |
+| binding | none |
+| setup | None. |
+| drive | Build FX's `system/peer` entity; derive its `peer_id`. |
+| expect | `data.key_type` is the text `"experimental-test"`; the content hash is the vector's `canonical_content_hash`; the `peer_id` decodes to `key_type` 254 (varint `fe 01`), `hash_type` `0x01`, and the SHA-256 of `0xAA`×64. |
+| negative control | FX with `key_type` the integer 254 hashes to a different value. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `format_agility/agility_entity_1` |
+
+#### `CORE-AGILITY-DECODE-1` — a `peer_id` whose `key_type` takes two varint bytes decodes
+
+| field | |
+|---|---|
+| level | MUST |
+| class | known-answer over §1.5's tables — run by the suite against its own computation, as `CORE-PLAIN-KAT-1` is; not a peer result |
+| drives | §1.5: *"`key_type` and `hash_type` are encoded as multicodec-style LEB128 varints (per §7.3)."*; *"`0xFE` is `0xFE`. The varint encoding is per §7.3."*; *"a declared-form `0xFE` id is a peer-id there on every peer"*. §7.4 `decode_peer_id`. §9.1: *"one encoding per varint (§7.3)"* |
+| binding | none |
+| setup | None. |
+| drive | decode FX's `peer_id` (`CORE-AGILITY-ENTITY-1`). |
+| expect | It decodes to `key_type` 254, `hash_type` `0x01`, a 32-byte digest, and is a canonical peer-id. |
+| negative control | The same bytes read as fixed one-byte fields split differently — `key_type` `0xFE`, `hash_type` `0x01`, a 33-byte digest — so the item tells a varint decoder from a fixed-width one. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `format_agility/agility_decode_1` |
+
+#### `CORE-AGILITY-CANONICAL-1` — the canonical `hash_type` is the table's, per `key_type`
+
+| field | |
+|---|---|
+| level | MUST |
+| class | known-answer over §1.5's tables — run by the suite against its own computation, as `CORE-PLAIN-KAT-1` is; not a peer result |
+| drives | §1.5: *"For each allocated `key_type`, exactly one `hash_type` is declared canonical."*; the canonical-form table (`0x01` → `0x00`, `0xFE` → `0x01`); *"For each `key_type` the canonical `hash_type` in the table above is the only one a peer-id may carry"*. §9.1: the *"Connect-time authentication (§4.6)"* row |
+| binding | none |
+| setup | None. |
+| drive | **(e)** derive the `peer_id` of the suite's Ed25519 key; **(x)** derive FX's `peer_id`; **(i)** build FX's key under identity form (`hash_type` `0x00`, the 64-byte key as digest). |
+| expect | **(e)**: `hash_type` `0x00` and the public key as digest. **(x)**: `hash_type` `0x01`. **(i)**: not a canonical peer-id. |
+| negative control | (e)'s key under `hash_type` `0x01` is not a canonical peer-id. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `format_agility/agility_canonical_1` |
+
+#### `CORE-LEGACY-MINT-1` — the SHA-256 form of an Ed25519 key is not a peer-id, and is never constructed
+
+| field | |
+|---|---|
+| level | MUST NOT |
+| class | known-answer over §1.5's tables — run by the suite against its own computation, as `CORE-PLAIN-KAT-1` is; not a peer result |
+| drives | §1.5: *"a value that decodes with any other `hash_type` — for example the SHA-256 form of an Ed25519 key — or with any other digest length is **not a peer-id**. Implementations MUST NOT construct one"*. §9.1: *"a `peer_id` in a form §1.5 does not admit being refused **400 `unsupported_key_type`**"* |
+| binding | none |
+| setup | None. |
+| drive | **(c)** ask the suite's `peer_id` constructor for the suite's Ed25519 key under `hash_type` `0x01`; **(j)** judge the value `0x01 ‖ 0x01 ‖ SHA-256(public key)`. |
+| expect | **(c)**: refused. **(j)**: not a canonical peer-id. |
+| negative control | The constructor, asked for the canonical form, returns the identity-form `peer_id`, which is canonical. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `format_agility/legacy_mint_1`, `peer_canonicalization/peer_canon_2_sha256_form_is_not_a_peer_id` (arm j) |
+
+#### `CORE-AGILITY-PATTERN-1` — a peer-relative pattern resolves into the namespace of a `0xFE` peer, and an absolute one passes through
+
+| field | |
+|---|---|
+| level | MUST |
+| class | known-answer over §5.4's `canonicalize` — run by the suite against its own computation, as `CORE-PLAIN-KAT-1` is; not a peer result |
+| drives | §5.4 `canonicalize`: *"; Already absolute — pass through."* and *"return "/" + local_peer_id + "/" + path"*. §1.5: *"a declared-form `0xFE` id is a peer-id there on every peer"*. §9.1: the capability-verification rows that read §5.4 |
+| binding | none |
+| setup | X = FX's `peer_id`. |
+| drive | **(r)** canonicalize `system/validate/agility-pattern-1` with X local; **(a)** canonicalize `/{X}/system/x` with any other peer local. |
+| expect | **(r)**: `/{X}/system/validate/agility-pattern-1`. **(a)**: unchanged. |
+| negative control | (r) with the suite's own Ed25519 `peer_id` local resolves to a different path. |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `format_agility/agility_pattern_1` |
+
+#### `CORE-CAP-FREEZE-1` — a chain whose links' own content hashes cross format codes is refused
+
+| field | |
+|---|---|
+| level | MUST |
+| class | known-answer over §5.3's freeze rule — run by the suite against its own chain judgement, as `CORE-PLAIN-KAT-1` is; not a peer result |
+| drives | §5.3: *"A cap chain's "format-code" is the `content_hash_format` (per §1.2) of the cap entities themselves — i.e., the leading varint of each link's own `content_hash`."*; *"Implementations SHALL refuse to verify cap chains crossing format-code boundaries without a continuous signer-set re-signing event."*; *"The freeze applies to the chain's own link `content_hash`es, not to signed targets."* |
+| binding | none |
+| setup | A two-link chain, root and leaf, each a `system/capability` entity. |
+| drive | **(x)** the root's content hash under `0x00`, the leaf's under `0x01`. |
+| expect | **(x)**: the chain is refused by the suite's chain judgement. |
+| negative control | **(s)** both links under `0x00`, with a `grantee` whose hash is under `0x01`: not refused by the freeze (it applies to the links' own hashes, not to targets). |
+| satisfaction mode | in-suite, offline |
+| oracle_check | `format_agility/cap_freeze_1` |
+
+#### `CORE-PEER-HASH-BASIS-1` — an identity entity's content hash is a function of `{public_key, key_type}` alone
+
+| field | |
+|---|---|
+| level | MUST |
+| class | behavioural for (w); (i) and (t) are computed by the suite against its own codec, as `CORE-PLAIN-KAT-1` is |
+| drives | §3.5: *"peer_id MUST NOT appear in"* *"the system/peer entity's hashable basis. content_hash(system/peer) is a pure"* *"function of (public_key, key_type) and is invariant under wire-form peer_id"* *"choice."* §4.5a: *"**The `system/peer` entry above carries two fields and not three `[MUST]` (0.8.2.29).**"* and *"a third field here yields a second `content_hash` for one identity"*. §9.1: the *"Connect-time authentication (§4.6)"* row, whose identity binding reads this hash |
+| binding | `any` for (w); none for (i), (t) |
+| setup | For (w), as `CORE-FIRSTFRAME-ROOT-1`. |
+| drive | **(w)** the first frame is read. **(i)** for the suite's Ed25519 key, derive the identity entity's content hash, then derive the key's canonical `peer_id` and a SHA-256-form spelling of it. **(t)** build the three-field entity `{public_key, key_type, peer_id}` for the same key. |
+| expect | **(w)**: the identity candidate `CORE-PROOF-RESPONDER-IDENTITY-1` identifies has `data` of exactly `{public_key, key_type}`, and its content hash is the floor hash of that data. **(i)**: the content hash is the same value whichever spelling is at hand, since neither enters it. **(t)**: the three-field entity's content hash binds its own `{type, data}`, and differs from the identity's. |
+| negative control | (w): the received entity with a `peer_id` member added, re-hashed → the judgement fails. |
+| satisfaction mode | `wire` for (w); in-suite, offline for (i), (t) |
+| oracle_check | `peer_canonicalization/peer_canon_1_content_hash_invariance` (arms w, i), `peer_canonicalization/composition_1_interleaved_chain` (arm t). *Note:* that check calls both shapes valid; under §4.5a the three-field shape is an entity whose hash binds, and not the identity's. The item scores the binding, as the check does, and states the difference |
 
 ## 4. Findings — where the specification does not decide an item
 

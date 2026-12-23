@@ -230,6 +230,10 @@ def main() -> int:
                         + ", ".join(f"`{x}` ({EXTENSION_SUBJECT[x]})" for x in sorted(beyond_core) if x in EXTENSION_SUBJECT) + ".", "",
                         f"**Set aside until parity:** {len(aside)} items with `oracle_check: none` — not counted above, not run as peer results.",
                         "", "## The parity worklist — executed checks no item names", ""] + worklist + [""]
+    def _with_items(oc, src):
+        return f"- `{oc}` ← " + ", ".join(f"`{i}`" for i in sorted(src.get(oc, ())))
+    out += ["## Named, no comparable result — implement and run", ""] + [_with_items(x, full) for x in sorted(other)] + [""]
+    out += ["## Partial only — an item covers part of the check", ""] + [_with_items(x, part) for x in sorted(wide)] + [""]
     a.out.write_text("\n".join(out) + "\n")
     print(f"parity: {len(items)} items, {len(peers)} peers, {tot['executed']} executed checks, {tot['named']} named, "
           f"{tot['agree']} agree, {tot['disagree']} disagree, {tot['unnamed']} unnamed; DONE {len(done)} of {len(allx)} -> {a.out}")

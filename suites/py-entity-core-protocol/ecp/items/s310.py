@@ -889,7 +889,9 @@ def captok_form_dispatch(ctx):
     else:
         arms.append(("m_own_frame", "PASS" if S.answered_ok(rm) and read_state(rm) == ("entity", se["content_hash"])
                      else "FAIL", _s(rm)))
-    return arms_result(arms, ctl(True, st.probe_ok(ca) and st.probe_ok(cx), {"a_explicit_p": _s(ca),
+    arms += [("a_explicit_p", "PASS" if st.probe_ok(ca) else "FAIL", _s(ca)),
+             ("x_cross_peer", "PASS" if st.probe_ok(cx) else "FAIL", _s(cx))]
+    return arms_result(arms, ctl(True, st.probe_ok(ca) and not st.probe_ok(rl), {"a_explicit_p": _s(ca),
                                                                               "x_cross_peer": _s(cx)}),
                        "a peer-relative resource in S's link names q's namespace, never p's")
 

@@ -720,12 +720,13 @@ def chain_max_ttl(ctx):
     finally:
         st.close()
     arms = [("x",) + _exp(rx, 403, "capability_denied"), ("b",) + _exp(rb, 403, "capability_denied"),
-            ("n",) + _exp(rn, 403, "capability_denied")]
+            ("n",) + _exp(rn, 403, "capability_denied"),
+            ("eq", "PASS" if st.probe_ok(ceq) else "FAIL", {"eq": _s(ceq)})]
     if S.answered_ok(rb):
         arms[1][2]["note"] = "200 on (b) is FAIL: the lifetime was measured from now"
     if "expires_at" in st.G["data"]:
         arms[2][2]["note"] = "scored, but does not discriminate here: C1 expires, so (n) also fails §5.6's nil-vs-finite rule"
-    return arms_result(arms, ctl(True, st.probe_ok(ceq) and st.probe_ok(cb), {"eq": _s(ceq), "b_prime": _s(cb)}),
+    return arms_result(arms, ctl(True, st.probe_ok(cb), {"b_prime": _s(cb)}),
                        "max_delegation_ttl measured from created_at")
 
 

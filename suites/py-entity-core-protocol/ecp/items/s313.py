@@ -572,10 +572,10 @@ def cap_configure_pattern_invalid(ctx):
             if reads[k] is not None:
                 out = "FAIL"
         arms.append((k, out, o))
-    ok = S.answered_ok(y1) and y1r is not None and S.answered_ok(y2) and y2r is not None and \
-        S.answered_ok(on) and S.refused_as(om, 403, "capability_denied")
-    return arms_result(arms, ctl(True, ok, {"y1_hex": _s(y1), "y2_b58": _s(y2), "o_hex_Zn_under_Cn": _s(on),
-                                            "o_hex_Zm_under_Cn": _s(om)}),
+    arms += [("y1", "PASS" if S.answered_ok(y1) and y1r is not None else "FAIL", dict(_s(y1), entry_written=y1r is not None)),
+             ("y2", "PASS" if S.answered_ok(y2) and y2r is not None else "FAIL", dict(_s(y2), entry_written=y2r is not None))]
+    ok = S.answered_ok(on) and S.refused_as(om, 403, "capability_denied")
+    return arms_result(arms, ctl(True, ok, {"o_hex_Zn_under_Cn": _s(on), "o_hex_Zm_under_Cn": _s(om)}),
                        "a peer_pattern in none of the three forms: 400 invalid_request")
 
 

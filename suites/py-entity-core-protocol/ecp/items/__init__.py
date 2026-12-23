@@ -4,6 +4,7 @@ An item function receives the run context and returns a Result. It never raises 
 an exception inside an item is a suite defect and is reported `inconclusive`, never PASS.
 """
 
+import re
 import time
 
 from .. import plain, session as S
@@ -28,13 +29,29 @@ class Inconclusive(Exception):
     """The item says its outcome is `inconclusive` here (a finding it names holds the arm), before any arm ran."""
 
 
+# An arm reported as `<letter>_<what>` is reported under the item's letter (suite contract §2, rule 5: "an arm name
+# as the item writes it"); sub-cases sharing a letter take the worst outcome. The full name stays in `observed`.
+_ARM_LETTER = re.compile(r"^([a-z]{1,2}\d?|[ivx]{1,4}|[A-Z]|\d+)_")
+_ARM_WORDS = {"no", "op"}            # `no_leak`, `op_result`: item-written names, not a letter and a description
+
+
+def item_arms(arms):
+    out = {}
+    for k, v in arms.items():
+        m = _ARM_LETTER.match(k)
+        if m and m.group(1) not in _ARM_WORDS:
+            k = m.group(1)
+        out[k] = v if k not in out else max(out[k], v, key=lambda o: ORDER.get(o, 0))
+    return out
+
+
 class Result:
     def __init__(self, outcome, message, observed=None, control=None, arms=None):
         self.outcome = outcome
         self.message = message
         self.observed = observed or {}
         self.control = control or {"ran": False, "outcome": "not-constructible", "observed": {}}
-        self.arms = arms or {}
+        self.arms = item_arms(arms or {})
 
 
 def ctl(ran, differed, observed, why=None):

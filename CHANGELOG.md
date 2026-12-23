@@ -19,6 +19,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Findings CSF-113 to CSF-117. Where an item reads its section more strictly than the reference oracle does, the
     item says so.
   - `oracle_check` join keys added to seven existing items, and corrected on one that named a renamed check.
+  - §3.19, the frames before establishment — what is answered before a session exists, the bound on bytes before
+    it, the nesting-depth bound, and what is pipelined behind the `authenticate`.
+  - `CORE-PREAUTH-DEPTH-1`'s control nests its member one level, since the depth bound is the peer's to declare.
+    `OVER` (§3.19's definitions) is a frame's length prefix past the bound, with none of its body.
+  - Positive cases that four items held as negative controls are now arms, each with its own expectation:
+    `CORE-CHAIN-MAX-TTL-1` (eq), `CORE-CAPTOK-FORM-DISPATCH-1` (a, x), `CORE-BOUNDARY-AUTHOR-FORMAT-1` (1, 2),
+    `CORE-AUTHZ-ID-SCOPE-LITERAL-1` (e).
+  - About fifty `oracle_check` cells that named one arm of an item in prose now name it as an arm join.
+  - §3.20, format codes and key types — fourteen items over §1.2's and §1.5's registries: three over the wire (the
+    responder's identity entity and `peer_id` as presented, and an `authenticate` naming a key type the responder does
+    not verify), and eleven computed by a suite against its own codec, from the `crypto-agility` corpus (Ed448,
+    SHA-384, the varint vectors) and from the tables.
+  - `CORE-PEER-HASH-BASIS-1`: an identity entity's content hash is a function of `{public_key, key_type}` alone.
+    `oracle_check` joins for `peer_canonicalization` on four existing items, and
+    `CORE-CAP-CONFIGURE-PATTERN-INVALID-1`'s two accepted forms (y1, y2) are arms.
 - **0.8**: group 2 completed. Five new sections, 101 items written from the 0.8.4 text: §3.10 signatures, handshake
   tokens, token form and `audience`; §3.11 chains; §3.12 revocation, restrictions, mint authority and the granter's
   frame; §3.13 the capability handler; §3.14 multi-granter roots. 275 items in all. Findings CSF-87 to CSF-112.
@@ -32,6 +47,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - A result may carry `arms`, each named arm's outcome, so that a comparison can join a check that drives one arm to
   that arm. Optional and additive: a verdict without it reads as before.
+- The prototype suite now reports each arm under the name its item writes (`a1`, not `a1_scope_before_expired`), as the
+  contract requires; sub-cases that share a name report the worst of their outcomes.
 - **Breaking?** No.
 
 ## [0.8.4] — 2026-12-03

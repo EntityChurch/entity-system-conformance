@@ -205,10 +205,10 @@ def boundary_author_format(ctx):
         arms.append((k, "PASS" if S.refused_as(r, 400, "unsupported_content_hash_format") else "FAIL", o))
     arms.append(("h_multi_granter_signer_first", "SKIP", {"skip": _MULTI}))
     arms.append(("i_multi_granter_signer_last", "SKIP", {"skip": _MULTI}))
-    differed = st.probe_ok(r1) and S.refused_as(r2, 403, "capability_denied")
-    return arms_result(arms, ctl(True, differed, {"c1_candidate_signer_0x02_ignored": S.ev_summary(r1),
-                                                  "c2_parent_h02_malformed_wins": S.ev_summary(r2),
-                                                  "antecedent": S.ev_summary(ra)}),
+    arms.append(("1", "PASS" if st.probe_ok(r1) else "FAIL", {"candidate_signer_0x02_ignored": S.ev_summary(r1)}))
+    arms.append(("2", "PASS" if S.refused_as(r2, 403, "capability_denied") else "FAIL",
+                 {"parent_h02_malformed_wins": S.ev_summary(r2)}))
+    return arms_result(arms, ctl(True, st.probe_ok(ra), {"antecedent": S.ev_summary(ra)}),
                        "each address under 0x02: 400 unsupported_content_hash_format, named")
 
 

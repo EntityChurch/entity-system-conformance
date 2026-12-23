@@ -451,8 +451,8 @@ def authz_id_scope_literal(ctx):
         re_ = probe({"include": ["get"], "exclude": ["get"]})
     finally:
         st.close()
-    differed = st.probe_ok(rg) and S.refused_as(re_, 403, "capability_denied")
-    return arms_result(arms, ctl(True, differed, {"g_include_get": _s(rg), "e_exclude_get": _s(re_)}),
+    arms.append(("e",) + _exp(re_, 403, "capability_denied"))
+    return arms_result(arms, ctl(True, st.probe_ok(rg), {"g_include_get": _s(rg)}),
                        "operations matched literally: path-shaped patterns neither grant nor exclude get")
 
 

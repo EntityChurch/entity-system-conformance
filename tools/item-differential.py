@@ -174,6 +174,26 @@ def read_items(doc: Path) -> dict[str, dict]:
     return items
 
 
+def oracle_outcome(c: dict | None) -> str | None:
+    """The oracle's outcome for one check. A WARN whose message says INCONCLUSIVE is the oracle reporting that it could
+    not drive the check, not a pass with a warning: it is `WARN-INCONCLUSIVE`, which accepts nothing and is compared
+    with nothing (counting it as an accept made "our PASS, its inconclusive" an agreement)."""
+    if not c:
+        return None
+    sev = c.get("severity")
+    if sev == "WARN" and str(c.get("message", "")).lstrip().upper().startswith("INCONCLUSIVE"):
+        return "WARN-INCONCLUSIVE"
+    return sev
+
+
+def suite_outcome(result: dict | None, joined: str | None) -> str | None:
+    """Our outcome for a join. A result the suite computed without contacting the peer (`peer_attributable` false) is
+    no statement about the peer: `SUITE-COMPUTED`, compared with nothing."""
+    if joined is not None and isinstance(result, dict) and result.get("peer_attributable") is False:
+        return "SUITE-COMPUTED"
+    return joined
+
+
 def accepts(outcome: str | None) -> bool | None:
     if outcome in ("PASS", "WARN"):
         return True
@@ -249,6 +269,14 @@ def self_test() -> int:
         if classify(*args) != want:
             print(f"  FAIL classify {args}: {classify(*args)} != {want}")
             ok = False
+    for c, res, want in [({"severity": "WARN", "message": "INCONCLUSIVE: the target never dialed"}, ("PASS",),
+                          "NOT COMPARABLE (PASS/WARN-INCONCLUSIVE)"),
+                         ({"severity": "WARN", "message": "accepts with a warning"}, ("PASS",), "AGREE"),
+                         ({"severity": "PASS"}, ("SKC",), "NOT COMPARABLE (SUITE-COMPUTED/PASS)")]:
+        mine = suite_outcome({"peer_attributable": False}, "PASS") if res == ("SKC",) else res[0]
+        if classify(mine, oracle_outcome(c), True) != want:
+            print(f"  FAIL oracle/suite outcome {c} {res}: {classify(mine, oracle_outcome(c), True)} != {want}")
+            ok = False
     aj = arm_joins(" `a/b` (arm l), `c/d` (arms x, y), `t/type_{floor}_fetch` |", ["system/peer-id", "entity"])
     if aj != {"a/b": ["l"], "c/d": ["x", "y"], "t/type_system_peer_id_fetch": ["system/peer-id"], "t/type_entity_fetch": ["entity"]}:
         print(f"  FAIL arm_joins {aj}")
@@ -265,7 +293,8 @@ def self_test() -> int:
         print("  FAIL build_key")
         ok = False
     print(f"item-differential self-test: {'OK' if ok else 'FAILED'} — cell parse (annotations are never joins), "
-          f"classify (incl. a disagreement across builds held NOT COMPARABLE), build identity")
+          f"classify (incl. a disagreement across builds held NOT COMPARABLE; an oracle INCONCLUSIVE WARN and a "
+          f"suite-computed result compared with nothing), build identity")
     return 0 if ok else 1
 
 
@@ -332,7 +361,7 @@ def main() -> int:
             sec["run"].add(iid)
             for oc in it["oracle"] or ["—"]:
                 c = checks.get(oc)
-                theirs = c["severity"] if c else None
+                theirs = oracle_outcome(c)
                 row = [f"`{iid}`"] + [outs[s] or "—" for s in names] + [f"`{oc}`", theirs or ("—" if oc == "—" else "absent")]
                 for s in names:
                     if not outs[s]:
@@ -342,7 +371,7 @@ def main() -> int:
                     elif joined_outcome(it, oc, results[s].get(iid)) is None:
                         cls = f"PARTIAL ({outs[s]}/{theirs or 'absent'}) — the check covers one arm; read both"
                     else:
-                        cls = classify(joined_outcome(it, oc, results[s].get(iid)), theirs, okey is not None and None not in okey and build_key(here[s].get("posture")) == okey)
+                        cls = classify(suite_outcome(results[s].get(iid), joined_outcome(it, oc, results[s].get(iid))), theirs, okey is not None and None not in okey and build_key(here[s].get("posture")) == okey)
                         cat = per_cat.setdefault(oc.split("/")[0], {"joined": set(), "agree": set(), "disagree": set()})
                         cat["joined"].add(oc)
                         if cls == "AGREE":

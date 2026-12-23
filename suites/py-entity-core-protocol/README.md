@@ -116,8 +116,10 @@ envelope size), `CORE-BOUNDARY-AUTHOR-FORMAT-1` (h), (i) (FINDINGS F-38-3). `COR
 was `inconclusive` at 0.7; at 0.8 it is SKIP naming the co-signing seam, and the item is `not-applicable` where G does
 not cover `keep` and `inconclusive` (CSF-87) where `keep` answers `404 handler_not_found`, as its 0.8 text says.
 
-Added at 0.8, reported `SKIP` or `inconclusive` by construction: `CORE-HANDSHAKE-DIALER-GRANT-1` and
-`CORE-HANDSHAKE-DIALER-REPLACED-1` (declared exclusion: no core operation makes a peer dial, CSF-91);
+`CORE-HANDSHAKE-DIALER-GRANT-1` and `CORE-HANDSHAKE-DIALER-REPLACED-1` need a second, existing peer R that p dials:
+the run declares it (`partner` in the posture record), p is made to dial it through its outbound seam, and `ecp/tap.py`
+relays the connection unchanged and reads p's half (`plain` only). With no partner declared they are `SKIP`; where p
+does not dial, `inconclusive`. Added at 0.8, reported `SKIP` or `inconclusive` by construction:
 `CORE-CAVEAT-UNKNOWN-1` (l) (`inconclusive` on `200` or `403 capability_denied` until CSF-99 is ruled, as the item
 says). **Every §3.14 arm that needs p's co-signature is SKIP, "co-signing seam not declared"** (CSF-109, FINDINGS
 F-314-1): no posture declares one. The suite reads `co_signing_seam` from the peer's posture record (`{kind: "k",

@@ -249,6 +249,7 @@ def main(argv):
                  "rfc8032_fixture_sha256": paths.sha256_file(paths.RFC8032_CBOR)}
 
     ctx = Ctx(opts["addr"], up.get("posture"))
+    ctx.partner = up.get("partner")      # a second existing peer in the pod, when the run declares one (CORE-HANDSHAKE-DIALER-*)
     ctx.channel = opts["channel"]
     # The discovery dial (§4.7 trust on first use): the run learns the peer_id it then dials by. It exits 2
     # only when no first frame can be read at all; a first frame that fails §4.7's checks, or an authenticate

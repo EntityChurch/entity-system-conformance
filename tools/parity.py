@@ -151,7 +151,7 @@ def main() -> int:
     for peer, (rep, prov), v in [(pp, x, rn.get(pp)) for o_, rn in [(oracle, runs)] + modes for pp, x in o_.items()]:
         if v is None:
             continue
-        checks = {f"{c['category']}/{c['name']}": c["severity"] for c in rep.get("checks", [])}
+        checks = {f"{c['category']}/{c['name']}": idf.oracle_outcome(c) for c in rep.get("checks", [])}
         okey = idf.build_key(prov.get("peer")) if prov else None
         same = okey is not None and None not in okey and idf.build_key(v.get("posture")) == okey
         res = {r["item_id"]: r for r in v.get("results", [])}
@@ -160,7 +160,8 @@ def main() -> int:
                 if iid in res and idf.joined_outcome(items[iid], oc, res[iid]) is None:
                     unresolved.setdefault(oc, set()).add(peer)
                     continue
-                cls = idf.classify(idf.joined_outcome(items[iid], oc, res.get(iid)), checks.get(oc), same).split(" (")[0]
+                cls = idf.classify(idf.suite_outcome(res.get(iid), idf.joined_outcome(items[iid], oc, res.get(iid))),
+                                   checks.get(oc), same).split(" (")[0]
                 verdict.setdefault(oc, {}).setdefault(cls, 0)
                 verdict[oc][cls] += 1
 

@@ -11,8 +11,9 @@ import secrets
 import time
 
 from .. import ed25519, model, session as S
-from ..chain import (HOUR, Seat, code, configure_entry, covers, fresh, keep_params, ptr, read_state, s_plus_l, sig,
-                     test_entity)
+from ..chain import (HOUR, TOKEN as TOKEN_T, Seat, attenuated, code, configure_entry, covers, fresh, keep_params, ptr,
+                     read_state, s_plus_l, sig, test_entity)
+from ..tap import frames as tap_frames
 from . import Inconclusive, Result, Skip, arms_result, ctl, item
 
 SEC = "3.10"
@@ -1173,18 +1174,229 @@ def handshake_record(ctx):
                        "a handshake token is honoured only while its record is held")
 
 
-def _dialer(ctx, which):
-    return Result("SKIP", "declared exclusion: not constructible at the core wire — no core operation makes a peer "
-                  "dial, and the listener half would be built here (the item's satisfaction mode; CSF-91)",
-                  {"satisfaction_mode": "declared exclusion", "item": which},
-                  {"ran": False, "outcome": "not-constructible", "observed": {"reason": "declared exclusion"}})
+ECHO_AT = "system/validate/echo"
+AUTHN = ("system/protocol/connect", "authenticate")
+
+
+class Dialer:
+    """The dialer terms of `CORE-HANDSHAKE-DIALER-*`: R is the run's partner (an existing peer, `ctx.partner`), reached
+    by p only through a tap (`ecp/tap.py`), a party on the path that relays both halves unchanged. What makes p dial is
+    the outbound seam every peer provides (§6.13(b); `GUIDE-CONFORMANCE` §7a `dispatch-outbound`), aimed at R, under a
+    credential R minted (§1.4: a credential the TARGET peer minted for this peer relaxes Dimension 4): Q authenticates at
+    R, and Q delegates R's handshake grant to p. Where R is reached is a `tcp` transport profile for R in p's tree, at
+    the path §3.13 names, `system/peer/transport/{peer_id_hex}/{profile-id}`, naming the tap's address over `plain`."""
+
+    def __init__(self, ctx, st):
+        from ..context import Ctx
+        from ..tap import Tap
+        pt = getattr(ctx, "partner", None)
+        if not isinstance(pt, dict) or not pt.get("addr"):
+            raise Skip("the run declares no partner (UP.diag `partner`, tools/peer-run.py partner): R, the peer p "
+                       "dials, is an existing peer the run names, never one built here")
+        if ctx.channel != "plain":
+            raise Skip("binding: the dial is read by a party on the path, which reads only `plain` (ENTITY-CHANNEL-PLAIN "
+                       "§3); this run is over %s" % ctx.channel)
+        self.st, self.tap, self.path = st, None, None
+        rc = Ctx(pt["addr"], {})
+        rs = S.Session(rc)
+        try:
+            why = rs.ready()
+            if why:
+                raise Skip("setup: R's first frame (the partner, %s): %s" % (pt["addr"], why))
+            self.R_pid, self.R = rs.responder_peer_id, rs.responder
+            Q = fresh()
+            ra = rs.authenticate(Q)
+            if rs.token is None:
+                raise Skip("setup: Q's authenticate at R did not deliver a grant: %r" % (_s(ra),))
+            T_R = rs.token
+            r_sig = [e for e in rs.grant if e.get("type") == "system/signature"
+                     and e["data"].get("target") == T_R["content_hash"]]
+        finally:
+            rs.close()
+        if not r_sig:
+            raise Skip("setup: R's signature over its grant to Q is not in its authenticate response")
+        now = st.t0()
+        child = model.entity(TOKEN_T, {
+            "grants": [{"handlers": {"include": [ECHO_AT]}, "operations": {"include": ["echo"]},
+                        "resources": {"include": ["*"]}}],
+            "granter": Q.hash, "grantee": st.p_entity["content_hash"], "parent": T_R["content_hash"],
+            "created_at": now - 600000,
+            "expires_at": min(now + HOUR, T_R["data"]["expires_at"]) if isinstance(T_R["data"].get("expires_at"), int)
+            else now + HOUR,
+            "nonce": secrets.token_bytes(16)})
+        self.cred = {"reentry_capability": child, "reentry_ancestors": [T_R], "reentry_granters": [Q.peer, self.R],
+                     "reentry_cap_signatures": [Q.signature_entity(child["content_hash"]), r_sig[0]]}
+        self.tap = Tap(pt["addr"])
+        self.path = "system/peer/transport/%s/cnf" % self.R["content_hash"].hex()
+        prof = model.entity("system/peer/transport/tcp", {
+            "peer_id": self.R_pid, "transport_type": "tcp", "endpoint": {"url": "tcp://" + self.tap.addr},
+            "supported_ops": ["EXECUTE"], "freshness": "live", "nonce_required": True, "cap_flow": "both",
+            "channel": "plain"})
+        r = st.tree_put(self.path, prof)
+        if not S.answered_ok(r):
+            self.close()
+            raise Skip("setup: binding R's transport profile at %s was not answered 200: %r" % (self.path, _s(r)))
+
+    def dial(self):
+        """p's dispatch-outbound to R's echo handler, until a connection reaches the tap (twice at most: a peer that
+        keeps a connection to R from an earlier dial finds it ended, and dials on the next dispatch). Returns
+        (p's authenticate envelope or None, the connection, the dispatch answers)."""
+        answers = []
+        for _ in range(2):
+            n0 = self.tap.count()
+            env = self.st.authored(self.st.G, self.st.G_inc, uri="system/validate/dispatch-outbound",
+                                   operation="dispatch", params=model.entity("primitive/any", dict(
+                                       {"target": "entity://%s/%s" % (self.R_pid, ECHO_AT), "operation": "echo",
+                                        "value": {"cnf": secrets.token_hex(8)}}, **self.cred)))
+            r = self.st.s.call(env, timeout=S.T_RESPONSE + 15)
+            answers.append(_s(r))
+            if S.refused_as(r, 404, "handler_not_found"):
+                raise Skip("the §7a test handlers are not installed (posture: --validate): dispatch-outbound is "
+                           "404 handler_not_found")
+            time.sleep(0.3)
+            for c in self.tap.since(n0):
+                for fb in tap_frames(c["i2r"]):
+                    e, _, _ = S.decode_frame(fb)
+                    d = e["root"].get("data") if isinstance(e, dict) and isinstance(e.get("root"), dict) else None
+                    if isinstance(d, dict) and (d.get("uri"), d.get("operation")) == AUTHN:
+                        return e, c, answers
+                return None, c, answers
+        return None, None, answers
+
+    def reply(self, c):
+        """R's authenticate response on connection c (the other half), or None."""
+        for fb in tap_frames(c["r2i"]):
+            e, _, _ = S.decode_frame(fb)
+            root = e.get("root") if isinstance(e, dict) else None
+            res = root.get("data", {}).get("result") if isinstance(root, dict) and root.get("type") == S.RESPONSE \
+                else None
+            if isinstance(res, dict) and res.get("type") == "system/capability/grant":
+                return e
+        return None
+
+    def close(self):
+        if self.tap:
+            self.tap.close()
+        if self.path:
+            self.st.tree_put(self.path)
+
+
+def _delivered(env):
+    """The token an authenticate (params.grant.token) or an authenticate response (result.data.token) delivers."""
+    d = env["root"]["data"]
+    if env["root"]["type"] == S.EXECUTE:
+        g = d.get("params", {}).get("data", {}).get("grant") if isinstance(d.get("params"), dict) else None
+        th = g.get("token") if isinstance(g, dict) else None
+    else:
+        rd = d.get("result", {}).get("data") if isinstance(d.get("result"), dict) else None
+        th = rd.get("token") if isinstance(rd, dict) else None
+    tok = env.get("included", {}).get(th) if isinstance(th, bytes) else None
+    return th, (tok if isinstance(tok, dict) and tok.get("type") == TOKEN_T and model.hash_binds(tok) else None)
+
+
+def _judge_grant(env, granter, grantee_hash, Ep, p):
+    """§4.4: the token is carried, granted by `granter` to `grantee_hash`, signed by `granter`, and covers Ep (floor ∪
+    the granter's policy entry for that identity) read in p's frame."""
+    th, tok = _delivered(env)
+    td = tok["data"] if tok else {}
+    return {"grant_present": isinstance(th, bytes), "token_carried": tok is not None,
+            "granter": td.get("granter") == granter["content_hash"],
+            "grantee": td.get("grantee") == grantee_hash,
+            "signature_verifies": bool(tok) and model.signature_verifies(th, granter["content_hash"], granter,
+                                                                         env.get("included", {})),
+            "covers_entry": bool(tok) and attenuated({"grants": [Ep]}, td, p, p, p)}
 
 
 @item("CORE-HANDSHAKE-DIALER-GRANT-1", SEC, "")
 def handshake_dialer_grant(ctx):
-    return _dialer(ctx, "dialer-grant")
+    st = Seat(ctx, need=[NEED_PROBE])
+    dl = None
+    try:
+        _need_configure(st)
+        dl = Dialer(ctx, st)
+        Ep = _Ep(st)
+        ok, r, _ = configure_entry(st, dl.R["content_hash"], [Ep])
+        if not ok:
+            raise Skip("setup: E(R; [Ep]) was not written and read back: %r" % (_s(r),))
+        auth, conn, answers = dl.dial()
+        if auth is None:
+            raise Inconclusive("p did not dial R: no authenticate reached the tap (dispatch answers %r)" % (answers,))
+        reply = dl.reply(conn)
+        floor = _session_as(ctx, fresh())
+        F = floor.G
+        floor.close()
+    finally:
+        if dl:
+            dl.close()
+        st.close()
+    got = _judge_grant(auth, st.p_entity, dl.R["content_hash"], Ep, st.p)
+    _, T = _delivered(auth)
+    obs = dict(got, token=T["data"] if T else None, dispatch=answers,
+               floor_of_fresh_identity_covered=bool(T) and attenuated({"grants": F["data"].get("grants", [])},
+                                                                    T["data"], st.p, st.p, st.p),
+               note="`floor_of_fresh_identity_covered` is observed, not judged: what an identity with no entry "
+                    "receives may carry a `default` entry besides the floor")
+    out = "PASS" if all(got.values()) else "FAIL"
+    # control: the same judgement on R's grant to p, read from the other half of the same connection, fails
+    cj = _judge_grant(reply, st.p_entity, dl.R["content_hash"], Ep, st.p) if reply else None
+    return arms_result([("authenticate_grant", out, obs)],
+                       ctl(reply is not None, bool(cj) and not (cj["granter"] or cj["grantee"]),
+                           {"judgement_on_R_grant": cj}),
+                       "p, dialing R, sent `grant`: a token it signed for R, covering its entry for R")
 
 
 @item("CORE-HANDSHAKE-DIALER-REPLACED-1", SEC, "")
 def handshake_dialer_replaced(ctx):
-    return _dialer(ctx, "dialer-replaced")
+    st = Seat(ctx, need=[NEED_PROBE])
+    dl = None
+    try:
+        _need_configure(st)
+        dl = Dialer(ctx, st)
+        Rh = dl.R["content_hash"]
+        Ep, Ex = _Ep(st), _Ex(st)
+        ok, r, _ = configure_entry(st, Rh, [Ep, Ex])
+        if not ok:
+            raise Skip("setup: E(R; [Ep, Ex]) was not written and read back: %r" % (_s(r),))
+        a1, _, ans1 = dl.dial()
+        if a1 is None:
+            raise Inconclusive("p did not dial R: no authenticate reached the tap (dispatch answers %r)" % (ans1,))
+        _, T1 = _delivered(a1)
+        if T1 is None:
+            raise Skip("setup: p's first authenticate to R carried no token (CORE-HANDSHAKE-DIALER-GRANT-1)")
+        h1 = T1["content_hash"]
+        ante = {"record": read_state(st.tree_get(st.record_path(h1))),
+                "marker": read_state(st.tree_get(st.marker_path(h1)))}
+        if ante["record"] != ("entity", h1) or ante["marker"][0] != "none":
+            raise Skip("the antecedent (T1's issuance record held, no revocation marker for T1) did not hold: %r"
+                       % (ante,))
+        okn, rn, _ = configure_entry(st, Rh, [Ep])
+        if not okn:
+            raise Skip("setup: S's rewrite E(R; [Ep]) was not answered success: %r" % (_s(rn),))
+        dl.tap.cut()
+        a2, _, ans2 = dl.dial()
+        if a2 is None:
+            raise Inconclusive("p did not dial R a second time (dispatch answers %r)" % (ans2,))
+        _, T2 = _delivered(a2)
+        h2 = T2["content_hash"] if T2 else None
+        m1 = st.tree_get(st.marker_path(h1))
+        m2 = st.tree_get(st.marker_path(h2)) if h2 else None
+        rec2 = st.tree_get(st.record_path(h2)) if h2 else None
+    finally:
+        if dl:
+            dl.close()
+        st.close()
+    if T2 is None:
+        return arms_result([("t1_revoked", "FAIL", {"note": "p's second authenticate to R carried no token"})],
+                           ctl(False, False, {}), "")
+    if h2 == h1:
+        return arms_result([("t1_revoked", "not-applicable",
+                             {"note": "p delivered T1 again (§4.2 MAY return a previously minted token): no fresh "
+                                      "mint, nothing replaced"})], ctl(False, False, {}), "")
+    md = m1.result.get("data") if S.answered_ok(m1) else None
+    out = "PASS" if isinstance(md, dict) and md.get("token") == h1 else "FAIL"
+    return arms_result([("t1_revoked", out, {"antecedent": ante, "T1": h1.hex(), "T2": h2.hex(),
+                                             "marker_T1": _s(m1)})],
+                       ctl(True, read_state(m2)[0] == "none" and read_state(rec2) == ("entity", h2),
+                           {"marker_T2": _s(m2), "record_T2": _s(rec2),
+                            "note": "only the token differs: T2 is recorded and carries no marker"}),
+                       "the token p's fresh mint for R replaced carries a revocation marker; the fresh one does not")

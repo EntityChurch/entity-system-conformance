@@ -20,3 +20,4 @@ class Ctx:
         # D of check-set §3.9: an identity that is never an author and never authenticates
         self.ident4 = model.Identity(hashlib.sha256(b"py-entity-core-protocol/identity/4").digest())
         self.notes = []
+        self.partner = None          # UP.diag `partner`: an existing peer p can dial (tools/peer-run.py partner)

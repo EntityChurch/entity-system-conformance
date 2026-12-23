@@ -89,6 +89,13 @@ until parity is reached.
   an extension (`tools/parity.py` `EXTENSION_SUBJECT`). ⛔ **Do not read, pin or write items from extension texts.**
 - **The baseline is `validate-peer` and the peers that pass it, not our reading of the text.** Where our
   item and `validate-peer` disagree on a peer that passes it, **our item is presumed wrong**: fix it here.
+- ⛔ **"Fix it here" means re-read the text and the construction — NEVER make it agree** (operator, 2026-12-07,
+  after an audit found the parity push had tuned ~16 items to the oracle: `docs/status/AUDIT-2026-12-07-…/INDEX.md`).
+  A construction bug is fixed. **A reading that still differs keeps its spec arm, UNJOINED, and the oracle's input is
+  added as a separate arm joined to the check**; the difference is written in the item. **Never** widen an accepted
+  set, replace a discriminating drive, move an arm to a set-aside item, or settle an open CSF because the cohort agrees
+  — each one deletes a measurement and counts the deletion as a confirmation. **Before calling a join done, ask: does
+  this arm FAIL a peer that breaks the rule?** If not, it is not parity, whatever the table says.
 - **Nothing goes to the architecture seat or a peer owner from our readings.** No CSF findings, no peer-bug
   packets, no oracle-bug claims. Every such ask was withdrawn on 2026-12-06 (`docs/outbox/…-06-f-…`).
 - **Items with `oracle_check: none` are set aside** — kept in the document, not run as peer results, not

@@ -3422,19 +3422,19 @@ read is its own obligation under §6.5's *"signatures, `system/peer` entities, c
 | satisfaction mode | wire, with `CORE-AUTHZ-RECORD-ABSENT-1`'s posture precondition |
 | oracle_check | `security/handshake_token_presented_after_its_record_is_dropped_is_denied` |
 
-#### `CORE-HANDSHAKE-DIALER-GRANT-1` — a serving peer that dials sends `grant` with at least its floor
+#### `CORE-HANDSHAKE-DIALER-GRANT-1` — a serving peer that dials sends `grant`, its floor ∪ its entry for the peer it dials
 
 | field | |
 |---|---|
 | level | MUST (stated in the indicative; CSF-91) |
 | class | behavioural (peer as **dialer**) |
 | drives | §4.4: *"**Both ends grant by one rule (0.8.3.26): floor ∪ the granter's policy entry for that identity.** `authenticate` MAY carry `grant` (§3.8), the initiator's capability for the responder, and the responder's grant to the initiator is the `authenticate` response."*; *"A serving peer that dials sends `grant` with at least its floor."* §4.2: *"This holds at both ends of a handshake: a token the dialing peer delivers to the peer it dials (§4.4, Both ends grant by one rule) is a handshake token that peer holds."* **§9:** no row (searched §9.1 for "both ends", "dials", "dialer") |
-| binding | any |
-| setup | p is made to dial a listener of the suite's choosing whose identity R the suite holds. p's policy entry for R grants Ep (posture, declared) |
-| drive | the listener completes the exchange and its first frame and reads p's `authenticate` |
-| expect | `authenticate.grant` is present; its token, carried in `included`, has `granter` = p's identity hash, `grantee` = R's, a signature by p that verifies, and `grants` covering Ep and p's floor |
-| negative control | R presents the delivered token to p, on R's own session, for a request Ep covers → `200`; the same request under a token of the same `grants` that R signed itself → `403 capability_denied` (root trust, §5.5). Only the token's source differs, so a pass is attributable to the grant p sent |
-| satisfaction mode | **Not constructible at the core wire**: no core operation makes a peer dial, and the listener half would be built here (as `CORE-PLAIN-NO-FALLBACK-1`; `GUIDE-CONFORMANCE` §5.2b.1). Declared exclusion. The text states no satisfaction mode at the point of the MUST (CSF-91) |
+| binding | `plain` (the dial is read by a party on the path, which reads only a binding that is not secure: `ENTITY-CHANNEL-PLAIN` §3) |
+| setup | **R**, the peer p dials: **an existing peer the run declares**, never one the suite builds. **The tap**: a party on the path between p and R, *"who relays both halves unchanged"* and *"gains a seat on the connection and no identity"* (`ENTITY-CHANNEL-PLAIN` §3); it answers nothing and signs nothing. **Dial(p → R)**: p's outbound seam (§6.13(b); `GUIDE-CONFORMANCE` §7a `dispatch-outbound`) aimed at `entity://{R}/system/validate/echo`, presenting a credential R minted: an identity Q authenticates at R, and Q delegates R's handshake grant to p, covering `echo` (§1.4: *"A credential the TARGET peer minted for this peer relaxes Dimension 4"*). Where R is reached: a `tcp` transport profile for R at the path §3.13 names, `system/peer/transport/{peer_id_hex}/{profile-id}`, naming the tap's address and `channel: "plain"`; its form is the `tcp` profile `EXTENSION-NETWORK` §6.5.2a defines, which §3.13 cites for this path. A dispatch that reaches no connection at the tap is made once more (a peer may hold a connection to R from an earlier dial, which the tap has ended) S writes E(R; [Ep]) (an exact-match policy entry for R) and R's transport profile |
+| drive | Dial(p → R); the tap reads p's `authenticate` on the connection p opens |
+| expect | `params.grant` is present and names a token carried in `included`, with `granter` = p's identity hash, `grantee` = R's, a signature by p over it that verifies, and `grants` covering Ep in p's frame (floor ∪ entry). Whether they also cover the grant a fresh identity with no entry receives is recorded and not scored: what that identity receives may include a `default` entry besides the floor |
+| negative control | the same judgement applied to R's grant to p, read from the other half of the same connection (R's `authenticate` response): it MUST fail on granter, grantee and signature. Only the half differs, so a pass is attributable to what p sent |
+| satisfaction mode | wire, through p's outbound seam and an existing peer as R. Where p does not dial R (no `authenticate` reaches the tap), `inconclusive` |
 | oracle_check | `security/serving_dialer_sends_authenticate_grant` |
 
 #### `CORE-HANDSHAKE-DIALER-REPLACED-1` — the token a dialing peer's fresh mint replaces is revoked
@@ -3442,14 +3442,14 @@ read is its own obligation under §6.5's *"signatures, `system/peer` entities, c
 | field | |
 |---|---|
 | level | MUST |
-| class | behavioural (peer as **dialer** and as responder) |
-| drives | §4.2: *"**A token a fresh mint replaces is revoked `[MUST]` (0.8.3.38).**"*; *"This holds at both ends of a handshake: a token the dialing peer delivers to the peer it dials (§4.4, Both ends grant by one rule) is a handshake token that peer holds."* **§9:** §9.1 *Revocation at every link*: *"a handshake mint revokes the token it replaces (§4.2, 0.8.3.38)"*, which does not name the dialing end |
-| binding | any |
-| setup | as `CORE-HANDSHAKE-DIALER-GRANT-1`, with an exact-match entry for R that S can rewrite |
-| drive | p dials R and delivers T1 in `authenticate.grant`; S narrows p's entry for R; p dials R again and delivers T2 ≠ T1. R then opens a session to p and presents T1, then T2 |
-| expect | under T1: `403 capability_revoked`. Under T2: `200` |
-| negative control | the request under T2; only the token differs |
-| satisfaction mode | as `CORE-HANDSHAKE-DIALER-GRANT-1` (declared exclusion; CSF-91) |
+| class | behavioural (peer as **dialer**) |
+| drives | §4.2: *"**A token a fresh mint replaces is revoked `[MUST]` (0.8.3.38).** When the granter records a freshly minted handshake token for a remote identity (at `authenticate` or `renew`), it revokes (§5.1), in the same step, every handshake token it has recorded for that identity that is unexpired and unrevoked (0.8.3.41)."*; *"This holds at both ends of a handshake: a token the dialing peer delivers to the peer it dials (§4.4, Both ends grant by one rule) is a handshake token that peer holds."* §5.1: *"**Revocation model — markers are the only revocation authority `[MUST]` (0.8.3.26).** A capability is revoked when a marker exists at `system/capability/revocations/{hex(h)}` for its content hash `h`"*; *"Every operation that revokes (`revoke`, a handshake mint that replaces a token (§4.2, 0.8.3.38), …) writes a marker."* **§9:** §9.1 *Revocation at every link*: *"a handshake mint revokes the token it replaces (§4.2, 0.8.3.38)"*, which does not name the dialing end |
+| binding | `plain`, as `CORE-HANDSHAKE-DIALER-GRANT-1` |
+| setup | R, the tap, Dial(p → R) and R's transport profile as `CORE-HANDSHAKE-DIALER-GRANT-1`. S writes E(R; [Ep, Ex]) and R's transport profile. Dial(p → R) delivers T1. **Antecedent:** under G, T1's issuance record `system/capability/issued/{hex(T1)}` is held and no marker exists at `system/capability/revocations/{hex(T1)}` |
+| drive | S rewrites E(R; [Ep]); the tap ends the connection; Dial(p → R) again delivers T2 |
+| expect | T2 ≠ T1, and under G a marker for T1 is read at `system/capability/revocations/{hex(T1)}` naming T1. **Nothing is presented as R**: a session R opened to p would have p mint for R at its `authenticate`, which revokes T1 and T2 alike (§4.2), so a presentation could not tell the replacement from that mint. The marker is the revocation itself (§5.1), and the antecedent shows it was absent before the second dial. T2 = T1 (§4.2: a granter MAY return a previously minted token that grants the same scope) is `not-applicable` |
+| negative control | T2: its issuance record is held and no marker exists for it. Only the token differs |
+| satisfaction mode | as `CORE-HANDSHAKE-DIALER-GRANT-1` |
 | oracle_check | `security/handshake_token_the_dialer_replaced_is_revoked` |
 
 ---
@@ -6188,12 +6188,14 @@ Found while writing §3.10 (0.8).
   `expires_at` exactly `created_at + ttl_ms` (bounded by a live entry's `expires_at`), and what does a token minted
   with no `ttl_ms` under an entry that carries `expires_at` carry?
 
-- **CSF-91** · **The dialing end's handshake obligations state no satisfaction mode, and one states no level** — blocks
-  `CORE-HANDSHAKE-DIALER-GRANT-1` and `CORE-HANDSHAKE-DIALER-REPLACED-1` (declared exclusion). §4.4: *"A serving peer
+- **CSF-91** · **The dialing end's handshake obligations state no satisfaction mode, and one states no level** — affects
+  `CORE-HANDSHAKE-DIALER-GRANT-1` and `CORE-HANDSHAKE-DIALER-REPLACED-1`, which are driven through the outbound seam with
+  an existing peer as the one dialed (their `satisfaction mode`); the level question below stands. §4.4: *"A serving peer
   that dials sends `grant` with at least its floor."*; §4.2: *"This holds at both ends of a handshake: a token the
   dialing peer delivers to the peer it dials (§4.4, Both ends grant by one rule) is a handshake token that peer
-  holds."* No core operation makes a peer dial, so the state is not constructible by a conformance client;
-  `GUIDE-CONFORMANCE` §5.2b.1 (architecture repository) says that then *"the spec **states the satisfaction mode at
+  holds."* No core operation makes a peer dial; the outbound seam (§6.13(b)) does, aimed at another peer under a
+  credential that peer minted (§1.4), which is how the two items are driven. `GUIDE-CONFORMANCE` §5.2b.1 (architecture
+  repository) says that where a state is not constructible *"the spec **states the satisfaction mode at
   the point of the MUST**"*. The channel-binding document does so for its own dial drives (CSF-7); these two rules do
   not. The first sentence also carries no keyword, and the floor it names is itself a SHOULD (§4.4: *"Implementations
   SHOULD grant at least the following initial scope"*; CSF-15), so "at least its floor" has no fixed level either.

@@ -9,6 +9,7 @@
     tools/peer-run.py exec <peer> -- <argv...>                                   any argv, in the peer's pod
     tools/peer-run.py oracle <peer> [-- <extra validate-peer args>]
     tools/peer-run.py identity <peer>
+    tools/peer-run.py partner <peer> <other>                                     <other> as a second party in <peer>'s pod
     tools/peer-run.py down <peer>
 
 Every peer runs in its own pod with NO network (`podman pod create --network none`): the server and the
@@ -312,42 +313,48 @@ def read_key_seed(home: Path) -> bytes | None:
     return seeds.pop() if len(seeds) == 1 else None
 
 
-def up(name: str, channel: str, posture: str):
+def _start_server(name: str, in_pod: str, srv: str, port: int, channel: str, posture: str, state: Path,
+                  fresh_pod: bool, conformance: bool = True):
+    """Start peer `name`'s server as container `srv` in pod(in_pod), listening on 127.0.0.1:`port`, and wait until it
+    listens. `state` holds its derived seed policy and its home. `conformance=False` starts it without the posture's
+    §7a start and key provisioning, so it holds a key of its own (a partner, never the peer under test)."""
     p = peer(name)
     ident = identity_of(name)
     pf = POSTURES / f"{posture}.diag"
     if not pf.is_file():
         die(f"no posture {posture!r} (no {pf})", 2)
     pdecl = cbordiag.parse(pf.read_text())
+    state.mkdir(parents=True, exist_ok=True)
     # The peers' --seed-policy flags read JSON (keystone's shared schema), so the policy is DERIVED here
     # from the declared .diag; it is never authored as JSON.
-    seed = PEERS_OUT / name / "seed-policy.json"
+    seed = state / "seed-policy.json"
     # A posture with no seed policy hands the peer its own flag instead (`signoff`): nothing to derive.
     seed.write_text(json.dumps(pdecl.get("seed_policy", {}), indent=2) + "\n")
-    down(name, quiet=True)
-    conf = bool(pdecl.get("conformance"))
-    home = PEERS_OUT / name / "home"
+    if fresh_pod:
+        down(in_pod, quiet=True)
+    conf = conformance and bool(pdecl.get("conformance"))
+    home = state / "home"
     shutil.rmtree(home, ignore_errors=True)
     home.mkdir(parents=True)
     homev = ["-e", f"HOME={HOME_IN}", "-v", f"{home}:{HOME_IN}"]
-    sh(["podman", "pod", "create", "--name", pod(name), "--network", "none", "--userns=keep-id"], capture=True)
-    srv = f"{pod(name)}-server"
+    if fresh_pod:
+        sh(["podman", "pod", "create", "--name", pod(in_pod), "--network", "none", "--userns=keep-id"], capture=True)
     if p["kind"] == "keystone":
         # Every keystone row's argv carries --debug-open-grants; a posture that names that flag is what it runs.
         if pdecl.get("keystone") != "--debug-open-grants":
             die(f"keystone hosts start under --debug-open-grants only (their table's argv); {posture!r} declares {pdecl.get('keystone')!r}", 2)
-        argv = fill(shlex.split(p["server"]), HOST="/host/host", PORT=PORT, CHANNEL=channel)
+        argv = fill(shlex.split(p["server"]), HOST="/host/host", PORT=port, CHANNEL=channel)
         if conf:
             argv += pdecl["conformance"]["keystone"]
             provision_key(home, pdecl["conformance"]["keystone_key"], KS_SEED)
-        run = ["podman", "run", "-d", "--pod", pod(name), "--name", srv, *NOLABEL, *CAPS, *homev,
+        run = ["podman", "run", "-d", "--pod", pod(in_pod), "--name", srv, *NOLABEL, *CAPS, *homev,
                "-v", f"{PEERS_OUT/name/'bin'}:/host:ro", ident["image"], *argv]
     else:
         if channel != "plain":
             argv = [a for a in p["server"] if a != "--accept-plain"]
         else:
             argv = list(p["server"])
-        argv = fill(argv + p["posture"][posture], PORT=PORT, POSTURE_FILE="/posture/policy.json")
+        argv = fill(argv + p["posture"][posture], PORT=port, POSTURE_FILE="/posture/policy.json")
         if conf:
             cf = p.get("conformance")
             if not cf:
@@ -359,7 +366,7 @@ def up(name: str, channel: str, posture: str):
             launch = ["--entrypoint", "sh", ident["image"], "-c", f"{shlex.join(p['init'])} && exec {shlex.join(argv)}"]
         else:
             launch = ["--entrypoint", argv[0], ident["image"], *argv[1:]]
-        run = ["podman", "run", "-d", "--pod", pod(name), "--name", srv, *NOLABEL, *CAPS,
+        run = ["podman", "run", "-d", "--pod", pod(in_pod), "--name", srv, *NOLABEL, *CAPS,
                # The pod maps our uid in (keep-id), so the image's home may not be writable: give it one.
                *(homev if conf else ["-e", "HOME=/tmp"]), "-v", f"{seed}:/posture/policy.json:ro", *launch]
     sh(run, capture=True)
@@ -368,12 +375,20 @@ def up(name: str, channel: str, posture: str):
              "for i in range(240):\n"
              "  try: socket.create_connection(('127.0.0.1',%d),timeout=1).close(); sys.exit(0)\n"
              "  except OSError: time.sleep(0.25)\n"
-             "sys.exit(1)\n" % PORT)
-    r = client(name, ["python", "-c", probe], check=False)
+             "sys.exit(1)\n" % port)
+    r = client(in_pod, ["python", "-c", probe], check=False)
     if r.returncode != 0:
         logs = sh(["podman", "logs", srv], check=False, capture=True)
         sys.stderr.write((logs.stdout + logs.stderr)[-3000:])
-        die(f"{name} did not listen on 127.0.0.1:{PORT} within 60 s")
+        die(f"{name} did not listen on 127.0.0.1:{port} within 60 s")
+    return pf, pdecl, argv, conf, home
+
+
+def up(name: str, channel: str, posture: str):
+    pf, pdecl, argv, conf, home = _start_server(name, name, f"{pod(name)}-server", PORT, channel, posture,
+                                                PEERS_OUT / name, fresh_pod=True)
+    p = peer(name)
+    ident = identity_of(name)
     rec = {**ident, "channel": channel, "port": PORT, "server_argv": argv, "init_argv": p.get("init", []),
            "posture": {"name": posture, "file": str(pf.relative_to(ROOT)), "sha256": sha256(pf),
                        "realized_by": f"{pdecl['keystone']} (keystone table argv)" if p["kind"] == "keystone"
@@ -388,6 +403,28 @@ def up(name: str, channel: str, posture: str):
     write_record(PEERS_OUT / name / "UP.diag", rec)
     print(f"{name} up: pod {pod(name)}, 127.0.0.1:{PORT} over {channel}, posture {posture} "
           f"({ident['repo']} @ {ident['commit'][:12]}{'' if ident['tree_clean'] else ', DIRTY'})")
+
+
+PARTNER_PORT = 9001
+
+
+def partner(name: str, other: str):
+    """Start `other` as a SECOND PARTY in `name`'s pod, at 127.0.0.1:PARTNER_PORT, under `name`'s channel and posture
+    but with a key of its own, and record it in `name`'s UP.diag. It is an existing peer, never one built here: the
+    items that need a counterpart `name` dials (CORE-HANDSHAKE-DIALER-*) use it as the listener (AGENTS.md, *The
+    dependency question*). Its identity is recorded beside the peer's, since a cross-peer result names both."""
+    require_up(name)
+    rec = cbordiag.parse((PEERS_OUT / name / "UP.diag").read_text())
+    if rec.get("partner"):
+        die(f"{name} already has a partner ({rec['partner']['name']}); `down {name}` and `up` again to change it", 2)
+    srv = f"{pod(name)}-partner"
+    pf, pdecl, argv, _, _ = _start_server(other, name, srv, PARTNER_PORT, rec["channel"], rec["posture"]["name"],
+                                          PEERS_OUT / name / "partner" / other, fresh_pod=False, conformance=False)
+    rec["partner"] = {**identity_of(other), "name": other, "addr": f"127.0.0.1:{PARTNER_PORT}",
+                      "channel": rec["channel"], "posture": rec["posture"]["name"], "server_argv": argv,
+                      "started_at": int(time.time())}
+    write_record(PEERS_OUT / name / "UP.diag", rec)
+    print(f"{other} up as {name}'s partner: 127.0.0.1:{PARTNER_PORT} in pod {pod(name)}, own key")
 
 
 def down(name: str, quiet=False):
@@ -446,6 +483,7 @@ def main():
     b = sub.add_parser("build"); b.add_argument("peers", nargs="+"); b.add_argument("--allow-dirty", action="store_true")
     u = sub.add_parser("up"); u.add_argument("peer"); u.add_argument("--channel", default="plain", choices=["plain", "ecs"])
     u.add_argument("--posture", default="open")
+    pa = sub.add_parser("partner"); pa.add_argument("peer"); pa.add_argument("other")
     for c in ("down", "identity"):
         sub.add_parser(c).add_argument("peer")
     for c in ("py", "exec", "oracle", "local"):
@@ -469,6 +507,8 @@ def main():
             build(n, a.allow_dirty)
     elif a.cmd == "up":
         up(a.peer, a.channel, a.posture)
+    elif a.cmd == "partner":
+        partner(a.peer, a.other)
     elif a.cmd == "down":
         down(a.peer)
     elif a.cmd == "identity":

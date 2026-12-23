@@ -51,6 +51,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     without a posture precondition; `CORE-BOUNDARY-AUTHOR-FORMAT-1` (h, i) and `CORE-CHAIN-SIGNATURE-FROM-STORE-1` (b)
     through the co-signing seam; `CORE-CAVEAT-UNKNOWN-1` (l) scored as the deny §5.7's sentence gives;
     `CORE-TYPE-FLOOR-DEFINITION-1` compares `core/envelope` with both readings of its field types.
+  - `CORE-HANDSHAKE-DIALER-GRANT-1` and `CORE-HANDSHAKE-DIALER-REPLACED-1` are driven, no longer declared exclusions. The
+    peer under test dials a second, existing peer through its outbound seam, under a credential that peer minted (§1.4),
+    and a relay on the path reads its `authenticate` (`plain`). REPLACED reads the revocation marker (§5.1) where it used
+    to present the replaced token on a fresh session, whose own handshake would have revoked it regardless (§4.2).
 - **0.8**: group 2 completed. Five new sections, 101 items written from the 0.8.4 text: §3.10 signatures, handshake
   tokens, token form and `audience`; §3.11 chains; §3.12 revocation, restrictions, mint authority and the granter's
   frame; §3.13 the capability handler; §3.14 multi-granter roots. 275 items in all. Findings CSF-87 to CSF-112.
@@ -66,6 +70,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   that arm. Optional and additive: a verdict without it reads as before.
 - `py-entity-core-protocol` accepts `-channel ecs` (an `ecs` client: X25519, ML-KEM-768 and ChaCha20-Poly1305, each
   tested against its published vectors), and records the channel in its verdict. Additive.
+- The posture record a suite reads may carry `partner`: a second, existing peer in the run, with its identity and the
+  address it listens on, for the items whose subject is the peer under test as the one that dials. Optional and
+  additive; a record without it reads as before, and those items are then `SKIP`.
 - The prototype suite now reports each arm under the name its item writes (`a1`, not `a1_scope_before_expired`), as the
   contract requires; sub-cases that share a name report the worst of their outcomes.
 - **Breaking?** No.

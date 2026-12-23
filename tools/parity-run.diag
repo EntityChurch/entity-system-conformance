@@ -12,31 +12,52 @@
     "",
     "The ecs list is the items whose drive or expectation is about the ecs binding itself, or whose joined check",
     "has an arm validate-peer only measures over a secure binding. Every other item is channel-independent and is",
-    "run over plain only."
+    "run over plain only.",
+    "",
+    "Run n (2026-12-09): the three ground-up kernels at their dev tips, built to core 0.8.4.14. Keystone's five are",
+    "built to 0.8.4.13 on a branch not yet on keystone's dev; they are measured at their own pin when it lands."
   ],
   "suite": "py-entity-core-protocol",
   "posture": "signoff",
   "partner": {
     "core-go": "core-py",
     "core-rust": "core-go",
-    "core-py": "core-rust",
-    "go": "core-rust",
-    "haskell": "core-py",
-    "lean": "core-go",
-    "ocaml": "core-rust",
-    "swift": "core-py"
+    "core-py": "core-rust"
   },
   "batches": [
-    ["core-go", "core-rust", "core-py", "go"],
-    ["haskell", "lean", "ocaml", "swift"]
+    [
+      "core-go",
+      "core-rust",
+      "core-py"
+    ]
   ],
   "modes": [
-    { "channel": "plain", "partner": true, "items": "parity" },
-    { "channel": "ecs", "partner": false, "items": [
-      "CORE-CHANNEL-TCP-ECS-1", "CORE-CHANNEL-FOREIGN-OPENING-1", "CORE-ECS-EK-CHECK-1", "CORE-ECS-NO-SUITE-1",
-      "CORE-ECS-RETRY-1", "CORE-ECS-MALFORMED-FLIGHT-1", "CORE-ECS-PROTECTION-1", "CORE-FIRSTFRAME-ECS-SEALED-1",
-      "CORE-FIRSTFRAME-ROOT-1", "CORE-PROOF-RESPONDER-BINDING-1", "CORE-PREAUTH-BOUND-G-1", "CORE-EXPIRY-ABSENT-2"
-    ] }
+    {
+      "channel": "plain",
+      "partner": true,
+      "items": "parity"
+    },
+    {
+      "channel": "ecs",
+      "partner": false,
+      "items": [
+        "CORE-CHANNEL-TCP-ECS-1",
+        "CORE-CHANNEL-FOREIGN-OPENING-1",
+        "CORE-ECS-EK-CHECK-1",
+        "CORE-ECS-NO-SUITE-1",
+        "CORE-ECS-RETRY-1",
+        "CORE-ECS-MALFORMED-FLIGHT-1",
+        "CORE-ECS-PROTECTION-1",
+        "CORE-FIRSTFRAME-ECS-SEALED-1",
+        "CORE-FIRSTFRAME-ROOT-1",
+        "CORE-PROOF-RESPONDER-BINDING-1",
+        "CORE-PREAUTH-BOUND-G-1",
+        "CORE-EXPIRY-ABSENT-2"
+      ]
+    }
   ],
-  "timeouts_s": { "oracle": 2400, "suite": 3600 }
+  "timeouts_s": {
+    "oracle": 2400,
+    "suite": 3600
+  }
 }

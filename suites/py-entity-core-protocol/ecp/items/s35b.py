@@ -795,7 +795,8 @@ def member_extension_not_core(ctx):
     arms = []
     try:
         # check set 0.10: arm (i), `deliver_token` given an integer, is withdrawn from the arms — at 0.8.4.14 §3.2
-        # declares `deliver_token` (`system/hash`), so member types judges it; it is the negative control below.
+        # declares `deliver_token` (`system/hash`); whether member types judges it is CSF-130 (open), so it is only
+        # recorded beside the negative control below, never required by it.
         for name, member in (("ii_undefined_member_integer", "py_ecp_undefined_member"),):
             e = with_bad_sig(reroot(b.s, b.R(), A, **{member: 7}), A)
             r = b.env(e)
@@ -817,8 +818,10 @@ def member_extension_not_core(ctx):
         rv = b.s.call(ev)
     finally:
         b.close()
-    differed = (named(ru, eu, 400, "invalid_request") and named(rd, ed, 400, "invalid_request")
-                and named(rb, eb, 401, "authentication_failed") and b.ok(rv, ev))
+    # `deliver_token`'s answer is recorded, not required: whether §5.2's member types judges it (§3.2 declares it,
+    # `meaning: EXTENSION-INBOX`; §5.2 names `uri`, `operation`, `audience`, `deliver_to`) is CSF-130, open.
+    differed = (named(ru, eu, 400, "invalid_request") and named(rb, eb, 401, "authentication_failed")
+                and b.ok(rv, ev))
     return arms_result(arms, ctl(True, differed, {"uri_integer_bad_signature": obs(ru),
                                                   "deliver_token_integer_bad_signature": obs(rd),
                                                   "bad_signature_alone": obs(rb),

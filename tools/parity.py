@@ -35,7 +35,7 @@ answer plays no part. Reported as a count beside the table. Guarded: if one ever
 is printed as a warning, because then it is not a self-test.
 
 HELD FOR A RULING: the checks in HELD, each with why only a ruling can move it — our item cannot score the peer until
-the text decides. FOR ADJUDICATION: the checks in ADJUDICATE, where our item and validate-peer disagree on a peer and the
+the text decides, or (kind `draft`) because validate-peer measures a proposal the pinned text has not folded. FOR ADJUDICATION: the checks in ADJUDICATE, where our item and validate-peer disagree on a peer and the
 text decides between them, so the disagreement goes to the architecture seat as one between two instruments. Both stay in
 the count. Each entry is CHECKED against the run: a held check must be one we could not score at a peer validate-peer
 measured, and an adjudicated one must disagree. An entry the run does not bear out is to do, listed with its reason, and
@@ -81,47 +81,29 @@ HELD = {
     # (kind, reason). kind `unmeasurable`: the item cannot score the peer until the text decides. kind `cannot-fail`:
     # the item scores the peer, but the text gives it nothing to FAIL a peer that breaks what the check asserts, so an
     # agreement measures nothing and is never done. kind `disagree`: the item scores the core text and validate-peer
-    # reads it otherwise, on a question only a ruling answers (not one the text decides: that is ADJUDICATE)
-    "capability/revoke_rejects_zero_token": ("cannot-fail",
-        "CSF-100: no 0.8.4 sentence says `revoke` refuses `ZERO_HASH`, or with which code, so the item holds a peer that "
-        "accepts it `inconclusive` and can fail only a refusal that writes a marker anyway"),
-    "type_system/type_core_envelope_match": ("unmeasurable",
-        "CSF-115: which `core/envelope` definition the floor publishes (core §3.1 against the type system §5.4); in "
-        "flight as -E E2b, not folded"),
-    "type_system/type_system_protocol_execute_match": ("disagree",
-        "whether a §9.5 core type's published definition may carry a field an extension adds: the peer publishes the "
-        "extension's field and validate-peer expects it; by the core text alone (type system §12.2) it is a different "
-        "type"),
-    "type_system/type_system_type_field_spec_match": ("disagree",
-        "as `type_system_protocol_execute_match`"),
-    "security/restriction_unknown_caveat_denied": ("unmeasurable",
-        "CSF-99: which link an unknown `delegation_caveats` key denies. The check's input is a LEAF carrying the key "
-        "under the root, no child (its frames, recorded on the path at core-go 721cb24a, 2026-12-07): the case where "
-        "§5.7's sentence (the carrier is denied) and its pseudocode (only a parent's caveats are read) differ"),
-    "capability/delegate_requires_parent_field": ("unmeasurable",
-        "CSF-101: §3.6 lists the caller test, the parent test and the subset test with no order and a code for the "
-        "first only, so a peer that refuses a zero `parent` first is not shown wrong"),
+    # reads it otherwise, on a question only a ruling answers (not one the text decides: that is ADJUDICATE). kind
+    # `draft`: validate-peer measures an unfolded proposal, which is no obligation of the pinned text; held while no item
+    # names it (an item joined to a draft would score a rule the text does not make), and cleared when the draft folds.
+    # Every 12-07 entry was ruled by arch `-08-q` and the checks rewritten to the rulings (go e34e032c); run n
+    # (0.8.4.14) bears out none of them, so they are gone. History: this file at 06a75ed.
+    "capability/revoke_rejects_zero_token": ("disagree",
+        "CSF-100, held for the fold: the pinned text refuses no `revoke` of `ZERO_HASH`, and our item scores it so; "
+        "validate-peer scores core `-C` Am. 5 row 59 (`400 invalid_params`), which arch ruled stands (`-09-p` §1, "
+        "withdrawing `-08-q`'s `200`) and which folds at the next core cut. Not a peer defect. Clears at that re-pin"),
+    "capability/revoke_token_zero_hash_400_invalid_params": ("disagree",
+        "as `revoke_rejects_zero_token`: the same drive, from the same row 59"),
+    # validate-peer's rows from unfolded proposals (core `-M`, `-C` Am. 5 row 60), as each check's run citation names
+    # them; protocol 449a886 has both under docs/proposals/active/.
+    "security/authenticate_grant_carries_what_verifies_it": ("draft", "core `-M` DRAFT 1 M1, row AUTH-GRANT-1"),
+    "security/response_to_another_author_carries_the_responders_identity": ("draft",
+        "core `-M` DRAFT 1 M2, row RESP-IDENT-1"),
+    "tree_operations/put_answers_the_bound_hash_as_a_system_hash": ("draft", "core `-M` DRAFT 1 M4, row PUT-RESULT-1"),
+    "tree_operations/put_removal_answers_zero_hash": ("draft", "core `-M` DRAFT 1 M4, row PUT-RESULT-2"),
+    "capability/chain_unrepresentable_time_is_pass_1_after_collection": ("draft", "core `-C` DRAFT 1 Am. 5 row 60"),
 }
 
 ADJUDICATE = {
-    # the text decides, and validate-peer and our item read it differently at a peer
-    "capability/ingest_rejects_unrepresentable_expiry":
-        "§5.6 and §3.3 give `403 capability_denied`; the peer answers other codes, and validate-peer reports the code "
-        "§5.6 gives (its frames, recorded on the path, show the peer's answers were not that code)",
-    "type_system/type_system_handler_manifest_match":
-        "the published definition carries `extends`, which neither the core block nor the type system §5.1 gives, so "
-        "its content hash is not the text's; validate-peer reports a content-hash match",
-    "type_system/type_system_capability_revocation_match":
-        "the published definition adds fields; §9.5 with the type system §12.2/§12.3 require the text's content hash, "
-        "and validate-peer reports the difference as tolerable (WARN)",
-    "type_system/type_system_capability_multi_granter_match":
-        "as `type_system_capability_revocation_match`",
-    "type_system/type_system_bounds_match":
-        "a floor definition with an optional field absent; §12.2 makes that a different set of fields, so not compatible "
-        "and a different type (§12.3), and validate-peer reports it tolerable (WARN)",
-    "type_system/type_system_handler_match": "as `type_system_bounds_match`",
-    "type_system/type_system_protocol_error_match":
-        "a floor definition with optional fields added; as `type_system_bounds_match`",
+    # the text decides, and validate-peer and our item read it differently at a peer. None at run n.
 }
 
 
@@ -233,6 +215,7 @@ def score(items: dict, floor_checks: set, modes: list[tuple[dict, dict]]) -> dic
     done -= set(short)
     cannot = {oc for oc in done if HELD.get(oc, ("",))[0] == "cannot-fail"}
     done -= cannot
+    done -= {oc for oc in done if HELD.get(oc, ("",))[0] == "draft"}   # an item joined to a draft: ours, below
     todo = allx - done
     held, adjud, misheld = set(cannot), set(), {}
     for oc in sorted(todo):
@@ -246,9 +229,12 @@ def score(items: dict, floor_checks: set, modes: list[tuple[dict, dict]]) -> dic
                 held.add(oc)
             elif HELD[oc][0] == "disagree" and disagree_at.get(oc):
                 held.add(oc)
+            elif HELD[oc][0] == "draft" and oc not in full and oc not in part:
+                held.add(oc)
             else:
                 misheld[oc] = (f"held as {HELD[oc][0]}, but " + (
                     "nothing disagrees in this run" if HELD[oc][0] == "disagree" else
+                    "an item names it, and a draft is no obligation of the pinned text" if HELD[oc][0] == "draft" else
                     "our item disagrees at " + ", ".join(sorted(disagree_at[oc])) if disagree_at.get(oc) else
                     "the run shows no peer validate-peer measured and we did not"))
         elif oc in ADJUDICATE:
@@ -542,13 +528,22 @@ def self_test_() -> int:
     S = score(items, set(), [(o, su)])
     expect("an agreeing check whose item cannot fail a breaking peer is held, never done", "x/a" in S["held"] and "x/a" not in S["done"])
     del HELD["x/a"]
+    o_dr = {p: rep(*[(c, "PASS") for c in ("x/a", "x/b", "x/c", "x/d", "x/e")]) for p in ("p1", "p2")}
+    HELD["x/e"] = ("draft", "planted")
+    S = score(items, set(), [(o_dr, su)])
+    expect("a check measuring a draft that no item names is held", "x/e" in S["held"])
+    HELD["x/a"] = ("draft", "planted")
+    S = score(items, set(), [(o_dr, su)])
+    expect("a check held as a draft that an item names is ours, not held, even agreeing",
+           "x/a" in S["misheld"] and "x/a" not in S["held"])
+    del HELD["x/e"], HELD["x/a"]
     expect("validate-peer FAIL at a peer refuses the run",
            preflight("aa", [("m", {"p1": rep(("x/a", "FAIL"), failed=1)}, {"p1": ver()})]))
     expect("a verdict that read another check set refuses the run", preflight("bb", [("m", {"p1": rep()}, {"p1": ver()})]))
     expect("a peer with an oracle report and no verdict refuses the run", preflight("aa", [("m", {"p1": rep(), "p2": rep()}, {"p1": ver()})]))
     expect("a clean run is not refused", not preflight("aa", [("m", {"p1": rep()}, {"p1": ver()})]))
     print(f"parity self-test: {'OK' if ok else 'FAILED'} — planted: an arm PASS under a `same` control, a shortfall peer, "
-          "a held check the run does not bear out, an adjudication that agrees, an agreement that cannot fail, an oracle FAIL, a foreign check-set "
+          "a held check the run does not bear out, an adjudication that agrees, an agreement that cannot fail, a draft held and a draft an item names, an oracle FAIL, a foreign check-set "
           "digest, a missing verdict")
     return 0 if ok else 1
 

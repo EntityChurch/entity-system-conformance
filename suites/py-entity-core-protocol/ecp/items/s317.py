@@ -300,10 +300,16 @@ def tree_delete(ctx):
 
         def gone(r, e):
             return isinstance(r, S.Response) and r.status == 404 and not _is_entity(r, e)
-        arms = [_arm("put", S.answered_ok(ra) and S.answered_ok(rb), absent=_s(ra), null=_s(rb)),
-                _arm("get", gone(rga, t.E1) and gone(rgb, t.E2), a=_s(rga), b=_s(rgb)),
-                _arm("listing", _is_listing(rl) and isinstance(ent, dict) and "c" in ent and "a" not in ent
-                     and "b" not in ent, keys=keys, answer=_s(rl)),
+        # `entity` absent (put/get/listing, joined) and `entity: null` (the _null arms, the text's "absent or null",
+        # §3.9 and §6.3; unjoined: validate-peer drives the absent form only) are separate inputs, scored apart.
+        arms = [_arm("put", S.answered_ok(ra), absent=_s(ra)),
+                _arm("get", gone(rga, t.E1), a=_s(rga)),
+                _arm("listing", _is_listing(rl) and isinstance(ent, dict) and "c" in ent and "a" not in ent,
+                     keys=keys, answer=_s(rl)),
+                _arm("put_null", S.answered_ok(rb), null=_s(rb)),
+                _arm("get_null", gone(rgb, t.E2), b=_s(rgb)),
+                _arm("listing_null", _is_listing(rl) and isinstance(ent, dict) and "c" in ent and "b" not in ent,
+                     keys=keys),
                 _arm("unbound", _code(ru, 404, "not_found"), answer=_s(ru))]
         control = ctl(True, isinstance(before, dict) and {"a", "b", "c"} <= set(before) and _is_entity(ga0, t.E1),
                       {"listing_before": sorted(before) if isinstance(before, dict) else None, "get_before": _s(ga0)})

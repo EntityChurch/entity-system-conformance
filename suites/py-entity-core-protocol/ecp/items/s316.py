@@ -133,6 +133,13 @@ def handler_bootstrap(ctx):
             def published(n):
                 return _type_published(t, n, types)
             arms.append(_io_arm(h + "_io_types_valid", "input_type", opm, MANIFEST.get(x, {}), ops, published))
+            # Every type the interface itself names (input or output) is published: needs no manifest, so it is
+            # measurable where §6.2 writes the specs {...}. A separate obligation from matching the manifest.
+            named = sorted({v for o in (opm.values() if isinstance(opm, dict) else []) if isinstance(o, dict)
+                            for v in (o.get("input_type"), o.get("output_type")) if isinstance(v, str)})
+            unpub = [n for n in named if not published(n)]
+            arms.append(_arm(h + "_io_types_published", isinstance(opm, dict) and not unpub, None,
+                             named=named, not_published=unpub))
             # joined to no check: the same comparison for the output types
             arms.append(_io_arm(h + "_output_types", "output_type", opm, MANIFEST.get(x, {}), ops, published))
             rd = t.tree_get(x)
@@ -238,7 +245,7 @@ def register_writes(ctx):
         # process_registration step 1: the interface carries the manifest's name and operations. Its own obligation,
         # scored apart from the interface being at its path
         arms.append(_arm("interface_content", _is(ri, "system/handler/interface") and di.get("name") == MANIFEST_NAME
-                         and di.get("operations") == MANIFEST_OPS, None, name=di.get("name"),
+                         and di.get("operations") == MANIFEST_OPS, None, interface_name=di.get("name"),
                          operations=di.get("operations")) if _is(ri, "system/handler/interface") else
                     ("interface_content", "inconclusive", {"reason": "no interface read at its path"}))
         rh = t.tree_get(p)

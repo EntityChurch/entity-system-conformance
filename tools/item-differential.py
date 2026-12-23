@@ -85,12 +85,16 @@ def floor_types(spec_md: Path) -> list[str]:
     txt = spec_md.read_text()
     a = txt.index("\n### 9.5 ")
     b = txt.index("\n### 9.5a", a)
-    names, inblock = [], False
+    # A block under a conditional heading (`**Type handler (3), when `system/type` is registered**`, since 0.8.4.14) is
+    # the conditional class, not the floor: it is skipped, and the count is still checked by the caller.
+    names, inblock, heading = [], False, ""
     for line in txt[a:b].splitlines():
+        if line.startswith("**"):
+            heading = line
         if line.startswith("```"):
             inblock = not inblock
             continue
-        if inblock:
+        if inblock and ", when " not in heading:
             names += line.split()
     return names
 

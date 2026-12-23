@@ -421,7 +421,7 @@ def negotiate_protocols_disjoint(ctx):
                   ctl(True, S.established(rc), S.ev_summary(rc)))
 
 
-@item("CORE-NEGOTIATE-HASH-FORMATS-1", SEC, "none")
+@item("CORE-NEGOTIATE-HASH-FORMATS-1", SEC, "negotiation/format_disjoint_reject")
 def negotiate_hash_formats(ctx):
     seen = {}
 
@@ -438,7 +438,7 @@ def negotiate_hash_formats(ctx):
                   ctl(True, S.established(rc), S.ev_summary(rc)))
 
 
-@item("CORE-NEGOTIATE-KEY-TYPES-1", SEC, "none")
+@item("CORE-NEGOTIATE-KEY-TYPES-1", SEC, "negotiation/keytype_disjoint_reject")
 def negotiate_key_types_1(ctx):
     # The suite's identity is Ed25519, as is the responder's, so "omits the responder's key_type and contains
     # the suite's own" cannot both hold. key_types = ["ed448"] fails only §4.5's half (i) (the responder's own

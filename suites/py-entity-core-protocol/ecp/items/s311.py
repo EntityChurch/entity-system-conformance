@@ -306,7 +306,7 @@ def chain_carried_only(ctx):
                        "a link the request does not carry is refused as one not held")
 
 
-@item("CORE-CHAIN-DEPTH-1", SEC, "")
+@item("CORE-CHAIN-DEPTH-1", SEC, "resource_bounds/r2_chain_depth_over_limit (arm x)")
 def chain_depth(ctx):
     st = Seat(ctx, need=[NEED_PROBE])
     N, n_src = depth_N(ctx)

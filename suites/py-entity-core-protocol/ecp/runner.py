@@ -8,7 +8,7 @@ import traceback
 from . import cbor, diag, paths
 from .context import Ctx
 from . import items as I
-from .items import s31, s32, s33, s34, s35, s35b, s36, s37, s38, s39, s310, s311, s312, s313, s314  # noqa: F401  (registration)
+from .items import s31, s32, s33, s34, s35, s35b, s36, s37, s38, s39, s310, s311, s312, s313, s314, s315, s316, s317, s318, s319  # noqa: F401  (registration)
 
 
 def _document_order():
@@ -48,7 +48,7 @@ def _document_order():
 _document_order()
 
 SUITE_NAME = "py-entity-core-protocol"
-SUITE_VERSION = "0.4.1"
+SUITE_VERSION = "0.5.0"
 FLAGS_WITH_VALUE = {"addr", "channel", "profile", "posture", "out", "items", "section", "peer"}
 FLAGS_BOOL = {"list-items", "h", "help"}
 
@@ -115,14 +115,15 @@ def run_item(ctx, reg):
     c = res.control
     outcome = res.outcome
     msg = res.message
+    demoted = False
     # contract rule 4: a PASS whose control did not come out differently is inconclusive
     if outcome == "PASS" and c.get("ran") and c.get("outcome") not in ("differed", "baseline-held"):
-        outcome = "inconclusive"
+        outcome, demoted = "inconclusive", True
         msg = "the negative control did not come out differently: " + msg
     if outcome == "PASS" and not c.get("ran") and c.get("outcome") != "not-constructible":
-        outcome = "inconclusive"
+        outcome, demoted = "inconclusive", True
         msg = "the negative control did not run: " + msg
-    return {
+    out = {
         "item_id": reg["id"],
         "oracle_check": reg["oracle_check"],
         "outcome": outcome,
@@ -132,6 +133,10 @@ def run_item(ctx, reg):
         "message": msg,
         "elapsed_ms": int((time.monotonic() - t0) * 1000),
     }
+    if res.arms:
+        # contract rule 5: each arm's outcome. An item the control rule demoted demotes every arm that passed
+        out["arms"] = {k: ("inconclusive" if v == "PASS" and demoted else v) for k, v in res.arms.items()}
+    return out
 
 
 def _ms(v):

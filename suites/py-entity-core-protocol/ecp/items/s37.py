@@ -104,7 +104,7 @@ def tree_put_cas(ctx):
         w.close()
     a_ok = S.answered_ok(ra) and oa["bound_after"] == "E2"
     b_ok = S.refused_as(rb, 409, "hash_mismatch") and ob["bound_after"] == "E1"
-    arms = [("a_unbound_path", "PASS" if a_ok else "FAIL", oa), ("b_bound_path", "PASS" if b_ok else "FAIL", ob)]
+    arms = [("a", "PASS" if a_ok else "FAIL", oa), ("b", "PASS" if b_ok else "FAIL", ob)]
     differed = code_of(ra) != code_of(rb)
     return arms_result(arms, ctl(True, differed, {"a": code_of(ra), "b": code_of(rb), "antecedent": w.antecedent}),
                        "ZERO_HASH: 200 and E2 bound at the unbound path; 409 hash_mismatch, E1 kept, at the bound one")
@@ -137,7 +137,8 @@ def tree_put_cas_null(ctx):
     return Result(out, msg, {"null_expected_hash": o}, ctl(True, differed, {"expected_hash_absent": oc}))
 
 
-@item("CORE-TREE-PUT-CAS-SPELLING-1", SEC, "tree_operations/put_other_zero_spellings_400_invalid_request_binding_unchanged")
+@item("CORE-TREE-PUT-CAS-SPELLING-1", SEC, "tree_operations/put_other_zero_spellings_400_invalid_params_binding_unchanged (arms a, b, c), "
+      "tree_operations/put_expected_hash_unrun_format_400_unsupported_binding_unchanged (arm d)")
 def tree_put_cas_spelling(ctx):
     # 0.7: (a), (b), (c), (e) are 400 invalid_params (§3.9 put-request.expected_hash: a hash that does not decode,
     # or whose length does not match a format the peer runs, is params.data's, the handler's to judge); (d), a
@@ -145,12 +146,12 @@ def tree_put_cas_spelling(ctx):
     w = Write(ctx)
     arms = []
     try:
-        for name, spelling, want in (("a_empty_bstr", b"", (400, "invalid_params")),
-                                     ("b_h00", b"\x00", (400, "invalid_params")),
-                                     ("c_00_and_31_zero_bytes", b"\x00" * 32, (400, "invalid_params")),
-                                     ("d_02_and_64_zero_bytes", b"\x02" + b"\x00" * 64,
+        for name, spelling, want in (("a", b"", (400, "invalid_params")),
+                                     ("b", b"\x00", (400, "invalid_params")),
+                                     ("c", b"\x00" * 32, (400, "invalid_params")),
+                                     ("d", b"\x02" + b"\x00" * 64,
                                       (400, "unsupported_content_hash_format")),
-                                     ("e_h02", b"\x02", (400, "invalid_params"))):
+                                     ("e", b"\x02", (400, "invalid_params"))):
             p = w.BOUND()
             r = w.put(p, w.E2, spelling)
             o = arm_obs(w, r, p)
@@ -228,13 +229,19 @@ def authn_malformed_grant_token(ctx):
                   ctl(True, differed, {"no_grant": S.ev_summary(rn), "zero_hash_recorded_not_control": S.ev_summary(rz)}))
 
 
-@item("CORE-NEGOTIATE-EMPTY-LIST-1", SEC, "none")
+def _negotiate_empty(ctx, name, member, code):
+    r, _ = run_arm(ctx, lambda s: s.build_auth(ctx.ident, params={member: []})[0])
+    rc, _ = run_arm(ctx, lambda s: s.build_auth(ctx.ident, params_del=(member,))[0])
+    return arms_result([(name,) + score_refusal(r, 400, code)],
+                       ctl(True, S.established(rc), {"member_absent": S.ev_summary(rc)}),
+                       "an empty %s is a present, empty offer: 400 %s" % (member, code))
+
+
+@item("CORE-NEGOTIATE-EMPTY-LIST-1", SEC, "session_layer/session_authenticate_empty_hash_formats_400_incompatible")
 def negotiate_empty_list(ctx):
-    arms = []
-    for name, member, code in (("a_hash_formats_empty", "hash_formats", "incompatible_hash_format"),
-                               ("b_key_types_empty", "key_types", "unsupported_key_type")):
-        r, _ = run_arm(ctx, lambda s, m=member: s.build_auth(ctx.ident, params={m: []})[0])
-        arms.append((name,) + score_refusal(r, 400, code))
-    rc, _ = run_arm(ctx, lambda s: s.build_auth(ctx.ident, params_del=("hash_formats", "key_types"))[0])
-    return arms_result(arms, ctl(True, S.established(rc), {"members_absent": S.ev_summary(rc)}),
-                       "an empty list is a present, empty offer: 400 incompatible_hash_format / unsupported_key_type")
+    return _negotiate_empty(ctx, "a_hash_formats_empty", "hash_formats", "incompatible_hash_format")
+
+
+@item("CORE-NEGOTIATE-EMPTY-LIST-2", SEC, "session_layer/session_authenticate_empty_key_types_400_unsupported")
+def negotiate_empty_list_2(ctx):
+    return _negotiate_empty(ctx, "b_key_types_empty", "key_types", "unsupported_key_type")

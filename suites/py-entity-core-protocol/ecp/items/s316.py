@@ -1,0 +1,258 @@
+"""Check-set §3.16 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — handlers: the bootstrap handlers as published,
+and `register`.
+
+Terms, as the section head names them: G and GET(t) (§3.15); BOOT (connect, tree, capability, with the operations
+the text gives each); AREA (local/cnf-{r}); BODY (a compute/literal bound at {AREA}/body); REG (register under G at
+system/handler/{P} with manifest {name: "cnf-h", operations: {noop: {}}, expression_path: "{AREA}/body"}).
+"""
+
+import secrets
+
+from .. import model, session as S
+from ..chain import Seat
+from . import Result, Skip, arms_result, ctl, item
+
+SEC = "3.16"
+BOOT = (("connect", "system/protocol/connect", ("authenticate", "renew")),
+        ("tree", "system/tree", ("get", "put")),
+        ("capability", "system/capability", ("request", "revoke", "configure", "delegate")))
+
+
+def _res(r):
+    return r.result if isinstance(r, S.Response) and isinstance(r.result, dict) else {}
+
+
+def _data(r):
+    d = _res(r).get("data")
+    return d if isinstance(d, dict) else {}
+
+
+def _is(r, etype):
+    return S.answered_ok(r) and _res(r).get("type") == etype
+
+
+def _arm(name, ok, r=None, **obs):
+    if r is not None:
+        obs["answer"] = S.ev_summary(r)
+    return (name, "PASS" if ok else "FAIL", obs)
+
+
+@item("CORE-HANDLER-LISTING-1", SEC, "handlers/handlers_listing_available")
+def handler_listing(ctx):
+    t = Seat(ctx, need=(("system/tree", "get", "system/handler/system/tree"),), need_live=False)
+    try:
+        r = t.tree_get("system/handler/")
+        ent = _data(r).get("entries")
+        ok = _is(r, "system/tree/listing") and isinstance(ent, dict) and len(ent) > 0
+        rc = t.tree_get("system/handler/system/tree")
+        control = ctl(True, _res(rc).get("type") != "system/tree/listing",
+                      {"answer": S.ev_summary(rc), "type": _res(rc).get("type")})
+        return Result("PASS" if ok else "FAIL",
+                      "system/handler/ answers a system/tree/listing" if ok
+                      else "system/handler/ did not answer a non-empty system/tree/listing",
+                      {"answer": S.ev_summary(r), "entries": len(ent) if isinstance(ent, dict) else None}, control)
+    finally:
+        t.close()
+
+
+def _type_published(t, name, cache):
+    if name not in cache:
+        r = t.tree_get("system/type/" + name)
+        cache[name] = _is(r, "system/type") and _data(r).get("name") == name
+    return cache[name]
+
+
+@item("CORE-HANDLER-BOOTSTRAP-1", SEC, "handlers/handler_{connect,tree,capability}_{present,interface_type,"
+      "pattern_match,operations_match,io_types_valid,dispatch_entity,dispatch_type,interface_ref}")
+def handler_bootstrap(ctx):
+    need = tuple(("system/tree", "get", p) for _, x, _ in BOOT for p in ("system/handler/" + x, x))
+    t = Seat(ctx, need=need, need_live=False)
+    try:
+        arms, types = [], {}
+        for h, x, ops in BOOT:
+            ri = t.tree_get("system/handler/" + x)
+            di = _data(ri)
+            arms.append(_arm(h + "_present", S.answered_ok(ri) and bool(_res(ri)), ri))
+            arms.append(_arm(h + "_interface_type", _is(ri, "system/handler/interface"), None,
+                             type=_res(ri).get("type")))
+            arms.append(_arm(h + "_pattern_match", di.get("pattern") == x, None, pattern=di.get("pattern")))
+            opm = di.get("operations")
+            arms.append(_arm(h + "_operations_match", isinstance(opm, dict) and all(o in opm for o in ops), None,
+                             required=list(ops), operations=sorted(opm) if isinstance(opm, dict) else opm))
+            io = sorted({spec.get("input_type") for spec in (opm.values() if isinstance(opm, dict) else ())
+                         if isinstance(spec, dict) and isinstance(spec.get("input_type"), str)})
+            missing = [n for n in io if not _type_published(t, n, types)]
+            arms.append(_arm(h + "_io_types_valid", isinstance(opm, dict) and not missing, None,
+                             io_types=io, not_published=missing))
+            rd = t.tree_get(x)
+            dd = _data(rd)
+            arms.append(_arm(h + "_dispatch_entity", S.answered_ok(rd) and bool(_res(rd)), rd))
+            arms.append(_arm(h + "_dispatch_type", _is(rd, "system/handler"), None, type=_res(rd).get("type")))
+            arms.append(_arm(h + "_interface_ref", dd.get("interface") == "system/handler/" + x, None,
+                             interface=dd.get("interface")))
+        y = "system/handler/system/tree/cnf-" + secrets.token_hex(4)
+        rc = t.tree_get(y)
+        control = ctl(True, not (_is(rc, "system/handler/interface") and _data(rc).get("pattern") == y[15:]),
+                      {"target": y, "answer": S.ev_summary(rc)})
+        return arms_result(arms, control, "the three bootstrap handlers are published as the text describes",
+                           "bootstrap handler arms not passing: ")
+    finally:
+        t.close()
+
+
+# ---------------------------------------------------------------- register
+
+def _area():
+    return "local/cnf-" + secrets.token_hex(4)
+
+
+def _reg(t, p, body, cap=None, inc=None, resource=None):
+    m = {"name": "cnf-h", "operations": {"noop": {}}, "expression_path": body}
+    kw = {"resource": resource} if resource is not None else {"targets": ["system/handler/" + p]}
+    return t.call(t.authored(cap or t.G, inc if inc is not None else t.G_inc, uri="system/handler",
+                             operation="register", params=model.entity("system/handler/register-request",
+                                                                       {"manifest": m}), **kw))
+
+
+def _unreg(t, p):
+    return t.call(t.authored(t.G, t.G_inc, uri="system/handler", operation="unregister",
+                             targets=["system/handler/" + p], params=S.empty_params()))
+
+
+def _noop(t, p):
+    return t.call(t.authored(t.G, t.G_inc, uri=p, operation="noop", params=S.empty_params()))
+
+
+def _need(area):
+    return (("system/tree", "put", area + "/body"), ("system/tree", "get", "system/handler/" + area + "/h"),
+            ("system/handler", "register", "system/handler/" + area + "/h"),
+            ("system/handler", "unregister", "system/handler/" + area + "/h"))
+
+
+def _body(t, area):
+    body = area + "/body"
+    rb = t.tree_put(body, model.entity("compute/literal", {"value": "cnf"}))
+    return body, rb
+
+
+@item("CORE-REGISTER-WRITES-1", SEC, "handlers/core_register_{body_binding,op_status,op_result,manifest_at_path,"
+      "handler_at_path,grant_at_path,grant_signature_at_invariant_path,dispatch_reached,unregister_status,"
+      "unregister_signature_kept}")
+def register_writes(ctx):
+    area = _area()
+    t = Seat(ctx, need=_need(area), need_live=False)
+    p = area + "/h"
+    registered = False
+    try:
+        body, rb = _body(t, area)
+        arms = [_arm("body_binding", S.answered_ok(rb), rb)]
+        r = _reg(t, p, body)
+        registered = isinstance(r, S.Response) and r.status == 200
+        arms.append(_arm("op_status", registered, r))
+        arms.append(_arm("op_result", _is(r, "system/handler/register-result") and _data(r).get("pattern") == p,
+                         None, type=_res(r).get("type"), pattern=_data(r).get("pattern")))
+        ri = t.tree_get("system/handler/" + p)
+        di = _data(ri)
+        arms.append(_arm("manifest_at_path", _is(ri, "system/handler/interface") and di.get("pattern") == p, ri,
+                         data=di))
+        rh = t.tree_get(p)
+        dh = _data(rh)
+        arms.append(_arm("handler_at_path", _is(rh, "system/handler") and dh.get("interface") == "system/handler/" + p
+                         and dh.get("expression_path") == body, rh))
+        rg = t.tree_get("system/capability/grants/" + p)
+        g = _res(rg).get("content_hash") if _is(rg, "system/capability/token") else None
+        arms.append(_arm("grant_at_path", g is not None and _data(rg).get("granter") == t.p_entity["content_hash"],
+                         rg, granter=_data(rg).get("granter")))
+        sig_ok = False
+        if isinstance(g, bytes):
+            rs = t.tree_get("system/signature/" + g.hex())
+            sig_ok = _is(rs, "system/signature") and _data(rs).get("target") == g
+            arms.append(_arm("grant_signature_at_invariant_path", sig_ok, rs))
+        else:
+            arms.append(("grant_signature_at_invariant_path", "inconclusive", {"reason": "no grant read at its path"}))
+        rx = _noop(t, p)
+        arms.append(_arm("dispatch_reached", registered and not S.refused_as(rx, 404, "handler_not_found"), rx))
+        ru = _unreg(t, p) if registered else None
+        registered = registered and not (isinstance(ru, S.Response) and ru.status == 200)
+        arms.append(_arm("unregister_status", isinstance(ru, S.Response) and ru.status == 200, ru) if ru is not None
+                    else ("unregister_status", "inconclusive", {"reason": "register was not 200"}))
+        if isinstance(g, bytes) and sig_ok:
+            rs2 = t.tree_get("system/signature/" + g.hex())
+            arms.append(_arm("unregister_signature_kept", _is(rs2, "system/signature")
+                             and _data(rs2).get("target") == g, rs2))
+        else:
+            arms.append(("unregister_signature_kept", "inconclusive",
+                         {"reason": "the grant's signature was not read before unregister"}))
+        rc = _noop(t, p)
+        control = ctl(True, S.refused_as(rc, 404, "handler_not_found"), {"after_unregister": S.ev_summary(rc),
+                                                                        "before": S.ev_summary(rx)})
+        return arms_result(arms, control, "register made the five writes and was dispatched to; unregister kept "
+                           "the grant's signature", "register arms not passing: ")
+    finally:
+        if registered:
+            _unreg(t, p)
+        t.close()
+
+
+@item("CORE-REGISTER-REFUSED-1", SEC, "handlers/core_register_{capability_positive_control,capability_refused,"
+      "refused_publishes_nothing}")
+def register_refused(ctx):
+    area = _area()
+    t = Seat(ctx, need=_need(area), need_live=False)
+    done = []
+    try:
+        body, rb = _body(t, area)
+        if not S.answered_ok(rb):
+            raise Skip("setup: binding BODY at %s under G was not answered 200: %r" % (body, S.ev_summary(rb)))
+        p1, p2 = area + "/h1", area + "/h2"
+        r1 = _reg(t, p1, body)
+        if isinstance(r1, S.Response) and r1.status == 200:
+            done.append(p1)
+        ct, cinc = t.child(t.G, [{"handlers": {"include": ["system/tree"]}, "resources": {"include": ["/*/*"]},
+                                  "operations": {"include": ["register"]}}])
+        r2 = _reg(t, p2, body, cap=ct, inc=t.G_inc + cinc)
+        if isinstance(r2, S.Response) and r2.status == 200:
+            done.append(p2)
+        reads = {"interface": t.tree_get("system/handler/" + p2), "handler": t.tree_get(p2),
+                 "grant": t.tree_get("system/capability/grants/" + p2)}
+        bound = [k for k, (rr, ty) in {"interface": (reads["interface"], "system/handler/interface"),
+                                       "handler": (reads["handler"], "system/handler"),
+                                       "grant": (reads["grant"], "system/capability/token")}.items() if _is(rr, ty)]
+        arms = [_arm("capability_positive_control", p1 in done, r1),
+                _arm("capability_refused", S.refused_as(r2, 403, "capability_denied"), r2),
+                _arm("refused_publishes_nothing", not bound, None, bound=bound,
+                     reads={k: S.ev_summary(v) for k, v in reads.items()})]
+        control = ctl(True, p1 in done and p2 not in done, {"under_G": S.ev_summary(r1), "under_C_TREE": S.ev_summary(r2)})
+        return arms_result(arms, control, "a register whose capability does not cover the handlers handler is 403 "
+                           "capability_denied and installs nothing", "register refusal arms not passing: ")
+    finally:
+        for p in done:
+            _unreg(t, p)
+        t.close()
+
+
+@item("CORE-REGISTER-TARGET-COUNT-1", SEC, "handlers/register_zero_effective_targets_path_required, "
+      "handlers/register_pattern_target_malformed_resource")
+def register_target_count(ctx):
+    area = _area()
+    t = Seat(ctx, need=_need(area), need_live=False)
+    done = []
+    try:
+        body, rb = _body(t, area)
+        if not S.answered_ok(rb):
+            raise Skip("setup: binding BODY at %s under G was not answered 200: %r" % (body, S.ev_summary(rb)))
+        z = "system/handler/" + area + "/z"
+        r0 = _reg(t, None, body, resource={"targets": [z], "exclude": [z]})
+        rp = _reg(t, None, body, resource={"targets": ["system/handler/" + area + "/*"]})
+        rc = _reg(t, area + "/z", body)
+        if isinstance(rc, S.Response) and rc.status == 200:
+            done.append(area + "/z")
+        arms = [_arm("zero", S.refused_as(r0, 400, "path_required"), r0),
+                _arm("pattern", S.refused_as(rp, 400, "malformed_resource"), rp)]
+        control = ctl(True, bool(done), {"one_target": S.ev_summary(rc)})
+        return arms_result(arms, control, "zero effective targets: 400 path_required; a pattern target: 400 "
+                           "malformed_resource", "target-count arms not passing: ")
+    finally:
+        for p in done:
+            _unreg(t, p)
+        t.close()

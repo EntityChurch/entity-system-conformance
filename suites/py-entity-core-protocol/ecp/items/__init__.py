@@ -29,11 +29,12 @@ class Inconclusive(Exception):
 
 
 class Result:
-    def __init__(self, outcome, message, observed=None, control=None):
+    def __init__(self, outcome, message, observed=None, control=None, arms=None):
         self.outcome = outcome
         self.message = message
         self.observed = observed or {}
         self.control = control or {"ran": False, "outcome": "not-constructible", "observed": {}}
+        self.arms = arms or {}
 
 
 def ctl(ran, differed, observed, why=None):
@@ -58,7 +59,7 @@ def arms_result(arms, control, pass_msg, fail_msg=None):
     obs = {a[0]: {"outcome": a[1], "observed": a[2]} for a in arms}
     bad = [a[0] for a in arms if a[1] != "PASS"]
     msg = pass_msg if oc == "PASS" else (fail_msg or "arms not passing: ") + ", ".join(bad)
-    return Result(oc, msg, obs, control)
+    return Result(oc, msg, obs, control, {a[0]: a[1] for a in arms})
 
 
 # ---------------------------------------------------------------- shared steps

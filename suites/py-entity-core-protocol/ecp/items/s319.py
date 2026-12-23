@@ -1,0 +1,333 @@
+"""Check-set §3.19 (0.9, reading ENTITY-CORE-PROTOCOL.md 0.8.4) — before establishment: one frame answered, and what
+is pipelined behind it.
+
+Terms, as the section head names them: A (the honest establishing authenticate), A✗ (its proof signed by another
+key), NC (a frame that decodes and is not canonical ECF), DEEP (66 array heads), OVER (one past the frame-size bound
+B), G (the bytes-before-establishment bound), PIPE / SEP (two packagings), no byte.
+"""
+
+import secrets
+import time
+
+from .. import cbor, model, plain, session as S
+from ..context import Ctx  # noqa: F401  (type reference only)
+from . import Result, Skip, arms_result, ctl, established, item, observe_close, ready
+
+SEC = "3.19"
+NONMIN = cbor.RawCBOR(b"\x18\x05")            # the integer 5, not in its shortest form
+DEFAULT_B = 16 * 1024 * 1024                    # §4.10(a)'s recommended default (CSF-117)
+DEFAULT_G = 64 * 1024                           # §4.10(g)'s recommended default (CSF-117)
+WINDOW = 6.0
+
+
+def _bound(ctx, keys, default):
+    pos = ctx.posture or {}
+    for k in keys:
+        v = pos.get(k)
+        if isinstance(v, int) and not isinstance(v, bool):
+            return v
+    return default
+
+
+def B_of(ctx):
+    return _bound(ctx, ("max_payload", "max_envelope_size", "max_payload_bytes"), DEFAULT_B)
+
+
+def G_of(ctx):
+    return _bound(ctx, ("max_preauth_bytes", "bytes_before_establishment"), DEFAULT_G)
+
+
+def other_ident():
+    return model.Identity(secrets.token_bytes(32))
+
+
+def A(s, ctx, **kw):
+    return s.build_auth(ctx.ident, **kw)[0]
+
+
+def A_bad(s, ctx):
+    return s.build_auth(ctx.ident, proof_signer=other_ident())[0]
+
+
+def nc_frame(pad=0):
+    d = {"request_id": S.new_request_id(), "uri": "system/tree", "operation": "get",
+         "params": S.empty_params(), "x": NONMIN}
+    if pad:
+        d["pad"] = b"\x00" * pad
+    return cbor.encode(model.make_envelope(model.entity(S.EXECUTE, d)))
+
+
+def deep_frame(heads=66):
+    return b"\x81" * heads + b"\x00"
+
+
+def over_frame(B):
+    return (B + 1).to_bytes(4, "big"), b"\x00" * (B + 1)
+
+
+def send_pipe(s, frames, sep=False):
+    """frames: list of CBOR byte strings (or (prefix, body) pairs for a raw frame). PIPE packs the stream into DATA
+    messages back to back; SEP starts each frame in a new DATA message."""
+    parts = [f[0] + f[1] if isinstance(f, tuple) else plain.frame(f) for f in frames]
+    if sep:
+        out = b"".join(plain.data_messages(p) for p in parts)
+    else:
+        out = plain.data_messages(b"".join(parts))
+    s.ch.send_raw(out)
+
+
+def collect(s, window=WINDOW):
+    """Every event until the transport ends or `window` passes: ('resp', summary, Response) | ('close',) | ('eof',)
+    | ('timeout',)."""
+    out = []
+    deadline = time.monotonic() + window
+    while True:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            out.append(("timeout",))
+            return out
+        ev = s.ch.next_event(time.monotonic() + rem)
+        if ev[0] == "frame":
+            env, viol, err = S.decode_frame(ev[1])
+            r = S.Response(ev[1], env, viol, err, s.responder, None)
+            out.append(("resp", r.summary(), r))
+            continue
+        if ev[0] == "close":
+            out.append(("close",))
+            continue
+        out.append((ev[0],))
+        if ev[0] in ("eof", "malformed"):
+            return out
+
+
+def resps(evs):
+    return [e[2] for e in evs if e[0] == "resp"]
+
+
+def shape(evs):
+    return [e[1] if e[0] == "resp" else e[0] for e in evs]
+
+
+def refused_then_close(evs, status, code):
+    """Exactly one frame, the coded refusal, then the responder's CLOSE, and no frame after."""
+    rs = resps(evs)
+    kinds = [e[0] for e in evs]
+    return (len(rs) == 1 and rs[0].signed and rs[0].status == status and rs[0].code == code and "close" in kinds
+            and kinds.index("close") > kinds.index("resp"))
+
+
+def accepted_then(evs, a_env, status, code):
+    rs = resps(evs)
+    return (len(rs) >= 2 and rs[0].status == 200 and rs[0].request == model.name_of(a_env)
+            and rs[1].signed and rs[1].status == status and rs[1].code == code)
+
+
+def fresh(ctx):
+    return ready(ctx)
+
+
+def run_arm(ctx, build, sep=False, window=WINDOW):
+    s = fresh(ctx)
+    try:
+        a_env, frames = build(s)
+        send_pipe(s, frames, sep=sep)
+        evs = collect(s, window)
+        return a_env, evs, s.ch.conn.reset
+    finally:
+        s.close()
+
+
+@item("CORE-PREAUTH-PIPELINE-1", SEC, "session_layer/session_42a_p1a…p1e, session_42a_refused_authenticate_second_"
+      "authenticate_unanswered (each by arm)")
+def preauth_pipeline(ctx):
+    B = B_of(ctx)
+    arms = {}
+
+    def mk(first, second):
+        def build(s):
+            a = first(s)
+            return a, [cbor.encode(a), second]
+        return build
+
+    a, ev, _ = run_arm(ctx, mk(lambda s: A_bad(s, ctx), nc_frame()))
+    arms["p1a"] = (refused_then_close(ev, 401, "authentication_failed"), shape(ev))
+    a, ev, _ = run_arm(ctx, mk(lambda s: A(s, ctx), nc_frame()))
+    arms["p1b"] = (accepted_then(ev, a, 400, "non_canonical_ecf"), shape(ev))
+    p1b_ev = ev
+    a, ev, _ = run_arm(ctx, mk(lambda s: A(s, ctx), over_frame(B)), window=60.0)
+    arms["p1c"] = (accepted_then(ev, a, 413, "payload_too_large"), shape(ev))
+    a, ev, _ = run_arm(ctx, mk(lambda s: A(s, ctx), deep_frame()))
+    arms["p1d"] = (accepted_then(ev, a, 400, "invalid_request"), shape(ev))
+    a, ev, _ = run_arm(ctx, mk(lambda s: A_bad(s, ctx), over_frame(B)), window=60.0)
+    arms["p1e"] = (refused_then_close(ev, 401, "authentication_failed"), shape(ev))
+
+    def second(s):
+        bad = A(s, ctx, execute={"x": NONMIN})
+        good = A(s, ctx)
+        return bad, [cbor.encode(bad), cbor.encode(good)]
+    a, ev, _ = run_arm(ctx, second)
+    arms["second"] = (refused_then_close(ev, 400, "non_canonical_ecf"), shape(ev))
+    out = [(k, "PASS" if ok else "FAIL", {"events": sh}) for k, (ok, sh) in arms.items()]
+    return arms_result(out, ctl(True, len(resps(p1b_ev)) >= 2 and arms["p1a"][0],
+                                {"p1b": shape(p1b_ev), "p1a": arms["p1a"][1]}),
+                       "what is pipelined behind the authenticate is judged after it")
+
+
+@item("CORE-PREAUTH-BOUND-G-1", SEC, "session_layer/session_42a_g…, session_42a_p4a…, session_42a_p4b… (each by arm)")
+def preauth_bound_g(ctx):
+    G = G_of(ctx)
+    pad = G + 32 * 1024                          # the authenticate's own last byte past G
+    big = 3 * G                                  # the frame behind it
+    arms = []
+    # g: the authenticate itself past G
+    s = fresh(ctx)
+    try:
+        a = A(s, ctx, params={"pad": b"\x00" * pad})
+        s.ch.send_raw(plain.data_messages(plain.frame(cbor.encode(a))))
+        g_state, o = observe_close(s, None)
+    finally:
+        s.close()
+    arms.append(("g", "PASS" if g_state == "closed" else "FAIL", dict(o, state=g_state, G=G)))
+    p4a, p4b = [], []
+    for sep in (False, True):
+        def build(s):
+            a_ = A(s, ctx)
+            return a_, [cbor.encode(a_), nc_frame(big)]
+        a, ev, _ = run_arm(ctx, build, sep=sep)
+        p4a.append((accepted_then(ev, a, 400, "non_canonical_ecf"), shape(ev)))
+        s = fresh(ctx)
+        try:
+            ab = A_bad(s, ctx)
+            send_pipe(s, [cbor.encode(ab), nc_frame(big)], sep=sep)
+            ev = collect(s, WINDOW)
+            ok = refused_then_close(ev, 401, "authentication_failed")
+            s.ch.send_raw(plain.data_messages(b"\x00" * (2 * G)) + plain.message(plain.CLOSE))
+            state, extra = s.ch.conn.wait_eof(time.monotonic() + WINDOW)
+            ended = state == "eof" and not s.ch.conn.reset
+            p4b.append((ok and ended, shape(ev) + [{"after_initiator_close": state, "reset": s.ch.conn.reset}]))
+        finally:
+            s.close()
+    arms.append(("p4a", "PASS" if all(x[0] for x in p4a) else "FAIL", {"pipe": p4a[0][1], "sep": p4a[1][1]}))
+    arms.append(("p4b", "PASS" if all(x[0] for x in p4b) else "FAIL", {"pipe": p4b[0][1], "sep": p4b[1][1]}))
+    return arms_result(arms, ctl(True, g_state == "closed" and any(x[0] for x in p4a),
+                                 {"g": arms[0][2].get("state"), "p4a": [x[0] for x in p4a]}),
+                       "the bytes-before-establishment bound counts through the authenticate and no further")
+
+
+def _no_byte(ctx, frame_bytes):
+    s = fresh(ctx)
+    try:
+        s.ch.send_raw(plain.data_messages(plain.frame(frame_bytes)))
+        state, o = observe_close(s, s.build_auth(ctx.ident)[0])
+    finally:
+        s.close()
+    return state, o
+
+
+def _on_session(ctx, frame_bytes):
+    s = established(ctx, probe=False)
+    try:
+        s.ch.send_frame(frame_bytes)
+        ev = s.next(S.T_RESPONSE)
+        return ev[1].summary() if ev[0] == "response" else ev
+    finally:
+        s.close()
+
+
+def renew_bytes(s, **over):
+    env = s.renew(data_over=over)
+    return cbor.encode(env)
+
+
+@item("CORE-PREAUTH-RENEW-1", SEC, "session_layer/session_42a_p3a…, session_42a_p3b… (each by arm)")
+def preauth_renew(ctx):
+    s0 = S.Session(ctx)
+    try:
+        p3a = renew_bytes(s0, expires_at="soon")
+        p3b = renew_bytes(s0, x=NONMIN)
+    finally:
+        s0.close()
+    arms, ctrl = [], {}
+    for k, fb, want in (("p3a", p3a, (400, "invalid_request")), ("p3b", p3b, (400, "non_canonical_ecf"))):
+        state, o = _no_byte(ctx, fb)
+        arms.append((k, "PASS" if state == "closed" else "FAIL", dict(o, state=state)))
+        c = _on_session(ctx, fb)
+        ctrl[k + "_on_session"] = c
+        ctrl[k + "_ok"] = isinstance(c, dict) and [c.get("status"), c.get("code")] == list(want)
+    return arms_result(arms, ctl(True, ctrl["p3a_ok"] and ctrl["p3b_ok"], ctrl),
+                       "before establishment a renew ends the session with no byte, whatever else is wrong with it")
+
+
+@item("CORE-PREAUTH-CLOSE-1", SEC, "session_layer/session_42a_p7a_preauth_close_no_byte")
+def preauth_close(ctx):
+    s = fresh(ctx)
+    try:
+        s.ch.send_raw(plain.message(plain.CLOSE))
+        state, extra = s.ch.conn.wait_eof(time.monotonic() + S.W_CLOSE)
+        o = {"state": state, "bytes": len(extra), "peer_sent": [m for m in (extra[2:3].hex(),) if extra]}
+    finally:
+        s.close()
+    ok = state == "eof" and not extra
+    return Result("PASS" if ok else "FAIL", "a CLOSE before the authenticate: the transport ended with no byte" if ok
+                  else "a CLOSE before the authenticate was answered, or the transport did not end", o,
+                  ctl(False, None, None, why="the established-session counterpart is CORE-CLOSE-DRAIN-1"))
+
+
+def wrapped(env):
+    raw = cbor.encode(env)
+    # the envelope is {"root": …, "included": …}; append one member, "x": 1, keeping canonical key order (x > root …)
+    m = cbor.decode(raw)
+    return cbor.encode(dict(m, x=1))
+
+
+@item("CORE-PREAUTH-WRAPPER-1", SEC, "session_layer/session_preauth_wrapper_defect_authenticate_400_other_no_byte "
+      "(arms authenticate, renew)")
+def preauth_wrapper(ctx):
+    s = fresh(ctx)
+    try:
+        s.ch.send_raw(plain.data_messages(plain.frame(wrapped(A(s, ctx)))))
+        ev = collect(s, WINDOW)
+    finally:
+        s.close()
+    rs = resps(ev)
+    a_ok = len(rs) >= 1 and rs[0].signed and rs[0].status == 400 and rs[0].code == "invalid_request" and rs[0].request is None
+    s0 = S.Session(ctx)
+    try:
+        rb = wrapped(s0.renew())
+    finally:
+        s0.close()
+    state, o = _no_byte(ctx, rb)
+    arms = [("authenticate", "PASS" if a_ok else "FAIL", {"events": shape(ev)}),
+            ("renew", "PASS" if state == "closed" else "FAIL", dict(o, state=state))]
+    return arms_result(arms, ctl(True, len(rs) >= 1 and state == "closed",
+                                 {"authenticate": shape(ev)[:2], "renew": state}),
+                       "a wrapper defect: the authenticate refused 400 invalid_request, any other frame no byte")
+
+
+def nested(depth):
+    v = 0
+    for _ in range(depth):
+        v = [v]
+    return v
+
+
+@item("CORE-PREAUTH-DEPTH-1", SEC, "session_layer/session_preauth_size_or_depth_no_byte (arm depth)")
+def preauth_depth(ctx):
+    # the frame's own heads above the member: envelope, root, data, params, params.data, the member's map value
+    base = 6
+    s = fresh(ctx)
+    try:
+        fb = cbor.encode(A(s, ctx, params={"deep": nested(66 - base)}))
+        s.ch.send_raw(plain.data_messages(plain.frame(fb)))
+        state, o = observe_close(s, None)
+    finally:
+        s.close()
+    s2 = fresh(ctx)
+    try:
+        c = s2.authenticate(ctx.ident, A(s2, ctx, params={"deep": nested(60 - base)}))
+        csum = c.summary() if isinstance(c, S.Response) else c
+    finally:
+        s2.close()
+    arms = [("depth", "PASS" if state == "closed" else "FAIL", dict(o, state=state))]
+    return arms_result(arms, ctl(True, isinstance(c, S.Response) and S.established(c), {"depth_60": csum}),
+                       "before establishment a frame past the depth bound ends the session with no byte")

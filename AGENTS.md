@@ -84,7 +84,9 @@ until parity is reached.
   whatever the reason: no item, an item wider than the check, a harness that cannot reach the state (the peer's key,
   `--validate`, a reference peer), a missing suite piece. **There is no "not compared", "not counted" or "harness
   differs" bucket that excuses a gap.** The only checks outside the count are the ones `validate-peer` itself runs no
-  test for under `--profile core` (its out-of-profile and extension carve-out SKIP markers).
+  test for under `--profile core` (its out-of-profile and extension carve-out SKIP markers), **and anything beyond the
+  core protocol** (operator, 2026-12-06, second ruling): types outside §9.5's floor of 54, and checks whose subject is
+  an extension (`tools/parity.py` `EXTENSION_SUBJECT`). ⛔ **Do not read, pin or write items from extension texts.**
 - **The baseline is `validate-peer` and the peers that pass it, not our reading of the text.** Where our
   item and `validate-peer` disagree on a peer that passes it, **our item is presumed wrong**: fix it here.
 - **Nothing goes to the architecture seat or a peer owner from our readings.** No CSF findings, no peer-bug

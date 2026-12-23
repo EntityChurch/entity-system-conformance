@@ -7,6 +7,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Check set
 
+- **0.9**: four sections of group 3.
+  - §3.15, type publication — three items over the 54 types of the core's type floor (§9.5): the `system/type/`
+    listing, each floor type published at its path, and each the definition the text gives. One arm per type.
+  - §3.16, handlers — the bootstrap handlers as published (an interface for discovery, a handler for dispatch), and
+    `register`'s five writes, its refusal, and its target count.
+  - §3.17, the tree handler — `get`, `put`, listings, removal, conditional writes, `put` admission, non-canonical
+    entities, paths, and the effective set; the items that drive one of §9.5a's vectors carry its id.
+  - §3.18, declarations, encoding, resource bounds and namespaces — the crypto floor as offered, the form of
+    everything a peer sends, the payload bound, a connection flood, and other peers' namespaces in the local tree.
+  - Findings CSF-113 to CSF-117. Where an item reads its section more strictly than the reference oracle does, the
+    item says so.
+  - `oracle_check` join keys added to seven existing items, and corrected on one that named a renamed check.
 - **0.8**: group 2 completed. Five new sections, 101 items written from the 0.8.4 text: §3.10 signatures, handshake
   tokens, token form and `audience`; §3.11 chains; §3.12 revocation, restrictions, mint authority and the granter's
   frame; §3.13 the capability handler; §3.14 multi-granter roots. 275 items in all. Findings CSF-87 to CSF-112.
@@ -15,6 +27,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `oracle_check` join keys added to 23 existing items, for checks in `security` and `capability` that score them.
 - **Breaking?** No. No item id was removed or renamed. Two arms of one existing item now score an unmet precondition the way the
   new sections do (`CORE-CHAIN-SIGNATURE-FROM-STORE-1`).
+
+### Suite contract
+
+- A result may carry `arms`, each named arm's outcome, so that a comparison can join a check that drives one arm to
+  that arm. Optional and additive: a verdict without it reads as before.
+- **Breaking?** No.
 
 ## [0.8.4] — 2026-12-03
 

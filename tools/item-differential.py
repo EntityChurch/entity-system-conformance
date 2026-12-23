@@ -69,6 +69,61 @@ def parse_oracle_cell(cell: str) -> list[str]:
     return CHECK.findall(strip_parens(cell))
 
 
+# An arm join: `` `x/y` (arm l) `` or `` `x/y` (arms a1, a2) ``. The check is compared with the outcome of the named
+# arms, read from the result's `arms` member (DESIGN-THE-SUITE-CONTRACT §2). A result that carries no such arm leaves
+# the row PARTIAL, as before.
+ARM_NOTE = re.compile(r"`([a-z][a-z0-9_]*/[a-z0-9_.]+)`\s*\(arms?\s+([A-Za-z0-9_]+(?:\s*,\s*[A-Za-z0-9_]+)*)\)")
+# A parametric join over the §9.5 floor: `` `type_system/type_{floor}_fetch` ``. One check per floor type, the type's
+# name with `/` and `-` written `_`; each joins the item's arm named by the type.
+FLOOR_TEMPLATE = re.compile(r"`([a-z][a-z0-9_]*/[a-z0-9_]*)\{floor\}([a-z0-9_]*)`")
+SPEC_DIR = re.compile(r"`(spec-data/[^`]+/)`")
+
+
+def floor_types(spec_md: Path) -> list[str]:
+    """The §9.5 Core Type Floor Manifest's names, from the pinned core text: the names in the code blocks between
+    `### 9.5 ` and `### 9.5a`."""
+    txt = spec_md.read_text()
+    a = txt.index("\n### 9.5 ")
+    b = txt.index("\n### 9.5a", a)
+    names, inblock = [], False
+    for line in txt[a:b].splitlines():
+        if line.startswith("```"):
+            inblock = not inblock
+            continue
+        if inblock:
+            names += line.split()
+    return names
+
+
+def floor_check(prefix: str, name: str, suffix: str) -> str:
+    return prefix + name.replace("/", "_").replace("-", "_") + suffix
+
+
+def arm_joins(cell: str, floor: list[str]) -> dict[str, list[str]]:
+    out = {m.group(1): [x.strip() for x in m.group(2).split(",")] for m in ARM_NOTE.finditer(cell)}
+    for m in FLOOR_TEMPLATE.finditer(cell):
+        for n in floor:
+            out[floor_check(m.group(1), n, m.group(2))] = [n]
+    return out
+
+
+def joined_outcome(it: dict, oc: str, result: dict | None) -> str | None:
+    """The outcome a check is compared with: the item's, or, for an arm join, the worst of the named arms'. None
+    when the check is joined only partially (or by arm, and the result carries no such arm)."""
+    if result is None:
+        return None
+    arms = it.get("arms", {}).get(oc)
+    if arms:
+        got = result.get("arms") or {}
+        if all(a in got for a in arms):
+            outs = [got[a] for a in arms]
+            return max(outs, key=lambda o: {"FAIL": 4, "inconclusive": 3, "SKIP": 2, "PASS": 1}.get(o, 0))
+        return None
+    if oc in it["partial"]:
+        return None
+    return result.get("outcome")
+
+
 def partial_joins(cell: str) -> set[str]:
     """Checks the cell marks as covering only PART of the item — `` `x/y` (part) ``, `` `x/y` (its repetition half) ``.
     An item's outcome compared with a check that covers one of its arms is not a comparison: the item can FAIL on an
@@ -82,7 +137,11 @@ def partial_joins(cell: str) -> set[str]:
 
 def read_items(doc: Path) -> dict[str, dict]:
     items, cur, sec = {}, None, None
-    for line in doc.read_text().splitlines():
+    text = doc.read_text()
+    m = SPEC_DIR.search(text)
+    spec = (ROOT / m.group(1) / "ENTITY-CORE-PROTOCOL.md") if m else None
+    floor = floor_types(spec) if spec and spec.is_file() else []
+    for line in text.splitlines():
         if line.startswith("## 4."):            # findings and coverage follow the items
             break
         m = SECTION_HEAD.match(line)
@@ -91,12 +150,14 @@ def read_items(doc: Path) -> dict[str, dict]:
         m = ITEM_HEAD.match(line)
         if m:
             cur = m.group(1)
-            items[cur] = {"section": sec, "oracle": [], "partial": set()}
+            items[cur] = {"section": sec, "oracle": [], "partial": set(), "arms": {}}
             continue
         if cur and line.startswith("| oracle_check |"):
             cell = line.split("|", 2)[2]
-            items[cur]["oracle"] = parse_oracle_cell(cell)
+            arms = arm_joins(cell, floor)
+            items[cur]["oracle"] = parse_oracle_cell(cell) + [oc for oc in arms if oc not in parse_oracle_cell(cell)]
             items[cur]["partial"] = partial_joins(cell) & set(items[cur]["oracle"])
+            items[cur]["arms"] = arms
     return items
 
 
@@ -174,6 +235,16 @@ def self_test() -> int:
                        ((None, "PASS", True), "NOT COMPARABLE (absent)"), (("WARN", "PASS", True), "AGREE")]:
         if classify(*args) != want:
             print(f"  FAIL classify {args}: {classify(*args)} != {want}")
+            ok = False
+    aj = arm_joins(" `a/b` (arm l), `c/d` (arms x, y), `t/type_{floor}_fetch` |", ["system/peer-id", "entity"])
+    if aj != {"a/b": ["l"], "c/d": ["x", "y"], "t/type_system_peer_id_fetch": ["system/peer-id"], "t/type_entity_fetch": ["entity"]}:
+        print(f"  FAIL arm_joins {aj}")
+        ok = False
+    it = {"partial": {"a/b"}, "arms": {"a/b": ["l"]}}
+    for res, want in [({"outcome": "FAIL", "arms": {"l": "PASS", "m": "FAIL"}}, "PASS"), ({"outcome": "FAIL"}, None),
+                      ({"outcome": "PASS", "arms": {"l": "SKIP"}}, "SKIP")]:
+        if joined_outcome(it, "a/b", res) != want:
+            print(f"  FAIL joined_outcome {res}: {joined_outcome(it, 'a/b', res)} != {want}")
             ok = False
     up = {"image_id": "i1", "commit": "c1", "posture": {"sha256": "p1"}}
     prov = {"instrument_identity": {"image_id": "ORACLE"}, "peer": up}   # the shape that fooled a search
@@ -255,10 +326,10 @@ def main() -> int:
                         cls = "—"
                     elif oc == "—":
                         cls = "ORACLE BLIND" + (" (FAIL)" if outs[s] == "FAIL" else "")
-                    elif oc in it["partial"]:
+                    elif joined_outcome(it, oc, results[s].get(iid)) is None:
                         cls = f"PARTIAL ({outs[s]}/{theirs or 'absent'}) — the check covers one arm; read both"
                     else:
-                        cls = classify(outs[s], theirs, okey is not None and None not in okey and build_key(here[s].get("posture")) == okey)
+                        cls = classify(joined_outcome(it, oc, results[s].get(iid)), theirs, okey is not None and None not in okey and build_key(here[s].get("posture")) == okey)
                         cat = per_cat.setdefault(oc.split("/")[0], {"joined": set(), "agree": set(), "disagree": set()})
                         cat["joined"].add(oc)
                         if cls == "AGREE":

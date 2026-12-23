@@ -61,11 +61,11 @@ def no_byte(ctx, env_for):
         s.close()
 
 
-@item("CORE-PREAUTH-NO-BYTE-1", SEC, "none")
+@item("CORE-PREAUTH-NO-BYTE-1", SEC, "session_layer/session_preauth_non_authenticate_no_byte")
 def preauth_no_byte(ctx):
     frame_for = preauth_frames(ctx)
     arms, controls, differed = [], {}, True
-    for arm in ("a_authored", "b_renew", "c_ping", "d_operation_int"):
+    for arm in ("a_authored", "b_renew"):
         out, obs = no_byte(ctx, lambda s, a=arm: frame_for(s, a))
         arms.append((arm, out, obs))
         # control: authenticate first, the same frame pipelined behind it -> answered (CORE-CHANNEL-PREAUTH-FRAME-1)
@@ -78,16 +78,30 @@ def preauth_no_byte(ctx):
             r2 = s.next(S.T_RESPONSE, nf)
             f = r2[1] if r2[0] == "response" else None
             exp = {"a_authored": f is not None and f.signed and f.names_sent,
-                   "b_renew": f is not None and f.status == 200 and f.result.get("type") == "system/capability/grant",
-                   "c_ping": f is not None and f.signed and f.names_sent,   # 0.7: any answer (see §3.1's item)
-                   "d_operation_int": f is not None and f.status == 400 and f.code == "invalid_request"}[arm]
+                   "b_renew": f is not None and f.status == 200 and f.result.get("type") == "system/capability/grant"}[arm]
             a_ok = r1[0] == "response" and S.established(r1[1])
             controls[arm] = {"authenticate": summ(r1), "frame": summ(r2), "as_expected": a_ok and exp}
             differed = differed and a_ok and exp
         finally:
             s.close()
+    # (e) an EXECUTE_RESPONSE root; its control is CORE-PREAUTH-RESPONSE-ROOT-1's: after establishment it is discarded
+    out, obs = no_byte(ctx, lambda s: response_frame(ctx, "pre-" + secrets.token_hex(4)))
+    arms.append(("e_response_root", out, obs))
+    s = established(ctx)
+    try:
+        R = s.probe()
+        nR = model.name_of(R)
+        s.ch.send_frame(S.encode_env(response_frame(ctx, "post-" + secrets.token_hex(4))))
+        s.send(R)
+        ev = s.next(S.T_RESPONSE)
+    finally:
+        s.close()
+    e_ok = ev[0] == "response" and ev[1].request == nR and ev[1].status == 200 and ev[1].signed
+    controls["e_response_root"] = {"next_frame": summ(ev), "as_expected": e_ok}
+    differed = differed and e_ok
     return arms_result(arms, ctl(True, differed, controls),
-                       "every arm: no byte after the first frame (no frame, no CLOSE), and the transport ended")
+                       "an authored tree:get, a renew and an EXECUTE_RESPONSE root before establishment: no byte, "
+                       "and the transport ended")
 
 
 @item("CORE-PREAUTH-RESPONSE-ROOT-1", SEC, "none")

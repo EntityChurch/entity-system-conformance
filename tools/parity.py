@@ -16,6 +16,11 @@ peers that pass it. Per oracle category:
   unnamed     executed - named - partial: the parity worklist, listed below the table
 
 Items with `oracle_check: none` are counted separately: set aside until parity, never part of these figures.
+
+SCOPE IS THE CORE PROTOCOL (operator, 2026-12-06, second ruling): a check counts if its subject is the core
+specification. Out of scope, and reported as a count beside the table, never silently: a `type_system` check for a
+type outside ENTITY-CORE-PROTOCOL §9.5's floor (§9.5: *"any type outside the floor is matched-if-present"*), and the
+checks in EXTENSION_SUBJECT, whose subject is an extension's operation or surface.
 Reuses item-differential's parser and join so the two cannot read the check set differently. Host python3, stdlib.
 """
 
@@ -33,6 +38,21 @@ idf = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(idf)
 
 
+EXTENSION_SUBJECT = {
+    "connectivity/keepalive_ping_pong": "EXTENSION-NETWORK §5.1, §12.1",
+    "security/marker_path_injection_contained": "EXTENSION-CONTINUATION §3.10.3",
+    "negotiation/floor_websocket_listener": "EXTENSION-NETWORK §6.5.2b (a profile row, not a floor row)",
+}
+TYPE_CHECK_SUFFIXES = ("_fetch", "_match")
+
+
+def out_of_core(oc: str, floor_checks: set) -> bool:
+    cat, name = oc.split("/", 1)
+    if oc in EXTENSION_SUBJECT:
+        return True
+    return cat == "type_system" and name.endswith(TYPE_CHECK_SUFFIXES) and name not in floor_checks
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--checkset", type=Path, default=ROOT / "checkset/entity-core-protocol/CHECK-SET-ENTITY-CORE-PROTOCOL.md")
@@ -42,6 +62,9 @@ def main() -> int:
                     help="print the parity items (those naming a validate-peer check), comma-separated, for a suite's -items")
     ap.add_argument("--suite", help="with --list-items: only the items suites/<SUITE>/IMPLEMENTS lists")
     ap.add_argument("--out", type=Path, default=ROOT / "docs/status/PARITY.md")
+    ap.add_argument("--also-oracle", type=Path, action="append", default=[],
+                    help="validate-peer reports from another run mode (e.g. -channel ecs): their checks join the "
+                         "count of what validate-peer runs, so a check only that mode runs is on the to-do list")
     a = ap.parse_args()
 
     items = idf.read_items(a.checkset)
@@ -72,10 +95,18 @@ def main() -> int:
         return 2
     sname, runs = next(iter(suites.items()))
 
+    spec = idf.SPEC_DIR.search(a.checkset.read_text())
+    floor = idf.floor_types(ROOT / spec.group(1) / "ENTITY-CORE-PROTOCOL.md") if spec else []
+    if len(floor) != 54:
+        print(f"parity: could not look — read {len(floor)} §9.5 floor types, the text says 54", file=sys.stderr)
+        return 2
+    floor_checks = {idf.floor_check("type_", n, x) for n in floor for x in TYPE_CHECK_SUFFIXES}
+    beyond_core: set = set()
     executed: dict[str, set] = {}
     out_of_profile: set = set()
     carved: set = set()
-    for rep, _ in oracle.values():
+    also = [json.loads(f.read_text()) for d in a.also_oracle for f in sorted(d.glob("*.json"))]
+    for rep in [r for r, _ in oracle.values()] + also:
         for c in rep.get("checks", []):
             msg = str(c.get("message", ""))
             if "outside --profile core" in msg:    # a category marker, not a check
@@ -84,20 +115,24 @@ def main() -> int:
             if c.get("severity") == "SKIP" and "carve-out" in msg:    # an extension path the core profile skips
                 carved.add(f"{c['category']}/{c['name']}")
                 continue
+            if out_of_core(f"{c['category']}/{c['name']}", floor_checks):
+                beyond_core.add(f"{c['category']}/{c['name']}")
+                continue
             executed.setdefault(c["category"], set()).add(f"{c['category']}/{c['name']}")
     sev_at: dict[str, set] = {}
-    for rep, _ in oracle.values():
+    for rep in [r for r, _ in oracle.values()] + also:
         for c in rep.get("checks", []):
             sev_at.setdefault(f"{c['category']}/{c['name']}", set()).add(c.get("severity"))
     harness_gap = {k for k, v in sev_at.items() if v == {"SKIP"}}
     full, part = {}, {}
     for iid, it in items.items():
         for oc in it["oracle"]:
-            (part if oc in it["partial"] else full).setdefault(oc, set()).add(iid)
+            (part if oc in it["partial"] and oc not in it["arms"] else full).setdefault(oc, set()).add(iid)
     aside = sorted(i for i, it in items.items() if not it["oracle"])
 
     # per named check: comparable outcomes across peers
     verdict: dict[str, dict[str, int]] = {}
+    unresolved: dict[str, set] = {}    # arm joins the result could not resolve: partial, as before
     for peer, (rep, prov) in oracle.items():
         v = runs.get(peer)
         if v is None:
@@ -105,13 +140,19 @@ def main() -> int:
         checks = {f"{c['category']}/{c['name']}": c["severity"] for c in rep.get("checks", [])}
         okey = idf.build_key(prov.get("peer")) if prov else None
         same = okey is not None and None not in okey and idf.build_key(v.get("posture")) == okey
-        res = {r["item_id"]: r.get("outcome") for r in v.get("results", [])}
+        res = {r["item_id"]: r for r in v.get("results", [])}
         for oc, iids in full.items():
             for iid in iids:
-                cls = idf.classify(res.get(iid), checks.get(oc), same).split(" (")[0]
+                if iid in res and idf.joined_outcome(items[iid], oc, res[iid]) is None:
+                    unresolved.setdefault(oc, set()).add(peer)
+                    continue
+                cls = idf.classify(idf.joined_outcome(items[iid], oc, res.get(iid)), checks.get(oc), same).split(" (")[0]
                 verdict.setdefault(oc, {}).setdefault(cls, 0)
                 verdict[oc][cls] += 1
 
+    for oc in unresolved:
+        if oc not in verdict:          # no peer resolved the arm: the row is partial
+            part.setdefault(oc, set()).update(full.pop(oc, set()))
     peers = sorted(set(oracle) & set(runs))
     rows, worklist = [], []
     tot = dict.fromkeys(["executed", "named", "partial", "agree", "disagree", "nc", "unnamed"], 0)
@@ -147,7 +188,10 @@ def main() -> int:
                     f" − {sum(1 for c in rep['checks'] if c.get('severity') == 'SKIP' and 'carve-out' in str(c.get('message','')) and 'outside --profile core' not in str(c.get('message','')))}"
                     f" = {sum(1 for c in rep['checks'] if 'outside --profile core' not in str(c.get('message','')) and not (c.get('severity') == 'SKIP' and 'carve-out' in str(c.get('message',''))))}"
                     for pp, (rep, _) in sorted(oracle.items())),
-        "- of those, `type_system` is two checks per floor type (`…_fetch`, `…_match`), so its count is types × 2, not distinct tests",
+        "- also counted, from other run modes: " + (", ".join(f"`{d}`" for d in a.also_oracle) or "none")
+        + " — a check only such a mode runs is on the to-do list, never left out",
+        "- of those, `type_system` is two checks per §9.5 floor type (`…_fetch`, `…_match`), 54 × 2, plus the listing checks; "
+        "the rest of validate-peer's `type_system` is beyond the core protocol and counted below the table",
         "- validate-peer check set digest(s): " + ", ".join(sorted({"`" + str(r.get("check_set_digest"))[:16] + "…`" for r, _ in oracle.values()})),
         "",
         "Columns: **executed** distinct checks validate-peer ran · **named** checks an item names as a full join · **partial** named",
@@ -181,6 +225,9 @@ def main() -> int:
     out = hdr[:hdr.index("Columns: **executed** distinct checks validate-peer ran · **named** checks an item names as a full join · **partial** named")] + head + hdr[hdr.index("Columns: **executed** distinct checks validate-peer ran · **named** checks an item names as a full join · **partial** named"):] + rows + ["| **total** | " + " | ".join(f"**{tot[k]}**" for k in tot) + " |", "",
                         f"**Not counted:** {len(out_of_profile)} categories validate-peer reports only as *outside --profile core* (one SKIP marker each, no check).", "",
                         f"**Not counted:** {len(carved)} checks validate-peer skips as a §9.0 extension carve-out under the core profile.", "",
+                        f"**Not counted — beyond the core protocol (operator, 2026-12-06):** {len(beyond_core)} checks: "
+                        f"{sum(1 for x in beyond_core if x.startswith('type_system/'))} `type_system` checks for types outside §9.5's 54, and "
+                        + ", ".join(f"`{x}` ({EXTENSION_SUBJECT[x]})" for x in sorted(beyond_core) if x in EXTENSION_SUBJECT) + ".", "",
                         f"**Set aside until parity:** {len(aside)} items with `oracle_check: none` — not counted above, not run as peer results.",
                         "", "## The parity worklist — executed checks no item names", ""] + worklist + [""]
     a.out.write_text("\n".join(out) + "\n")

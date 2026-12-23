@@ -39,15 +39,16 @@ def channel_ecs_published(ctx):
         s.close()
 
 
-@item("CORE-CHANNEL-FOREIGN-OPENING-1", SEC, "session_layer/session_malformed_flight_closed_no_byte")
+@item("CORE-CHANNEL-FOREIGN-OPENING-1", SEC, "session_layer/session_malformed_flight_closed_no_byte, "
+      "session_layer/plain_http_request_line_closed_no_byte (arm b), session_layer/plain_open_unknown_version_closed_no_byte (arm e)")
 def channel_foreign_opening(ctx):
     arms = []
     probe_line = b"GET / HTTP/1.1\r\nHost: peer\r\n\r\n"
     bare = cbor.encode({"root": model.entity(S.EXECUTE, {"request_id": "x", "uri": "system/tree",
                                                           "operation": "get", "params": S.empty_params()})})
     bare_frame = plain.frame(bare)
-    for name, payload in (("a_G", b"G"), ("b_http_line", probe_line), ("c_frame_first_byte", bare_frame[:1]),
-                          ("d_bare_frame", bare_frame)):
+    for name, payload in (("a", b"G"), ("b", probe_line), ("c", bare_frame[:1]), ("d", bare_frame),
+                          ("e", b"ECP\x02" + S.random_bytes(32))):
         conn = plain.Conn(ctx.addr)
         try:
             conn.send(payload)
@@ -58,7 +59,7 @@ def channel_foreign_opening(ctx):
             elif state == "eof":
                 out = "PASS"
             else:
-                out = "FAIL" if name in ("a_G", "c_frame_first_byte") else "inconclusive"
+                out = "FAIL" if name in ("a", "c") else "inconclusive"
                 obs["note"] = ("still open at W with no second byte sent: not closed at the first byte"
                                if out == "FAIL" else "still open at W, nothing received")
             arms.append((name, out, obs))
@@ -490,7 +491,7 @@ def plain_kat(ctx):
                                                                         "ran_at": k["control_ran_at"]}))
 
 
-@item("CORE-PLAIN-OPENING-1", SEC, "none")
+@item("CORE-PLAIN-OPENING-1", SEC, "session_layer/plain_hello_is_first_frame_in_the_clear")
 def plain_opening(ctx):
     ch = plain.Channel(ctx.addr)
     ctx.channels.append(ch)
@@ -546,7 +547,7 @@ def plain_fresh(ctx):
                   obs, c)
 
 
-@item("CORE-PLAIN-BINDING-1", SEC, "none")
+@item("CORE-PLAIN-BINDING-1", SEC, "session_layer/plain_hello_is_first_frame_in_the_clear")
 def plain_binding(ctx):
     arms = []
     differed = True

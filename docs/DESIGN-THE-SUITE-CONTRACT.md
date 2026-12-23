@@ -73,6 +73,7 @@ only thing two instruments share and so the only thing a comparison can join on.
       "outcome":      "PASS",                     / PASS | FAIL | SKIP | inconclusive | not-applicable /
       "observed":     { },                        / what was seen: status, code, the deciding field /
       "control":      { "ran": true, "outcome": "differed", "observed": { } },
+      "arms":         { "a": "PASS", "b": "FAIL" },   / optional: each named arm's outcome /
       "peer_attributable": true,
       "message":      "..."
   } ]
@@ -85,7 +86,7 @@ only thing two instruments share and so the only thing a comparison can join on.
 **A consumer that reads only JSON** gets a JSON rendering derived from the `.diag` by a converter
 outside the suite. The rendering is never the verdict: the `.diag` and `.cbor` are.
 
-**Five rules on it:**
+**Six rules on it:**
 
 1. **`item_id` is the join key.** A result without one cannot be compared with another instrument's.
    `oracle_check` is copied from the item, never computed by the suite, and it is never authority.
@@ -97,7 +98,10 @@ outside the suite. The rendering is never the verdict: the `.diag` and `.cbor` a
    `baseline-held` (a positive baseline that must come out the same, and did) or `not-constructible`
    (the item says no control exists, and then `control.ran` is false). A `PASS` whose control came out
    `same` is not a `PASS`; it is `inconclusive`.
-5. **`peer_attributable` is per result.** An item run against the suite's own computation (a
+5. **`arms` is optional, and present when the item names its arms.** Each key is an arm name as the item writes it,
+   each value that arm's outcome in the same vocabulary; `outcome` is still the worst of them. It lets a comparison
+   join an instrument whose check drives one arm to that arm, rather than to the whole item.
+6. **`peer_attributable` is per result.** An item run against the suite's own computation (a
    known-answer vector) does not score the peer.
 
 ---

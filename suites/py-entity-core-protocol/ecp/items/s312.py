@@ -721,8 +721,14 @@ def minted_under_revoked_register(ctx):
         Tr, itr = st.T([_reg_grant_t(st)])
         Tr2, itr2 = st.T([_reg_grant_t(st)])
         n1, n2 = secrets.token_hex(4), secrets.token_hex(4)
-        r1 = reg(st, n1, cap=Tr, inc=itr)
-        r2 = reg(st, n2, cap=Tr2, inc=itr2)
+        # Each handler has a body: its expression_path names a compute/literal (EXTENSION-COMPUTE 3.39), so a peer that
+        # evaluates it answers 200 and one that cannot answers 501 (§6.1), as the check this item is written to.
+        body = "%s/body" % area(st)
+        rb = st.tree_put(body, model.entity("compute/literal", {"value": "cnf"}))
+        if not S.answered_ok(rb):
+            raise Skip("setup: binding the handler body at %s under G was not answered 200: %r" % (body, _s(rb)))
+        r1 = reg(st, n1, cap=Tr, inc=itr, manifest_extra={"expression_path": body})
+        r2 = reg(st, n2, cap=Tr2, inc=itr2, manifest_extra={"expression_path": body})
         ns = [n for n, r in ((n1, r1), (n2, r2)) if isinstance(r, S.Response) and r.status == 200]
         if len(ns) != 2:
             raise Skip("setup: reg(n1, Tr) and reg(n2, Tr2) did not both answer 200: %r" % ([_s(r1), _s(r2)],))

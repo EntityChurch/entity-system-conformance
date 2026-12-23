@@ -1,0 +1,273 @@
+"""Check-set §3.15 terms, read from the pinned text: FLOOR (§9.5's 54 names) and REF(N), the reference definition(s)
+of each floor type.
+
+REF(N) is `{type: "system/type", data: D}`, D from the first source the text has:
+  1. the core's `N := {` block (a `;` comment may follow on that line), whose members are among fields, extends,
+     layout, type_params, type_args, every `fields` value a field-spec. Bare keys are text strings; `;` comments
+     run to the end of the line. D = {name: N} plus the members as written. Any other core form is passed over.
+  2. a map in a fenced block of ENTITY-NATIVE-TYPE-SYSTEM.md with type "system/type" and data.name N (CBOR
+     diagnostic notation with `;` comments). D is its data; a written content_hash is a placeholder, not read.
+Where the chosen source gives N more than once, differently, every distinct D is a REF(N) (CSF-113).
+"""
+
+import os
+import re
+
+from . import diag, model, paths
+
+NATIVE_SPEC = os.path.join(paths.SPEC_DIR, "ENTITY-NATIVE-TYPE-SYSTEM.md")
+TYPE_MEMBERS = {"fields", "extends", "layout", "type_params", "type_args"}
+FIELD_SPEC_KINDS = {"type_ref", "array_of", "map_of", "union_of", "type_param"}
+HEAD = re.compile(r"^([a-z][a-z0-9/\-]*|entity) := \{\s*(;.*)?$")
+
+
+def floor(core_text):
+    """§9.5's names, in the order printed: the words in the code blocks between `### 9.5 ` and `### 9.5a`."""
+    a = core_text.index("\n### 9.5 ")
+    b = core_text.index("\n### 9.5a", a)
+    names, inblock = [], False
+    for line in core_text[a:b].splitlines():
+        if line.startswith("```"):
+            inblock = not inblock
+        elif inblock:
+            names += line.split()
+    return names
+
+
+def strip_comment(line):
+    """The line up to a `;` that is outside a "string"."""
+    q = False
+    for i, ch in enumerate(line):
+        if ch == '"' and (i == 0 or line[i - 1] != "\\"):
+            q = not q
+        elif ch == ";" and not q:
+            return line[:i]
+    return line
+
+
+# ---------------------------------------------------------------- source 1: the core's `N := { … }`
+
+_TOK = re.compile(r'\s*(?:(?P<s>"(?:[^"\\]|\\.)*")|(?P<n>-?\d+)|(?P<p>[{}\[\]:,])|(?P<i>[A-Za-z_][A-Za-z0-9_/.\-]*))')
+
+
+def _tokens(s):
+    out, i, s = [], 0, s.rstrip()
+    while i < len(s):
+        m = _TOK.match(s, i)
+        if not m or m.end() == i:
+            raise ValueError("unreadable at %r" % s[i:i + 30])
+        i = m.end()
+        for k in "snpi":
+            if m.group(k) is not None:
+                out.append((k, m.group(k)))
+    return out
+
+
+def _value(ts, pos):
+    k, v = ts[pos]
+    if v == "{":
+        pos += 1
+        d = {}
+        while ts[pos][1] != "}":
+            if ts[pos][1] == ",":
+                pos += 1
+                continue
+            kk, kv = ts[pos]
+            key = kv[1:-1] if kk == "s" else kv
+            if kk not in "si" or ts[pos + 1][1] != ":":
+                raise ValueError("not a member at %r" % (kv,))
+            d[key], pos = _value(ts, pos + 2)
+        return d, pos + 1
+    if v == "[":
+        pos += 1
+        a = []
+        while ts[pos][1] != "]":
+            if ts[pos][1] == ",":
+                pos += 1
+                continue
+            x, pos = _value(ts, pos)
+            a.append(x)
+        return a, pos + 1
+    if k == "s":
+        return v[1:-1], pos + 1
+    if k == "n":
+        return int(v), pos + 1
+    if v in ("true", "false", "null"):
+        return {"true": True, "false": False, "null": None}[v], pos + 1
+    raise ValueError("a bare word as a value: %r" % (v,))
+
+
+def _is_field_spec(x):
+    return isinstance(x, dict) and len(FIELD_SPEC_KINDS & set(x)) == 1
+
+
+def core_definitions(core_text):
+    """{N: [D, …]} for every core `N := {` block in the definition form; other forms are passed over."""
+    out = {}
+    lines = core_text.splitlines()
+    for i, line in enumerate(lines):
+        m = HEAD.match(line)
+        if not m:
+            continue
+        buf, depth = [], 0
+        for j in range(i, len(lines)):
+            s = "{" if j == i else strip_comment(lines[j])
+            buf.append(s)
+            depth += s.count("{") - s.count("}")
+            if depth == 0:
+                break
+        try:
+            v, _ = _value(_tokens("\n".join(buf)), 0)
+        except (ValueError, IndexError):
+            continue                     # a schema sketch, not a definition
+        if not (isinstance(v, dict) and set(v) <= TYPE_MEMBERS
+                and all(_is_field_spec(f) for f in (v.get("fields") or {}).values())):
+            continue
+        d = {"name": m.group(1)}
+        d.update(v)
+        out.setdefault(m.group(1), []).append(d)
+    return out
+
+
+# ---------------------------------------------------------------- source 2: the type system's blocks
+
+def _top_maps(s):
+    res, depth, start, q = [], 0, None, False
+    for i, ch in enumerate(s):
+        if ch == '"' and (i == 0 or s[i - 1] != "\\"):
+            q = not q
+        if q:
+            continue
+        if ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                res.append(s[start:i + 1])
+    return res
+
+
+def native_definitions(native_text):
+    """{N: [D, …]} for every `system/type` map in a fenced block."""
+    out = {}
+    lines = native_text.splitlines()
+    i = 0
+    while i < len(lines):
+        if not lines[i].startswith("```"):
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and not lines[j].startswith("```"):
+            j += 1
+        body = "\n".join(strip_comment(x) for x in lines[i + 1:j])
+        if '"system/type"' in body:
+            for src in _top_maps(body):
+                try:
+                    v = diag.parse(src)
+                except Exception:
+                    continue             # not a value (an elided sketch): not a definition
+                if isinstance(v, dict) and v.get("type") == "system/type" and isinstance(v.get("data"), dict) \
+                        and isinstance(v["data"].get("name"), str):
+                    out.setdefault(v["data"]["name"], []).append(v["data"])
+        i = j + 1
+    return out
+
+
+def _distinct(ds):
+    out = []
+    for d in ds:
+        if d not in out:
+            out.append(d)
+    return out
+
+
+def load():
+    """(FLOOR, {N: [(source, D, content_hash), …]}). A floor name with no REF has an empty list."""
+    with open(paths.CORE_SPEC, encoding="utf-8") as f:
+        core = f.read()
+    with open(NATIVE_SPEC, encoding="utf-8") as f:
+        native = f.read()
+    names = floor(core)
+    c, n = core_definitions(core), native_definitions(native)
+    refs = {}
+    for name in names:
+        src, ds = ("ENTITY-CORE-PROTOCOL.md", c[name]) if name in c else ("ENTITY-NATIVE-TYPE-SYSTEM.md", n.get(name, []))
+        refs[name] = [(src, d, model.content_hash("system/type", d)) for d in _distinct(ds)]
+    return names, refs
+
+
+def compare(data, ref_data):
+    """check-set CORE-TYPE-FLOOR-DEFINITION-1 expect (ii): ("tolerated", [notes]) when `data` differs from
+    `ref_data` only by members added (at the top level or under `fields`), by a field REF declares optional being
+    absent, or by a field's `optional` or `default`; ("differs", [differences]) otherwise. Field-specs are compared
+    by their type references (§12.2)."""
+    if not isinstance(data, dict):
+        return "differs", ["data is not a map"]
+    diffs, notes = [], []
+    for k in sorted(set(data) | set(ref_data)):
+        if k == "fields" or (k not in ref_data):
+            if k != "fields":
+                notes.append("added " + k)
+            continue
+        if k not in data:
+            diffs.append("%s: absent (the text: %r)" % (k, ref_data[k]))
+        elif data[k] != ref_data[k]:
+            diffs.append("%s: %r (the text: %r)" % (k, data[k], ref_data[k]))
+    mine, theirs = data.get("fields") or {}, ref_data.get("fields") or {}
+    if not isinstance(mine, dict):
+        return "differs", diffs + ["fields is not a map"]
+    for fk in sorted(set(mine) | set(theirs)):
+        if fk not in theirs:
+            notes.append("added fields." + fk)
+        elif fk not in mine:
+            if isinstance(theirs[fk], dict) and theirs[fk].get("optional") is True:
+                notes.append("absent optional fields." + fk)
+            else:
+                diffs.append("fields.%s: absent (the text declares it required: %r)" % (fk, theirs[fk]))
+        elif type_references(mine[fk]) != type_references(theirs[fk]):
+            diffs.append("fields.%s: %r (the text: %r)" % (fk, mine[fk], theirs[fk]))
+        elif mine[fk] != theirs[fk]:
+            notes.append("fields.%s: %r (the text: %r)" % (fk, mine[fk], theirs[fk]))
+    return ("differs", diffs) if diffs else ("tolerated", notes)
+
+
+# ---------------------------------------------------------------- §6.1 resolution, §12.2 structural compatibility
+
+TYPE_REFERENCE = {"type_ref", "array_of", "map_of", "union_of", "type_param", "type_args", "key_type"}
+
+
+def resolve(name, lookup, visited=()):
+    """`ENTITY-NATIVE-TYPE-SYSTEM.md` §6.1 and §6.3: the effective fields of `name`, parents first, through
+    `lookup(name) -> data or None`. Raises ValueError on a missing type, a cycle or a field collision."""
+    if name in visited:
+        raise ValueError("circular extends at %s" % name)
+    d = lookup(name)
+    if not isinstance(d, dict):
+        raise ValueError("type not found: %s" % name)
+    own = d.get("fields") or {}
+    if not isinstance(own, dict):
+        raise ValueError("fields of %s is not a map" % name)
+    if "extends" not in d:
+        return dict(own)
+    parent = resolve(d["extends"], lookup, tuple(visited) + (name,))
+    for k in own:
+        if k in parent:
+            raise ValueError("field collision: %s in %s and its parent" % (k, name))
+    out = dict(parent)
+    out.update(own)
+    return out
+
+
+def type_references(spec):
+    """A field-spec reduced to its type references (§12.2), recursively; `optional`, `default` and the rest dropped."""
+    if isinstance(spec, dict):
+        return {k: type_references(v) for k, v in spec.items() if k in TYPE_REFERENCE}
+    if isinstance(spec, list):
+        return [type_references(x) for x in spec]
+    return spec
+
+
+def structural(fields):
+    return {k: type_references(v) for k, v in fields.items()}
